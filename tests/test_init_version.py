@@ -11,7 +11,7 @@ from satsgate.__main__ import build_parser, run, version_line
 
 def test_init_version_line_names_the_three_packages() -> None:
     text = version_line()
-    assert text.startswith("satsgate 0.1.4\n")
+    assert text.startswith("satsgate 0.2.0\n")
     assert "satsgate-sdk 0.10.1\n" in text
     assert text.endswith("satsgate-proxy 0.15.1\n")
     stdout = io.StringIO()
@@ -24,5 +24,5 @@ def test_init_version_line_names_the_three_packages() -> None:
     assert stdout.getvalue() == text
     parser = build_parser()
     sub = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
-    assert list(sub.choices) == ["init"]
+    assert list(sub.choices) == ["init", "try", "status"]
     assert "init" in parser.format_help()

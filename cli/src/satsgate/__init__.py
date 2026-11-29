@@ -1,3 +1,3 @@
 """Umbrella command for a self-hosted satsgate paywall."""
 
-__version__ = "0.1.4"
+__version__ = "0.2.0"

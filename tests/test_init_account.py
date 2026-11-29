@@ -85,7 +85,7 @@ def test_t_c_2_3_stdout_stderr_and_logs_hide_secrets(
     work.mkdir()
     human.mkdir()
     caplog.set_level(logging.DEBUG)
-    stdin = Scripted(["merchant@pay.example\n", "n\n", "none\n"], tty=True)
+    stdin = Scripted(["\n", "merchant@pay.example\n", "n\n"], tty=True)
     try:
         code, body, out, err = invoke(work, transport)
         human_code, _human_body, human_out, human_err = invoke(
@@ -238,8 +238,13 @@ def test_t_c_2_9_no_wallet_secret_flag_prompt_or_variable() -> None:
     for banned in ("seed", "mnemonic", "private key", "recovery phrase"):
         assert banned not in lowered
     allowed = {"SATSGATE_ACCOUNT_KEY", "SATSGATE_API_KEY", "SATSGATE_ORIGIN_SECRET"}
-    # The prompts the human path asks are these three, none of which request a wallet secret.
-    for prompt in ("Lightning Address:", "Accept USDC test mode?", "Origin snippet"):
+    # The prompts the human path asks. None of them requests a wallet secret.
+    for prompt in (
+        "What are you charging for? [api/mcp] (Enter for api): ",
+        "Lightning Address (Enter if you don't have one): ",
+        "Tool to charge for (Enter for example_tool): ",
+        "Try another Lightning Address? [y/N] ",
+    ):
         assert "seed" not in prompt.lower()
     assert allowed  # names checked against written files in T-C.2.4 and the rerun tests
 

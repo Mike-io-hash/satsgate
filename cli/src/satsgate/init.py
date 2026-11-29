@@ -25,7 +25,7 @@ from satsgate_proxy.app import build_app
 from satsgate_proxy.config import ConfigError, Settings, key_fingerprint, load_settings
 from satsgate_sdk import SatsgateClient, SatsgateError, create_account
 
-from satsgate import files
+from satsgate import files, guide
 
 DEFAULT_API = "https://api.satsgate.org"
 _LOCAL_HTTP = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -39,6 +39,14 @@ _LUD21_NO = (
     "To accept those payments, use a Lightning Address that advertises LUD-21 verify."
 )
 _LUD21_UNKNOWN = "LUD-21 verify could not be checked. Nothing was paid. Run satsgate init again to check."
+_API_UPSTREAM = "http://127.0.0.1:3000"
+_MCP_UPSTREAM = "http://127.0.0.1:8000"
+_MCP_ROUTE = "mcp"
+_PLACEHOLDER_TOOL = "example_tool"
+_PLACEHOLDER_SATS = 10
+_TOOL_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+_LAST_CHECK = "last-check.json"
+_MAX_ADDRESS_RETRIES = 3
 
 
 def start_command(config: str = "satsgate-proxy.yaml") -> str:
@@ -67,13 +75,16 @@ class InitOptions:
     docker: bool = False
     framework: str | None = None
     path: str = "/paid/**"
-    upstream: str = "http://127.0.0.1:3000"
+    upstream: str | None = None
     public_url: str = "http://127.0.0.1:8080"
     yaml_out: str | None = None
     new_account: bool = False
     replace_lightning_address: bool = False
     replace_api_key: bool = False
     cwd: Path | None = None
+    kind: str | None = None
+    mcp_path: str = "/mcp"
+    paid_tools: list[tuple[str, int]] = field(default_factory=list)
 
 
 @dataclass
@@ -107,6 +118,8 @@ class _Run:
     probe_macaroon: str = ""
     start_command: str | None = None
     next_steps: list[str] = field(default_factory=list)
+    kind: str = "api"
+    address_options: dict[str, Any] | None = None
 
 
 class _Console:
@@ -215,6 +228,7 @@ def _payload(run: _Run) -> dict[str, Any]:
         "status": run.status,
         "exit_code": run.exit_code,
         "api_url": run.api_url,
+        "kind": run.kind,
         "account": run.account,
         "payee_lightning_address": run.payee,
         "usdc": {
@@ -226,6 +240,7 @@ def _payload(run: _Run) -> dict[str, Any]:
         "route": run.route,
         "test_402": run.test_402,
         "lud21": run.lud21,
+        "address_options": run.address_options,
         "start_command": run.start_command,
         "next_steps": list(run.next_steps),
         "warnings": list(run.warnings),
@@ -274,12 +289,39 @@ def render_yaml(
     x402: bool = False,
     public_base: str = "",
     config: str = "satsgate-proxy.yaml",
+    mcp_tools: tuple[tuple[str, int], ...] | None = None,
 ) -> str:
-    """Template for the proxy config. Secrets stay in .env."""
+    """Template for the proxy config. Secrets stay in .env. `mcp_tools` writes an MCP route instead."""
     server = "server:\n  host: 127.0.0.1\n  port: 8080\n"
     if x402:
         server += f"  public_base: {json.dumps(public_base)}\n"
     extra = "    x402: true\n    x402_mode: test\n" if x402 else ""
+    if mcp_tools is not None:
+        tools = "".join(
+            f"        {json.dumps(name)}:\n          price_sats: {int(price)}\n          access: per_request\n"
+            for name, price in mcp_tools
+        )
+        route = (
+            f"  - name: {_MCP_ROUTE}\n"
+            "    methods: [POST, DELETE]\n"
+            f"    path: {json.dumps(route_path)}\n"
+            f"{extra}"
+            "    mcp:\n"
+            "      signal: in_band\n"
+            "      default: free\n"
+            "      tools:\n"
+            f"{tools}"
+        )
+    else:
+        route = (
+            "  - name: first\n"
+            "    methods: [GET]\n"
+            f"    path: {json.dumps(route_path)}\n"
+            "    price_sats: 10\n"
+            "    access: per_request\n"
+            "    scope: route\n"
+            f"{extra}"
+        )
     return (
         "# satsgate-proxy config written by `satsgate init`.\n"
         "# Lightning has no test network. A paid request moves real sats\n"
@@ -295,14 +337,65 @@ def render_yaml(
         "  secret_env: SATSGATE_ORIGIN_SECRET\n"
         f"{server}"
         "routes:\n"
-        "  - name: first\n"
-        "    methods: [GET]\n"
-        f"    path: {json.dumps(route_path)}\n"
-        "    price_sats: 10\n"
-        "    access: per_request\n"
-        "    scope: route\n"
-        f"{extra}"
+        f"{route}"
     )
+
+
+def _mcp_tools(options: InitOptions) -> tuple[tuple[str, int], ...] | None:
+    if options.kind != "mcp":
+        return None
+    if options.paid_tools:
+        return tuple(options.paid_tools)
+    return ((_PLACEHOLDER_TOOL, _PLACEHOLDER_SATS),)
+
+
+def _route_path(options: InitOptions) -> str:
+    return options.mcp_path if options.kind == "mcp" else options.path
+
+
+def _render(options: InitOptions, api_url: str, *, x402: bool = False) -> str:
+    """The YAML this run owns, from the options. Every caller goes through here."""
+    return render_yaml(
+        api_url=api_url,
+        upstream=options.upstream or _API_UPSTREAM,
+        route_path=_route_path(options),
+        x402=x402,
+        public_base=options.public_url,
+        config=options.yaml_out or "satsgate-proxy.yaml",
+        mcp_tools=_mcp_tools(options),
+    )
+
+
+def parse_paid_tool(value: str) -> tuple[str, int] | None:
+    """`name=sats`. None when the shape, the name, or the price is not valid for the proxy."""
+    name, sep, price = value.partition("=")
+    name = name.strip()
+    if not sep or not _TOOL_NAME.fullmatch(name):
+        return None
+    try:
+        sats = int(price.strip())
+    except ValueError:
+        return None
+    if sats < 1 or sats > 10_000_000:
+        return None
+    return name, sats
+
+
+def save_last_check(run: _Run, root: Path, address: str, supported: bool | None) -> None:
+    """Cache the LUD-21 answer for `satsgate status`. It is a cache, not an output, so it is not in `files`."""
+    directory = root / ".satsgate"
+    if directory.is_symlink() or not directory.is_dir():
+        return
+    data = {
+        "lightning_address": address,
+        "lud21": supported,
+        "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    try:
+        files.atomic_write(directory / _LAST_CHECK, json.dumps(data, sort_keys=True) + "\n", mode=0o600)
+    except (OSError, files.FileRefusal):
+        if "last_check_not_saved" not in run.warnings:
+            run.warnings.append("last_check_not_saved")
 
 
 def _compose_source(root: Path, yaml_path: Path) -> str:
@@ -479,7 +572,9 @@ def _backup_account(run: _Run, root: Path, key: str, transport: Any, api_url: st
     return True
 
 
-def _open_account(run: _Run, api_url: str, transport: Any, root: Path, *, state: str = "created") -> str | None:
+def _open_account(
+    run: _Run, api_url: str, transport: Any, root: Path, *, state: str = "created", command: str = "init"
+) -> str | None:
     try:
         opened = create_account(base_url=api_url, transport=transport)
     except SatsgateError as exc:
@@ -490,7 +585,7 @@ def _open_account(run: _Run, api_url: str, transport: Any, root: Path, *, state:
                 run,
                 code=_error_code(exc),
                 step="create_account",
-                message="Signup is rate-limited. Wait and run satsgate init again. It was not retried.",
+                message=f"Signup is rate-limited. Wait and run satsgate {command} again. It was not retried.",
                 exit_code=4,
             )
             if run.error is not None:
@@ -815,12 +910,33 @@ def x402_offer_problem(header: str) -> tuple[str, str] | None:
     return None
 
 
+def mcp_probe_body(tool: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": {}}}
+
+
+_MCP_PROBE_HEADERS = {
+    "Content-Type": "application/json",
+    "Accept": "application/json, text/event-stream",
+    "MCP-Protocol-Version": "2025-11-25",
+}
+
+
 def _probe_get(app: Any, route_path: str) -> httpx.Response:
+    return _probe_send(app, "GET", probe_path(route_path))
+
+
+def _probe_post_mcp(app: Any, route_path: str, tool: str) -> httpx.Response:
+    return _probe_send(app, "POST", route_path, json_body=mcp_probe_body(tool), headers=_MCP_PROBE_HEADERS)
+
+
+def _probe_send(
+    app: Any, method: str, path: str, *, json_body: Any = None, headers: dict[str, str] | None = None
+) -> httpx.Response:
     async def once() -> httpx.Response:
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://satsgate-proxy") as client:
-                return await client.get(probe_path(route_path))
+                return await client.request(method, path, json=json_body, headers=headers)
 
     try:
         asyncio.get_running_loop()
@@ -836,9 +952,14 @@ def _probe(
     proxy_transport: Any,
     sdk_transport: Any,
     route_path: str,
+    *,
+    mcp_tool: str | None = None,
+    price_sats: int = 10,
 ) -> bool:
     """One unpaid 402 through the in-memory proxy. No verify, no settle, no payment."""
     app = build_app(settings, transport=proxy_transport)
+    if mcp_tool is not None:
+        return _probe_mcp(run, _probe_post_mcp(app, route_path, mcp_tool), price_sats)
     response = _probe_get(app, route_path)
     challenge = response.headers.get("www-authenticate", "")
     if response.status_code == 402 and challenge.startswith("L402 "):
@@ -895,7 +1016,56 @@ def _probe(
     return False
 
 
-def _check_lud21(run: _Run, settings: Settings, transport: Any) -> None:
+def _probe_mcp(run: _Run, response: httpx.Response, price_sats: int) -> bool:
+    """The in-band price notice: HTTP 200, a tool result with isError and the Lightning offer."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    result = body.get("result") if isinstance(body, dict) else None
+    structured = result.get("structuredContent") if isinstance(result, dict) else None
+    lightning = structured.get("lightning") if isinstance(structured, dict) else None
+    if (
+        response.status_code == 200
+        and isinstance(structured, dict)
+        and structured.get("error") == "payment_required"
+        and isinstance(lightning, dict)
+    ):
+        if lightning.get("amount_sats") != price_sats:
+            _fail(
+                run,
+                code="test_402",
+                step="test_402",
+                message=f"The test price notice was not {price_sats} sats.",
+                exit_code=1,
+                status="failed",
+            )
+            return False
+        rail_x402 = bool(run.x402 and structured.get("accepts"))
+        if run.x402 and not rail_x402:
+            _fail(run, code="x402_offer_missing", step="test_402", message="The core returned no USDC offer.", exit_code=1, status="failed")
+            return False
+        run.test_402 = {"ok": True, "rail_lightning": True, "rail_x402": rail_x402, "debited": False, "signal": "in_band"}
+        macaroon = lightning.get("macaroon")
+        payment_hash = lightning.get("payment_hash")
+        if isinstance(macaroon, str) and isinstance(payment_hash, str):
+            run.probe_macaroon = macaroon
+            run.probe_payment_hash = payment_hash
+        return True
+    code = structured.get("error") if isinstance(structured, dict) else None
+    run.test_402 = {"ok": False, "rail_lightning": False, "rail_x402": False, "debited": False, "signal": "in_band"}
+    _fail(
+        run,
+        code=str(code or "test_402"),
+        step="test_402",
+        message=f"The test tools/call did not return a price notice (HTTP {response.status_code}). No payment was sent.",
+        exit_code=1,
+        status="failed",
+    )
+    return False
+
+
+def _check_lud21(run: _Run, settings: Settings, transport: Any, resource: str = "route:first") -> None:
     """One status read of the unpaid test challenge. It never pays, never debits, and never fails init."""
     state: bool | None = None
     if run.probe_payment_hash and run.probe_macaroon:
@@ -903,7 +1073,7 @@ def _check_lud21(run: _Run, settings: Settings, transport: Any) -> None:
             with httpx.Client(timeout=_LUD21_TIMEOUT, transport=transport) as http:
                 response = http.get(
                     f"{settings.core_base_url.rstrip('/')}/v1/paywall/status/{run.probe_payment_hash}",
-                    params={"expected_resource": "route:first", "consume": "false", "charge": "false"},
+                    params={"expected_resource": resource, "consume": "false", "charge": "false"},
                     headers={"X-Api-Key": settings.api_key, "Authorization": f"L402 {run.probe_macaroon}"},
                 )
             body = response.json()
@@ -936,20 +1106,9 @@ def _block_existing_outputs(
     allow_x402: bool,
 ) -> bool:
     """Refuse a foreign YAML or snippet before an account or a key is created."""
-    config = options.yaml_out or "satsgate-proxy.yaml"
-    plain = render_yaml(api_url=api_url, upstream=options.upstream, route_path=options.path, config=config)
-    owned = {plain}
+    owned = {_render(options, api_url)}
     if allow_x402:
-        owned.add(
-            render_yaml(
-                api_url=api_url,
-                upstream=options.upstream,
-                route_path=options.path,
-                x402=True,
-                public_base=options.public_url,
-                config=config,
-            )
-        )
+        owned.add(_render(options, api_url, x402=True))
     yaml_path = _yaml_path(root, options)
     if yaml_path.exists() and not yaml_path.is_symlink() and files.read_text(yaml_path) not in owned:
         _fail(
@@ -1013,6 +1172,24 @@ def _fill_next_steps(run: _Run, options: InitOptions) -> None:
         "A client that can reach the origin directly must fail closed.",
         "The packaged Caddy snippet is a note. It does not check the signature by itself.",
     ]
+    if options.kind == "mcp":
+        tools = _mcp_tools(options) or ()
+        priced = ", ".join(f"{name} ({price} sats)" for name, price in tools)
+        steps.insert(
+            1,
+            f"Point MCP clients at http://127.0.0.1:8080{options.mcp_path}. Paid tools: {priced}. "
+            "Every other MCP message is forwarded free.",
+        )
+        if not options.paid_tools:
+            if "example_tool_placeholder" not in run.warnings:
+                run.warnings.append("example_tool_placeholder")
+            steps.insert(
+                2,
+                f"{_PLACEHOLDER_TOOL} is a placeholder. Delete the YAML and run satsgate init --kind mcp "
+                "--paid-tool NAME=SATS with the tool you charge for. The keys are reused.",
+            )
+    if run.lud21 and run.lud21.get("supported") is False:
+        steps.append(guide.guide_step("init", replace=True))
     if run.x402:
         if run.kept_usdc:
             steps.append(
@@ -1027,9 +1204,11 @@ def _fill_next_steps(run: _Run, options: InitOptions) -> None:
         )
         steps.append(f"Buyers need a public URL. server.public_base is {options.public_url}.")
     elif run.connect_expires is not None:
-        steps.append("Open the connect link, connect the wallet, then run satsgate init again.")
+        steps.append(
+            "Open the connect link, connect the wallet, then run satsgate init again with --want-usdc."
+        )
     else:
-        steps.append("To try USDC, run satsgate init again with --want-usdc.")
+        steps.append("To also accept USDC on Base, run satsgate init again with --want-usdc.")
     if run.terms_url:
         steps.append(f"Terms: {run.terms_url}")
     if options.docker:
@@ -1060,6 +1239,72 @@ def _finish_success(run: _Run, console: _Console) -> None:
             console.say(step)
 
 
+def _address_guide(run: _Run, console: _Console) -> None:
+    run.address_options = guide.address_options()
+    if console.human:
+        for line in guide.guide_lines():
+            console.say(line)
+    else:
+        run.next_steps.append(guide.guide_step())
+
+
+def _mcp_options(run: _Run, options: InitOptions, console: _Console) -> bool:
+    path = (options.mcp_path or "").strip()
+    if not path.startswith("/") or "*" in path or "?" in path or "#" in path:
+        _fail(run, code="bad_mcp_path", step="validate", message="--mcp-path must start with / and has no *.", exit_code=2, status="usage")
+        return False
+    options.mcp_path = path
+    if options.paid_tools or not console.human:
+        names = [name for name, _price in options.paid_tools]
+        if len(set(names)) != len(names):
+            _fail(run, code="bad_paid_tool", step="validate", message="Each --paid-tool name can appear once.", exit_code=2, status="usage")
+            return False
+        return True
+    name = console.ask(f"Tool to charge for (Enter for {_PLACEHOLDER_TOOL}): ").strip()
+    if not name:
+        return True
+    price_text = console.ask(f"Price in sats for {name} [{_PLACEHOLDER_SATS}]: ").strip() or str(_PLACEHOLDER_SATS)
+    parsed = parse_paid_tool(f"{name}={price_text}")
+    if parsed is None:
+        _fail(
+            run,
+            code="bad_paid_tool",
+            step="validate",
+            message="A tool name uses letters, digits, '_', '.', or '-', and the price is 1 to 10000000 sats.",
+            exit_code=2,
+            status="usage",
+        )
+        return False
+    options.paid_tools = [parsed]
+    return True
+
+
+def _offer_other_address(run: _Run, console: _Console, client: SatsgateClient, probe_and_check: Any) -> bool:
+    """Human mode only. After a `false` LUD-21 answer, offer another address. The YAML does not change."""
+    tries = 0
+    while console.human and run.lud21 and run.lud21.get("supported") is False and tries < _MAX_ADDRESS_RETRIES:
+        console.say("This address works for agents. A person paying the QR may not be able to finish.")
+        for line in guide.guide_lines()[1:]:
+            console.say(line)
+        answer = console.ask("Try another Lightning Address? [y/N] ")
+        if answer.strip().lower() not in {"y", "yes"}:
+            return True
+        new = console.ask("Lightning Address: ").strip()
+        if not looks_like_lightning_address(new):
+            console.say("That is not a user@domain name. The current address stays.")
+            return True
+        tries += 1
+        if not _set_payee(run, client, new, replace=True):
+            return False
+        for code in ("lud21_not_supported", "lud21_not_checked"):
+            if code in run.warnings:
+                run.warnings.remove(code)
+        run.lud21 = None
+        if not probe_and_check():
+            return False
+    return True
+
+
 def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run) -> None:
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     sdk_transport, proxy_transport = _split_transport(transport)
@@ -1080,9 +1325,22 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 status="symlink_refused",
             )
             return
+    kind = options.kind
+    if kind is None and console.human:
+        kind = console.ask("What are you charging for? [api/mcp] (Enter for api): ").strip().lower() or "api"
+    kind = kind or "api"
+    if kind not in {"api", "mcp"}:
+        _fail(run, code="bad_kind", step="validate", message="--kind must be api or mcp.", exit_code=2, status="usage")
+        return
+    options.kind = kind
+    run.kind = kind
+    if kind == "mcp" and not _mcp_options(run, options, console):
+        return
+    if options.upstream is None:
+        options.upstream = _MCP_UPSTREAM if kind == "mcp" else _API_UPSTREAM
     address = (options.lightning_address or "").strip()
     if console.human and not address:
-        address = console.ask("Lightning Address: ").strip()
+        address = console.ask("Lightning Address (Enter if you don't have one): ").strip()
     if not address:
         _fail(
             run,
@@ -1092,6 +1350,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             exit_code=2,
             status="usage",
         )
+        _address_guide(run, console)
         return
     if not looks_like_lightning_address(address):
         _fail(
@@ -1104,17 +1363,9 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         )
         return
     run.payee = address
-    want = options.want_usdc
-    if console.human and want is None:
-        answer = console.ask("Accept USDC test mode? [y/N] ")
-        want = answer.strip().lower() in {"y", "yes"}
-    elif want is None:
-        want = False
-    framework = options.framework
-    if console.human and framework is None:
-        framework = console.ask("Origin snippet [fastapi/express/nginx/none]: ").strip().lower() or "none"
-    elif framework is None:
-        framework = "none"
+    # USDC test mode and the origin snippet are flags only. Human mode no longer asks.
+    want = bool(options.want_usdc)
+    framework = options.framework or "none"
     if framework not in {"fastapi", "express", "nginx", "none"}:
         _fail(
             run,
@@ -1237,24 +1488,9 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 _fail(run, code=_error_code(exc), step="connect", message=str(exc), exit_code=1, status="failed")
                 return
             _deliver_connect(run, root, console, str(link["connect_url"]), int(link["expires_at"]))
-        config = options.yaml_out or "satsgate-proxy.yaml"
-        plain = render_yaml(api_url=raw_url, upstream=options.upstream, route_path=options.path, config=config)
-        yaml_text = render_yaml(
-            api_url=raw_url,
-            upstream=options.upstream,
-            route_path=options.path,
-            x402=run.x402,
-            public_base=options.public_url,
-            config=config,
-        )
-        x402_text = render_yaml(
-            api_url=raw_url,
-            upstream=options.upstream,
-            route_path=options.path,
-            x402=True,
-            public_base=options.public_url,
-            config=config,
-        )
+        plain = _render(options, raw_url)
+        yaml_text = _render(options, raw_url, x402=run.x402)
+        x402_text = _render(options, raw_url, x402=True)
         yaml_path = _place_yaml(run, root, options, console, yaml_text, plain=plain, x402_text=x402_text)
         if yaml_path is None:
             return
@@ -1263,9 +1499,31 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         except ConfigError as exc:
             _fail(run, code="invalid_yaml", step="write_yaml", message=str(exc), exit_code=1, status="failed")
             return
-        if not _probe(run, settings, proxy_transport, sdk_transport, options.path):
+        tools = _mcp_tools(options)
+        probe_tool = tools[0] if tools else None
+        resource = f"route:{_MCP_ROUTE}:{probe_tool[0]}" if probe_tool else "route:first"
+
+        def probe_and_check() -> bool:
+            if not _probe(
+                run,
+                settings,
+                proxy_transport,
+                sdk_transport,
+                _route_path(options),
+                mcp_tool=probe_tool[0] if probe_tool else None,
+                price_sats=probe_tool[1] if probe_tool else 10,
+            ):
+                return False
+            _check_lud21(run, settings, sdk_transport, resource)
+            save_last_check(run, root, run.payee or address, (run.lud21 or {}).get("supported"))
+            return True
+
+        if not probe_and_check():
             return
-        _check_lud21(run, settings, sdk_transport)
+        if not _offer_other_address(run, console, client, probe_and_check):
+            return
+        if run.lud21 and run.lud21.get("supported") is False and not console.human:
+            run.address_options = guide.address_options()
         if not _copy_snippets(run, root, console, options.framework or "none"):
             return
         if options.docker:
@@ -1279,16 +1537,31 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             )
             if compose is None:
                 return
-        run.route = {
-            "name": "first",
-            "path": options.path,
-            "price_sats": 10,
-            "access": "per_request",
-            "resource": "route:first",
-            "x402": run.x402,
-            "key_preview": key_preview(api_key),
-            "fingerprint": key_fingerprint(api_key),
-        }
+        if tools is not None:
+            run.route = {
+                "name": _MCP_ROUTE,
+                "kind": "mcp",
+                "path": options.mcp_path,
+                "signal": "in_band",
+                "default": "free",
+                "tools": {name: price for name, price in tools},
+                "resource": resource,
+                "x402": run.x402,
+                "key_preview": key_preview(api_key),
+                "fingerprint": key_fingerprint(api_key),
+            }
+        else:
+            run.route = {
+                "name": "first",
+                "kind": "api",
+                "path": options.path,
+                "price_sats": 10,
+                "access": "per_request",
+                "resource": "route:first",
+                "x402": run.x402,
+                "key_preview": key_preview(api_key),
+                "fingerprint": key_fingerprint(api_key),
+            }
         _fill_next_steps(run, options)
         _finish_success(run, console)
     finally:

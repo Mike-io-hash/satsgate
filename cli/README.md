@@ -16,9 +16,61 @@ uvx satsgate init
 
 or `pip install satsgate`, then `satsgate init`.
 
+Three commands:
+
+- `satsgate try` pays a demo paywall once, to your own Lightning Address, so you see a real 402 paid and unlocked before you configure anything of your own.
+- `satsgate init` writes the config for your API or your remote MCP server.
+- `satsgate status` reads the setup back.
+
+## Try it
+
+Once you have a Lightning Address, this takes about five minutes:
+
+```bash
+uvx satsgate try
+```
+
+`try` opens or reuses the free account in `.satsgate/`, sets your Lightning Address, and mints a restricted key for this run only. A demo origin, the proxy, and a buyer run in the same process. Nothing listens on a port. The buyer asks `GET /hello`, gets a 402 for 10 sats (`--sats` sets 1 to 1000), and the terminal shows the invoice and a QR a phone camera can scan (`--no-qr` hides it).
+
+The payment is real. The sats go to your own Lightning Address. Pay from a different wallet than the one behind that address, because some wallets cannot pay their own invoice. When the address advertises LUD-21 verify, `try` sees the payment by itself. Otherwise it asks for the payment preimage from the paying wallet. After the unlock it prints the demo response and the free unlocks left this month, then revokes the restricted key. It writes only under `.satsgate/`.
+
+An agent cannot scan a QR for its owner. It gets the invoice and checks later:
+
+```bash
+satsgate try --json --no-wait --lightning-address merchant@pay.example
+satsgate try --check <payment_hash> --json
+satsgate try --check <payment_hash> --preimage <hex> --json
+```
+
+`--no-wait` never prompts, even on a terminal. It returns `status` `awaiting_payment`, the `challenge` (`invoice`, `payment_hash`, `invoice_expires_at`), and a `check_command`. The macaroon stays in `.satsgate/try.json` and is not printed. `--check` reads the status once and returns `paid`, `pending` (with `retry_after_seconds`), `expired`, `preimage_required`, or `preimage_rejected`. A check does not debit and does not use a free unlock. With `--json` and without `--no-wait`, `try` waits for the payment when the address advertises LUD-21 verify and prints the invoice on stderr; otherwise it returns like `--no-wait`.
+
+## API or MCP
+
+Human mode asks what you are charging for. Agent mode defaults to `--kind api`.
+
+```bash
+satsgate init --json --lightning-address merchant@pay.example --kind mcp --paid-tool deep_search=21
+```
+
+`--kind mcp` writes one route with `methods: [POST, DELETE]` on `--mcp-path` (default `/mcp`), `signal: in_band`, `default: free`, and one entry per `--paid-tool NAME=SATS`. Only those tools are charged; every other MCP message is forwarded free. The upstream default is `http://127.0.0.1:8000`. Without `--paid-tool`, the route uses `example_tool` at 10 sats and warns `example_tool_placeholder`. The check is an unpaid `tools/call` through the in-memory proxy, and `route` in the JSON lists the tools. The resource of a paid tool is `route:mcp:<tool>`.
+
+## Lightning Address
+
+When the Lightning Address is missing, or does not advertise LUD-21 verify, `init` and `try` list providers that advertised LUD-21 verify on a given date. Human mode prints the list. Agent mode adds `address_options` (`checked_on`, `providers`) and a `next_steps` line. The list is alphabetical and is not an endorsement. It can change: the live check on your own address is what counts. In human mode, `init` offers to try another address after a negative check, up to three times. The YAML does not change.
+
+## Status
+
+```bash
+satsgate status
+satsgate status --json
+satsgate status --check-address
+```
+
+`status` shows the account (`key_preview` and fingerprint, never the key), the Lightning Address, the last LUD-21 check from `.satsgate/last-check.json`, the free unlocks left and when they reset, the prepaid balance, paid unlocks in the last 24 hours, the routes from `satsgate-proxy.yaml` with USDC on or off, and whether the proxy answers `GET /healthz` on its local address. `--check-address` checks the address again with one unpaid invoice; nothing is paid or debited. `--config` reads another YAML. Exit codes: 0 fine, 1 the API or the network failed, 2 usage (for example no account here), 3 something needs a decision (no address, an address without LUD-21 verify, a suspended account, USDC on a route without a verified EVM payee, or a rejected key).
+
 ## Human and agent
 
-Human mode prompts when stdin is a terminal and `--json` is not set. Agent mode (`--json`, or stdin that is not a terminal) never prompts. It prints one JSON object on stdout and notes on stderr. A missing Lightning Address is exit 2 and names `--lightning-address`.
+Human mode prompts when stdin is a terminal and `--json` is not set. It asks what you are charging for (API or MCP) and the Lightning Address. With MCP it also asks for the tool to charge for and its price. USDC test mode and the origin snippet are flags (`--want-usdc`, `--framework`). Agent mode (`--json`, or stdin that is not a terminal) never prompts. It prints one JSON object on stdout and notes on stderr. A missing Lightning Address is exit 2 and names `--lightning-address`.
 
 ```bash
 satsgate init --json --lightning-address merchant@pay.example
@@ -26,7 +78,7 @@ satsgate init --json --lightning-address merchant@pay.example --want-usdc
 satsgate init --docker --framework fastapi
 ```
 
-JSON (`schema_version` 1) includes `ok`, `status`, `exit_code`, `api_url`, `account` (`client_id`, `key_preview`, `fingerprint`, `reused`), `payee_lightning_address`, `usdc`, `files`, `route`, `test_402`, `lud21`, `start_command`, `next_steps`, `warnings`, and `error`. A key is shown as `sg_…` or `sgr_…` plus the last four characters, and as a fingerprint. The connect link is not a JSON field.
+JSON (`schema_version` 1) includes `ok`, `status`, `exit_code`, `api_url`, `kind`, `account` (`client_id`, `key_preview`, `fingerprint`, `reused`), `payee_lightning_address`, `usdc`, `files`, `route`, `test_402`, `lud21`, `address_options`, `start_command`, `next_steps`, `warnings`, and `error`. A key is shown as `sg_…` or `sgr_…` plus the last four characters, and as a fingerprint. The connect link is not a JSON field.
 
 ## LUD-21 check
 
@@ -58,6 +110,8 @@ Exit codes: 0 done, 1 the API or the network failed, 2 usage, 3 a human has to d
 | `.env` | 0600 when created here | `SATSGATE_API_KEY`, `SATSGATE_ORIGIN_SECRET` |
 | `satsgate-proxy.yaml` | | proxy config, no secrets |
 | `.satsgate/connect-link.txt` | 0600 | wallet link in agent mode |
+| `.satsgate/last-check.json` | 0600 | last LUD-21 result for `status`; a cache, not listed in `files` |
+| `.satsgate/try.json` | 0600 | the pending `try` for `--check`, with its macaroon |
 
 A second run reuses the account and the keys. An existing YAML or snippet is not overwritten (agent exit 3 `file_exists`). A different `SATSGATE_*` value is exit 3 `env_conflict`. A symlink is refused. On Windows the run finishes and warns `permissions_not_restricted`; WSL is the supported way to get owner-only files.
 
@@ -72,7 +126,7 @@ USDC payments use Base only. Ethereum mainnet, Polygon, Solana, Arbitrum, and an
 
 `payTo` must be an address you control on Base. The USDC moves from the buyer to that address. Satsgate does not hold a buyer wallet and does not run its own facilitator.
 
-`--want-usdc` mints a one-time connect link when the EVM payee is not verified yet. A terminal prints the link once and can open it. Otherwise it is written to `.satsgate/connect-link.txt` and is not printed. After the payee is verified, a later run sets `x402: true` and `x402_mode: test`. The unpaid 402 then includes a Base Sepolia offer. Paying that offer is a later step for a buyer agent (`satsgate-mcp-pay`), with the key on the buyer's machine. Test mode is free.
+When USDC is off, the next steps of a successful `init` include: "To also accept USDC on Base, run satsgate init again with --want-usdc." `--want-usdc` mints a one-time connect link when the EVM payee is not verified yet. A terminal prints the link once and can open it. Otherwise it is written to `.satsgate/connect-link.txt` and is not printed. After the payee is verified, a later run sets `x402: true` and `x402_mode: test`. The unpaid 402 then includes a Base Sepolia offer. Paying that offer is a later step for a buyer agent (`satsgate-mcp-pay`), with the key on the buyer's machine. Test mode is free.
 
 To turn USDC test mode off, delete the YAML and run `init` again. It is regenerated and the keys are reused. Manual edits to the YAML are lost. To keep them, remove the route's `x402` and `x402_mode` lines and restart the proxy instead.
 
@@ -84,7 +138,7 @@ Lightning has no test network. A paid Lightning request moves real sats to the m
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-`satsgate` 0.1.4. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.15.1`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`.
+`satsgate` 0.2.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.15.1`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`.
 
 ## Contributors' note
 
