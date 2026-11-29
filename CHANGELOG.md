@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - 2026-11-29
+
+`satsgate` 0.2.0. `satsgate-proxy`, `satsgate-mcp`, and `satsgate-sdk` are unchanged. Core stays 0.20.5 and the hosted gate 0.15.3. No production change.
+
+`satsgate` 0.2.0 requires `satsgate-proxy` 0.15.1 or later 0.15 and adds `segno` for the terminal QR.
+
+### Added
+- `satsgate try` pays a demo paywall once, to your own Lightning Address. The demo origin, the proxy, and the buyer run in one process, and nothing listens on a port. It shows the invoice as a QR a phone camera can scan, waits for the payment, and prints the unlocked response. The payment is real and goes to your own address; pay it from a different wallet. It mints a restricted key for the run, revokes it at the end, and writes only under `.satsgate/`.
+- `satsgate try --json --no-wait` returns the invoice at once, with `status` `awaiting_payment` and a `check_command`. `satsgate try --check <payment_hash>` reads once whether it was paid: `paid`, `pending`, `expired`, or `preimage_required`. `--preimage` finishes a payment to an address without LUD-21 verify. A check does not debit and does not use a free unlock.
+- `satsgate status` shows the account, the Lightning Address and its last LUD-21 check, the free unlocks left, the prepaid balance, paid unlocks in the last 24 hours, the routes and USDC per route from the YAML, and whether the local proxy answers `/healthz`. `--check-address` checks the address again. It reads existing endpoints and never prints a key. Exit 3 means something needs a decision.
+- `satsgate init --kind mcp` writes an MCP route priced per tool. `--paid-tool NAME=SATS` sets each paid tool and can be repeated. Without it the route uses `example_tool` at 10 sats and warns `example_tool_placeholder`. The check is an unpaid `tools/call` through the in-memory proxy. The JSON adds `kind`.
+- When the Lightning Address is missing or does not advertise LUD-21 verify, `init` and `try` list providers that advertised LUD-21 verify on a given date, in the new `address_options` JSON field and in human mode. The live check on your own address is what counts. In human mode, `init` offers to try another address.
+
+### Changed
+- Human mode asks what you are charging for (API or MCP) and no longer asks about USDC test mode or the origin snippet. Use `--want-usdc` and `--framework`. Agent mode defaults to `--kind api`, and its existing JSON fields are unchanged.
+- When USDC is off, the next steps of a successful `init` include: to also accept USDC on Base, run `satsgate init` again with `--want-usdc`. If that run mints a connect link, the next step is to connect the wallet and run `satsgate init --want-usdc` again.
+- `init` saves the LUD-21 result in `.satsgate/last-check.json` for `satsgate status`.
+
 ## [0.20.5] - 2026-11-28
 
 Documentation and hosted gate onboarding improvements. Core **0.20.5** and hosted gate **0.15.3**. Packages are unchanged and nothing is published. No new table, column, or environment variable.

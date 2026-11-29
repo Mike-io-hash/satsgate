@@ -12,10 +12,18 @@ Fastest path: `satsgate init`
 uvx satsgate init
 ```
 
+Once you have a Lightning Address, `satsgate try` shows a real payment unlock a request in about five minutes, before you configure your own paywall. It pays a demo paywall in the same process, to your own address:
+
+```bash
+uvx satsgate try
+```
+
+No Lightning Address yet? `satsgate try` and `satsgate init` list providers that advertised LUD-21 verify on a given date. The live check on your own address is what counts.
+
 ## Who it is for
 
 - You run an API or a remote MCP server and want agents to pay per request.
-- You are an agent setting this up for your owner. Use `satsgate init --json`. It does not prompt.
+- You are an agent setting this up for your owner. Use `satsgate init --json`. It does not prompt. `satsgate try --json --no-wait` returns an invoice for your owner to pay, and `satsgate status --json` reads the setup back.
 - You are a buyer agent. Use `satsgate-mcp` to read a 402, pay, and fetch.
 
 ## Why Satsgate
@@ -39,7 +47,9 @@ pip install satsgate
 satsgate init
 ```
 
-An agent passes `--json` and `--lightning-address merchant@pay.example`.
+An agent passes `--json` and `--lightning-address merchant@pay.example`. For a remote MCP server, pass `--kind mcp` and `--paid-tool NAME=SATS` for each tool you charge for.
+
+`satsgate status` shows the account, the Lightning Address check, the free unlocks left, and whether the local proxy answers.
 
 Start the proxy:
 
