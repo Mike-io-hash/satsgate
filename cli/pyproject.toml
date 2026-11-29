@@ -1,6 +1,6 @@
 [project]
 name = "satsgate"
-version = "0.1.4"
+version = "0.2.0"
 description = "Charge AI agents in Lightning and USDC on the same 402. Payments go straight to your wallet. 500 free unlocks a month."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -16,6 +16,7 @@ classifiers = [
 dependencies = [
   "satsgate-sdk>=0.10.1,<0.11",
   "satsgate-proxy>=0.15.1,<0.16",
+  "segno>=1.6.0",
 ]
 
 [project.optional-dependencies]
@@ -40,4 +41,4 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-satsgate = ["snippets/*"]
+satsgate = ["snippets/*", "lud21_providers.json"]

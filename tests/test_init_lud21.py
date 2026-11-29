@@ -146,7 +146,7 @@ def test_la_1_5_human_mode_prints_the_result(tmp_path: Path) -> None:
             tmp_path,
             transport,
             json_mode=False,
-            stdin=Scripted([], tty=True),
+            stdin=Scripted(["\n", "n\n"], tty=True),
         )
     finally:
         http.__exit__(None, None, None)

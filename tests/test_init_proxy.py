@@ -558,8 +558,11 @@ def test_t_c_4_1_agent_connect_link_stays_out_of_json_and_logs(
     assert stat.S_IMODE(link.stat().st_mode) == 0o600
     assert body["usdc"]["connect_link_file"].endswith("connect-link.txt")
     assert isinstance(body["usdc"]["expires_at"], int)
-    assert any("Open the connect link" in step for step in body["next_steps"])
-    assert not any("--want-usdc" in step for step in body["next_steps"])
+    assert any(
+        "Open the connect link" in step and "satsgate init again with --want-usdc" in step
+        for step in body["next_steps"]
+    )
+    assert not any("To also accept USDC on Base" in step for step in body["next_steps"])
     blob = out + err + caplog.text + json.dumps(body)
     assert url not in blob
 
@@ -570,8 +573,8 @@ def test_t_c_4_2_human_tty_prints_the_link_once_and_a_pipe_writes_the_file(tmp_p
     pipe_dir = tmp_path / "pipe"
     tty_dir.mkdir()
     pipe_dir.mkdir()
-    tty_in = Scripted(["merchant@pay.example\n", "y\n", "none\n", "n\n"], tty=True)
-    pipe_in = Scripted(["merchant@pay.example\n", "y\n", "none\n"], tty=True)
+    tty_in = Scripted(["\n", "merchant@pay.example\n", "n\n", "n\n"], tty=True)
+    pipe_in = Scripted(["\n", "merchant@pay.example\n", "n\n"], tty=True)
     try:
         tty_code, _tty_body, tty_out, tty_err = invoke(
             tty_dir,
@@ -579,7 +582,7 @@ def test_t_c_4_2_human_tty_prints_the_link_once_and_a_pipe_writes_the_file(tmp_p
             stdin=tty_in,
             json_mode=False,
             lightning_address=None,
-            want_usdc=None,
+            want_usdc=True,
             framework=None,
             stdout_tty=True,
         )
@@ -589,7 +592,7 @@ def test_t_c_4_2_human_tty_prints_the_link_once_and_a_pipe_writes_the_file(tmp_p
             stdin=pipe_in,
             json_mode=False,
             lightning_address=None,
-            want_usdc=None,
+            want_usdc=True,
             framework=None,
             stdout_tty=False,
         )

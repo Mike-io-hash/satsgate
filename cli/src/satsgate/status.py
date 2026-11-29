@@ -1,0 +1,350 @@
+"""`satsgate status`: one screen with the account, the address check, the quota, and the local proxy.
+
+It reads existing endpoints only. It never prints a key and never pays.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TextIO
+
+import httpx
+import yaml
+from satsgate_proxy.config import key_fingerprint
+from satsgate_sdk import SatsgateError
+
+from satsgate import files, guide
+from satsgate.init import (
+    _LAST_CHECK,
+    DEFAULT_API,
+    _account_path,
+    _client,
+    _Console,
+    _error_code,
+    _quiet_http,
+    _read_account_key,
+    _restore_http,
+    _Run,
+    _split_transport,
+    _tty,
+    key_preview,
+    save_last_check,
+    validate_api_url,
+)
+
+_CHECK_RESOURCE = "route:status-check"
+
+
+@dataclass
+class StatusOptions:
+    api_url: str | None = None
+    json_mode: bool = False
+    config: str = "satsgate-proxy.yaml"
+    check_address: bool = False
+    cwd: Path | None = None
+
+
+def _read_last_check(root: Path) -> dict[str, Any] | None:
+    path = root / ".satsgate" / _LAST_CHECK
+    if not path.exists() or path.is_symlink():
+        return None
+    try:
+        data = json.loads(files.read_text(path))
+    except (ValueError, files.FileRefusal):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _yaml_summary(root: Path, config: str) -> dict[str, Any] | None:
+    path = Path(config)
+    if not path.is_absolute():
+        path = root / path
+    if not path.exists() or path.is_symlink():
+        return None
+    try:
+        data = yaml.safe_load(files.read_text(path))
+    except (yaml.YAMLError, files.FileRefusal):
+        return {"config": config, "readable": False}
+    if not isinstance(data, dict):
+        return {"config": config, "readable": False}
+    server = data.get("server") if isinstance(data.get("server"), dict) else {}
+    host = str(server.get("host") or "127.0.0.1")
+    port = server.get("port") or 8080
+    routes = []
+    for item in data.get("routes") or []:
+        if not isinstance(item, dict):
+            continue
+        entry: dict[str, Any] = {"name": item.get("name"), "path": item.get("path"), "usdc": bool(item.get("x402"))}
+        if isinstance(item.get("mcp"), dict):
+            tools = item["mcp"].get("tools") if isinstance(item["mcp"].get("tools"), dict) else {}
+            entry["kind"] = "mcp"
+            entry["tools"] = {
+                str(name): value.get("price_sats") for name, value in tools.items() if isinstance(value, dict)
+            }
+        else:
+            entry["kind"] = "api"
+            entry["price_sats"] = item.get("price_sats")
+        routes.append(entry)
+    return {"config": config, "readable": True, "host": host, "port": port, "routes": routes}
+
+
+def _local_target(host: str) -> str | None:
+    """Where to reach a proxy that listens on `host` from this machine. None when it is not local."""
+    if host == "localhost":
+        return "127.0.0.1"
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if address.is_unspecified:
+        return "127.0.0.1" if address.version == 4 else "::1"
+    return host if address.is_loopback else None
+
+
+def _proxy_health(summary: dict[str, Any] | None, transport: Any) -> dict[str, Any] | None:
+    if summary is None or not summary.get("readable"):
+        return None
+    host = str(summary["host"])
+    out: dict[str, Any] = {"listen": f"{host}:{summary['port']}", "running": None, "version": None}
+    target = _local_target(host)
+    if target is None:
+        return out
+    url_host = f"[{target}]" if ":" in target else target
+    try:
+        with httpx.Client(timeout=1.0, transport=transport) as http:
+            response = http.get(f"http://{url_host}:{summary['port']}/healthz")
+        body = response.json()
+        out["running"] = response.status_code == 200 and body.get("component") == "satsgate-proxy"
+        out["version"] = body.get("version") if out["running"] else None
+    except (httpx.HTTPError, ValueError, AttributeError):
+        out["running"] = False
+    return out
+
+
+def _live_check(api_url: str, key: str, transport: Any) -> bool | None:
+    """Mint one unpaid challenge with the account key and read its status once. Nothing is paid or debited."""
+    client = _client(api_url, key, transport)
+    try:
+        challenge = client.paywall_challenge(resource=_CHECK_RESOURCE, amount_sats=1)
+    except SatsgateError:
+        return None
+    finally:
+        client.close()
+    try:
+        with httpx.Client(timeout=10.0, transport=transport) as http:
+            response = http.get(
+                f"{api_url.rstrip('/')}/v1/paywall/status/{challenge.payment_hash}",
+                params={"expected_resource": _CHECK_RESOURCE, "consume": "false", "charge": "false"},
+                headers={"X-Api-Key": key, "Authorization": f"L402 {challenge.macaroon}"},
+            )
+        body = response.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+    if response.status_code == 200 and body.get("status") == "pending":
+        return True
+    if response.status_code == 401 and body.get("error") == "preimage_required":
+        return False
+    return None
+
+
+def _sites(api_url: str, key: str, transport: Any) -> dict[str, Any] | None:
+    try:
+        with httpx.Client(timeout=10.0, transport=transport) as http:
+            response = http.get(f"{api_url.rstrip('/')}/v1/sites/mine", headers={"X-Api-Key": key})
+        body = response.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+    if response.status_code != 200 or not isinstance(body, dict):
+        return None
+    sites = body.get("sites") or []
+    live = [s for s in sites if isinstance(s, dict) and (s.get("activation") or {}).get("live")]
+    return {"count": len(sites), "live": len(live)}
+
+
+def run_status(
+    options: StatusOptions,
+    *,
+    transport: Any = None,
+    stdin: TextIO | None = None,
+    stdout: TextIO | None = None,
+    stderr: TextIO | None = None,
+) -> int:
+    stdin = stdin if stdin is not None else sys.stdin
+    stdout = stdout if stdout is not None else sys.stdout
+    stderr = stderr if stderr is not None else sys.stderr
+    human = _tty(stdout) and not options.json_mode
+    console = _Console(stdin, stdout, stderr, human=human)
+    previous = _quiet_http()
+    try:
+        body = _collect(options, transport)
+    finally:
+        _restore_http(previous)
+    if human:
+        for line in _human_lines(body):
+            console.say(line)
+    else:
+        stdout.write(json.dumps(body) + "\n")
+    return int(body["exit_code"])
+
+
+def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
+    root = Path(options.cwd) if options.cwd is not None else Path.cwd()
+    sdk_transport, _proxy = _split_transport(transport)
+    health_transport = getattr(transport, "health", None)
+    api_url = (options.api_url or os.environ.get("SATSGATE_API_URL") or DEFAULT_API).strip()
+    body: dict[str, Any] = {
+        "schema_version": 1,
+        "ok": False,
+        "status": "failed",
+        "exit_code": 1,
+        "api_url": api_url,
+        "account": None,
+        "payee_lightning_address": None,
+        "lud21": None,
+        "quota": None,
+        "balance_sats": None,
+        "usage_24h": None,
+        "usdc": None,
+        "proxy": None,
+        "routes": None,
+        "sites": None,
+        "address_options": None,
+        "next_steps": [],
+        "warnings": [],
+        "error": None,
+    }
+    problem = validate_api_url(api_url)
+    if problem:
+        body.update(status="usage", exit_code=2, error={"code": "bad_api_url", "message": problem})
+        return body
+    key = _read_account_key(_account_path(root)) if _account_path(root).exists() else None
+    if not key:
+        body.update(
+            status="usage",
+            exit_code=2,
+            error={"code": "missing_account", "message": "No account in .satsgate/. Run satsgate try or satsgate init here."},
+        )
+        return body
+    client = _client(api_url, key, sdk_transport)
+    try:
+        info = client.get_client()
+        usage = client.usage_summary(since_hours=24)
+    except SatsgateError as exc:
+        code = _error_code(exc)
+        message = "The account key was rejected." if exc.status_code in {401, 403} else str(exc)
+        body["error"] = {"code": code, "message": message}
+        if exc.status_code in {401, 403}:
+            body.update(status="attention", exit_code=3)
+        return body
+    except Exception as exc:
+        body["error"] = {"code": "network", "message": exc.__class__.__name__}
+        return body
+    finally:
+        client.close()
+    body["account"] = {
+        "client_id": info.get("client_id"),
+        "key_preview": key_preview(key),
+        "fingerprint": key_fingerprint(key),
+        "suspended": bool(info.get("suspended")),
+        "terms_url": info.get("terms_url"),
+    }
+    payee = (info.get("payee_lightning_address") or "").strip() or None
+    body["payee_lightning_address"] = payee
+    body["quota"] = {"free_unlocks_left": info.get("quota_remaining"), "resets_at": info.get("quota_resets_at")}
+    body["balance_sats"] = info.get("balance_sats")
+    summary = usage.get("summary") if isinstance(usage, dict) else None
+    if isinstance(summary, dict):
+        body["usage_24h"] = {"paid_unlocks": summary.get("verify_events"), "credits_out": summary.get("credits_out")}
+    attention: list[str] = []
+    cached = _read_last_check(root)
+    lud21: dict[str, Any] | None = None
+    if options.check_address and payee:
+        state = _live_check(api_url, key, sdk_transport)
+        scratch = _Run()
+        save_last_check(scratch, root, payee, state)
+        body["warnings"].extend(scratch.warnings)
+        saved = _read_last_check(root) or {}
+        lud21 = {"supported": state, "checked_at": saved.get("checked_at"), "source": "live"}
+    elif cached and payee and cached.get("lightning_address") == payee:
+        lud21 = {"supported": cached.get("lud21"), "checked_at": cached.get("checked_at"), "source": "cache"}
+    elif payee:
+        lud21 = {"supported": None, "checked_at": None, "source": None}
+        body["next_steps"].append("Run satsgate status --check-address to check the Lightning Address now.")
+    body["lud21"] = lud21
+    if payee is None:
+        attention.append("no_lightning_address")
+        body["next_steps"].append(guide.guide_step("try"))
+        body["address_options"] = guide.address_options()
+    elif lud21 and lud21["supported"] is False:
+        attention.append("lud21_not_supported")
+        body["next_steps"].append(guide.guide_step("init", replace=True))
+        body["address_options"] = guide.address_options()
+    if body["account"]["suspended"]:
+        attention.append("account_suspended")
+    summary_yaml = _yaml_summary(root, options.config)
+    if summary_yaml is not None and summary_yaml.get("readable"):
+        body["routes"] = summary_yaml["routes"]
+    elif summary_yaml is not None:
+        body["warnings"].append("config_not_readable")
+    body["proxy"] = _proxy_health(summary_yaml, health_transport)
+    if body["proxy"] is not None and body["proxy"]["running"] is False:
+        body["next_steps"].append("The proxy is not answering. Start it: uvx --env-file .env satsgate-proxy --config " + options.config)
+    usdc_routes = [r["name"] for r in body["routes"] or [] if r.get("usdc")]
+    body["usdc"] = {"payee_verified": bool(info.get("payee_evm_verified")), "routes": usdc_routes}
+    if usdc_routes and not body["usdc"]["payee_verified"]:
+        attention.append("usdc_payee_not_verified")
+    body["sites"] = _sites(api_url, key, sdk_transport)
+    body["warnings"].extend(attention)
+    if attention:
+        body.update(ok=False, status="attention", exit_code=3)
+    else:
+        body.update(ok=True, status="ok", exit_code=0)
+    return body
+
+
+def _human_lines(body: dict[str, Any]) -> list[str]:
+    if body["error"]:
+        return [str(body["error"]["message"])]
+    lines: list[str] = []
+    account = body["account"] or {}
+    lines.append(f"Account {account.get('key_preview')} fp {account.get('fingerprint')}")
+    if account.get("suspended"):
+        lines.append("The account is suspended.")
+    lines.append(f"Lightning Address: {body['payee_lightning_address'] or 'not set'}")
+    lud21 = body["lud21"]
+    if lud21 is not None:
+        state = {True: "advertises LUD-21 verify", False: "does not advertise LUD-21 verify", None: "not checked"}[
+            lud21["supported"]
+        ]
+        when = f" (checked {lud21['checked_at']})" if lud21.get("checked_at") else ""
+        lines.append(f"LUD-21: {state}{when}")
+    quota = body["quota"] or {}
+    lines.append(f"Free unlocks left this month: {quota.get('free_unlocks_left')} (resets {quota.get('resets_at')})")
+    lines.append(f"Prepaid balance: {body['balance_sats']} sats")
+    usage = body["usage_24h"]
+    if usage:
+        lines.append(f"Paid unlocks in the last 24 h: {usage.get('paid_unlocks')}")
+    proxy = body["proxy"]
+    if proxy is None:
+        lines.append("Proxy config: not found")
+    else:
+        running = {True: "running", False: "not running", None: "not checked"}[proxy["running"]]
+        lines.append(f"Proxy {proxy['listen']}: {running}")
+    for route in body["routes"] or []:
+        if route.get("kind") == "mcp":
+            tools = ", ".join(f"{name} {price} sats" for name, price in (route.get("tools") or {}).items())
+            lines.append(f"Route {route['name']} {route['path']}: MCP, {tools}, USDC {'on' if route['usdc'] else 'off'}")
+        else:
+            lines.append(
+                f"Route {route['name']} {route['path']}: {route.get('price_sats')} sats, USDC {'on' if route['usdc'] else 'off'}"
+            )
+    sites = body["sites"]
+    if sites and sites["count"]:
+        lines.append(f"Hosted gate sites: {sites['count']}, live {sites['live']}")
+    lines.extend(body["next_steps"])
+    return lines

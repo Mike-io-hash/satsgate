@@ -6,7 +6,9 @@ import argparse
 import sys
 
 from satsgate import __version__
-from satsgate.init import InitOptions, run_init
+from satsgate.init import InitOptions, parse_paid_tool, run_init
+from satsgate.status import StatusOptions, run_status
+from satsgate.trial import TryOptions, run_try
 from satsgate_proxy import __version__ as proxy_version
 from satsgate_sdk import __version__ as sdk_version
 
@@ -16,7 +18,7 @@ def version_line() -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="satsgate", description="Set up a self-hosted satsgate paywall.")
+    parser = argparse.ArgumentParser(prog="satsgate", description="Try, set up, and check a self-hosted satsgate paywall.")
     parser.add_argument("--version", action="store_true", help="Print the satsgate, SDK, and proxy versions.")
     sub = parser.add_subparsers(dest="command")
     init = sub.add_parser("init", help="Write a paywall config for a Lightning Address.")
@@ -31,8 +33,26 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Origin check to copy next to the config.",
     )
-    init.add_argument("--path", default="/paid/**", help="Route path. Default: /paid/**.")
-    init.add_argument("--upstream", default="http://127.0.0.1:3000", help="Origin base URL.")
+    init.add_argument(
+        "--kind",
+        choices=("api", "mcp"),
+        default=None,
+        help="What you charge for: an HTTP API or a remote MCP server. Human mode asks. Agent default: api.",
+    )
+    init.add_argument("--path", default="/paid/**", help="API route path. Default: /paid/**.")
+    init.add_argument("--mcp-path", default="/mcp", help="MCP endpoint path with --kind mcp. Default: /mcp.")
+    init.add_argument(
+        "--paid-tool",
+        action="append",
+        default=[],
+        metavar="NAME=SATS",
+        help="With --kind mcp, a tool to charge for and its price in sats. Repeat for more tools.",
+    )
+    init.add_argument(
+        "--upstream",
+        default=None,
+        help="Origin base URL. Default: http://127.0.0.1:3000, or http://127.0.0.1:8000 with --kind mcp.",
+    )
     init.add_argument(
         "--public-url",
         default="http://127.0.0.1:8080",
@@ -49,6 +69,32 @@ def build_parser() -> argparse.ArgumentParser:
         "--replace-lightning-address",
         action="store_true",
         help="Replace a different Lightning Address already saved on the account.",
+    )
+
+    trial = sub.add_parser("try", help="Pay a demo paywall once, to your own Lightning Address.")
+    trial.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    trial.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    trial.add_argument("--lightning-address", default=None, help="Lightning Address that receives the test payment.")
+    trial.add_argument("--sats", type=int, default=10, help="Price of the demo request, 1 to 1000 sats. Default: 10.")
+    trial.add_argument("--no-wait", action="store_true", help="With --json, print the invoice and return at once.")
+    trial.add_argument("--check", default=None, metavar="PAYMENT_HASH", help="Read once whether a pending try was paid.")
+    trial.add_argument("--preimage", default=None, help="With --check, the payment preimage from the payer's wallet.")
+    trial.add_argument("--timeout", type=int, default=600, help="Seconds to wait for the payment. Default: 600.")
+    trial.add_argument("--no-qr", action="store_true", help="Print the invoice without the QR.")
+    trial.add_argument(
+        "--replace-lightning-address",
+        action="store_true",
+        help="Replace a different Lightning Address already saved on the account.",
+    )
+
+    status = sub.add_parser("status", help="Show the account, the Lightning Address check, the quota, and the proxy.")
+    status.add_argument("--json", action="store_true", help="Print one JSON object.")
+    status.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    status.add_argument("--config", default="satsgate-proxy.yaml", help="Proxy config to read. Default: satsgate-proxy.yaml.")
+    status.add_argument(
+        "--check-address",
+        action="store_true",
+        help="Check LUD-21 verify on the Lightning Address now instead of using the saved result.",
     )
     return parser
 
@@ -69,6 +115,33 @@ def options_from(args: argparse.Namespace) -> InitOptions:
         new_account=bool(args.new_account),
         replace_lightning_address=bool(args.replace_lightning_address),
         replace_api_key=bool(args.replace_api_key),
+        kind=args.kind,
+        mcp_path=args.mcp_path,
+        paid_tools=list(args.parsed_tools),
+    )
+
+
+def try_options_from(args: argparse.Namespace) -> TryOptions:
+    return TryOptions(
+        api_url=args.api_url,
+        lightning_address=args.lightning_address,
+        sats=int(args.sats),
+        json_mode=bool(args.json),
+        no_wait=bool(args.no_wait),
+        check=args.check,
+        preimage=args.preimage,
+        timeout=int(args.timeout),
+        no_qr=bool(args.no_qr),
+        replace_lightning_address=bool(args.replace_lightning_address),
+    )
+
+
+def status_options_from(args: argparse.Namespace) -> StatusOptions:
+    return StatusOptions(
+        api_url=args.api_url,
+        json_mode=bool(args.json),
+        config=args.config,
+        check_address=bool(args.check_address),
     )
 
 
@@ -78,9 +151,22 @@ def run(argv: list[str] | None = None) -> int:
     if args.version:
         sys.stdout.write(version_line())
         return 0
+    if args.command == "try":
+        return run_try(try_options_from(args))
+    if args.command == "status":
+        return run_status(status_options_from(args))
     if args.command != "init":
         parser.print_help(sys.stderr)
         return 2
+    parsed = []
+    for value in args.paid_tool:
+        tool = parse_paid_tool(value)
+        if tool is None:
+            parser.error(f"--paid-tool {value!r}: use NAME=SATS, a tool name and 1 to 10000000 sats")
+        parsed.append(tool)
+    if parsed and args.kind != "mcp":
+        parser.error("--paid-tool needs --kind mcp")
+    args.parsed_tools = parsed
     return run_init(options_from(args))
 
 
