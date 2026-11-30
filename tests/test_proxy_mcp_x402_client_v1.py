@@ -31,6 +31,7 @@ from mcp.server.fastmcp import Context, FastMCP  # noqa: E402
 from x402 import x402Client  # noqa: E402
 from x402.mcp.client import x402MCPSession  # noqa: E402
 from x402.mechanisms.evm.exact import ExactEvmClientScheme  # noqa: E402
+from x402.mechanisms.evm.exact import client as exact_evm_client  # noqa: E402
 from x402.mechanisms.evm.signers import EthAccountSigner  # noqa: E402
 
 from proxy_mcp_harness import SECRET, HybridCore, LocalServer, RequireSignature, _free_port  # noqa: E402
@@ -205,6 +206,50 @@ def test_ib_6_2_official_client_pays_a_stateful_origin(tmp_path, monkeypatch) ->
     assert sum(path.endswith("/x402/verify") for path in paths) == 1
     assert sum(path.endswith("/x402/settle") for path in paths) == 1
     assert all(b"x402/payment" not in body for body in logged.bodies)
+
+
+def test_ib_6_4_official_client_with_clock_one_second_ahead_pays(tmp_path, monkeypatch) -> None:
+    real = exact_evm_client.time.time
+
+    class _ClientClock:
+        @staticmethod
+        def time() -> float:
+            return real() + 1
+
+    # Replace the client's module binding. The time module itself stays put,
+    # so the core clock is not moved with the buyer.
+    monkeypatch.setattr(exact_evm_client, "time", _ClientClock)
+    core_cm, origin, proxy, _logged, calls, _paths, buyer, url = _boot(tmp_path, monkeypatch, stateless=True, x402=True)
+    try:
+        result = asyncio.run(_paid_call(url, _TEST_NETWORK, buyer))
+    finally:
+        _close(core_cm, origin, proxy)
+    assert result.payment_made is True
+    assert result.is_error is False
+    assert result.content[0].text == "acme"
+    assert _verify_count(calls) == 1
+    assert _settle_count(calls) == 1
+
+
+def test_ib_6_5_two_purchases_two_seconds_apart_both_pay(tmp_path, monkeypatch) -> None:
+    core_cm, origin, proxy, _logged, calls, _paths, buyer, url = _boot(tmp_path, monkeypatch, stateless=True, x402=True)
+
+    async def both():
+        first = await _paid_call(url, _TEST_NETWORK, buyer)
+        await asyncio.sleep(2)
+        second = await _paid_call(url, _TEST_NETWORK, buyer)
+        return first, second
+
+    try:
+        first, second = asyncio.run(both())
+    finally:
+        _close(core_cm, origin, proxy)
+    assert first.payment_made is True
+    assert second.payment_made is True
+    assert first.is_error is False
+    assert second.is_error is False
+    assert _verify_count(calls) == 2
+    assert _settle_count(calls) == 2
 
 
 def test_ib_6_3_lightning_only_route_is_not_paid(tmp_path, monkeypatch) -> None:

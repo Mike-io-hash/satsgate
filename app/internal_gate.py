@@ -382,7 +382,7 @@ def _lock_lightning_offer(
         plan["x402_on"]
         and pay_to
         and offer is not None
-        and int(offer["expires_at"]) > now
+        and int(offer["expires_at"]) > x402.reuse_floor(now)
         and offer.get("pay_to") == pay_to
         and offer.get("network") == plan.get("x402_network")
         and isinstance(stored_requirements, dict)

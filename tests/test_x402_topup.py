@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import sqlite3
 import threading
 
@@ -167,7 +169,9 @@ def test_usdc_pack_verifies_settles_once_and_rejects_replays(tmp_path, monkeypat
         assert replay.status_code == 409
         assert replay.json()["error"] == "x402_replay"
         assert _credits(http, key) == before + body["msat_credit"]
-        assert calls
+        accepted_timeout = json.loads(base64.standard_b64decode(required))["accepts"][0]["maxTimeoutSeconds"]
+        for _url, sent in calls:
+            assert sent["paymentRequirements"]["maxTimeoutSeconds"] == accepted_timeout
 
 
 

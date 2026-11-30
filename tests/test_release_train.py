@@ -72,11 +72,19 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     assert "`satsgate` 0.2.1" in newest
     assert "`satsgate` 0.2.0" not in newest
     assert "## [" not in newest
-    package = older.split("## [0.20.5] - ", 1)
+    package = older.split("## [0.20.6] - ", 1)
     assert len(package) == 2
     assert "`satsgate` 0.2.0" in package[0]
     assert "## [" not in package[0]
-    rest = "## [0.20.5] - " + package[1]
+    core = "## [0.20.6] - " + package[1]
+    core_heading = core.split("\n", 1)[0]
+    dated = re.fullmatch(r"## \[0\.20\.6\] - (\d{4}-\d{2}-\d{2})", core_heading)
+    assert dated is not None
+    date.fromisoformat(dated.group(1))
+    rest = core.split("## [0.20.5] - ", 1)
+    assert len(rest) == 2
+    assert "## [" not in rest[0].split("\n", 1)[1]
+    rest = "## [0.20.5] - " + rest[1]
     assert "## [" not in rest.split("\n", 1)[1].split("## [Terms] - 2026-11-27\n", 1)[0]
     after_terms = rest.split("## [Terms] - 2026-11-27\n", 1)[1]
     package_at = after_terms.find("## [Package patch releases] - ")

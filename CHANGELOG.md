@@ -34,6 +34,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When USDC is off, the next steps of a successful `init` include: to also accept USDC on Base, run `satsgate init` again with `--want-usdc`. If that run mints a connect link, the next step is to connect the wallet and run `satsgate init --want-usdc` again.
 - `init` saves the LUD-21 result in `.satsgate/last-check.json` for `satsgate status`.
 
+## [0.20.6] - 2026-11-30
+
+Core 0.20.6. Gate 0.15.3, `satsgate-proxy`, `satsgate-mcp`, `satsgate-sdk`, and `satsgate` are unchanged.
+
+### Fixed
+- x402 offers stay payable when a standard client signs a moment after the offer was shown, or when the same buyer gets a reused offer. `maxTimeoutSeconds` in `PAYMENT-REQUIRED` now states the seconds left to sign, 10 seconds before the offer ends. A signature valid past the offer end is still refused.
+- An offer with 30 seconds or less left is no longer reused. A new offer is issued.
+
 ## [0.20.5] - 2026-11-28
 
 Documentation and hosted gate onboarding improvements. Core **0.20.5** and hosted gate **0.15.3**. Packages are unchanged and nothing is published. No new table, column, or environment variable.

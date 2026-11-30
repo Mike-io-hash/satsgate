@@ -79,7 +79,7 @@ def x402_view(
     labels = x402.mode_labels(network)
     document = x402.payment_required_document(
         resource_url=resource_url,
-        accept=offer["requirements"],
+        accept=x402.served_accept(offer["requirements"], expires_at=int(offer["expires_at"])),
         description=description,
     )
     body = {
@@ -331,7 +331,7 @@ def verify_payment(
         raise x402.X402Error("x402_in_progress", status=409)
 
     try:
-        result = x402_facilitator.verify(payload, offer["requirements"])
+        result = x402_facilitator.verify(payload, x402.facilitator_requirements(offer["requirements"], payload))
     except x402_facilitator.FacilitatorError as exc:
         raise x402.X402Error(exc.code, status=502) from exc
     if not result.get("isValid"):
@@ -478,7 +478,7 @@ def settle_payment(
         if again is not None and again["state"] == "settling" and now - int(again["updated_at"]) < _LOCK_SECONDS:
             raise x402.X402Error("x402_in_progress", status=409)
     try:
-        result = x402_facilitator.settle(payload, offer["requirements"])
+        result = x402_facilitator.settle(payload, x402.facilitator_requirements(offer["requirements"], payload))
     except x402_facilitator.FacilitatorError as exc:
         db_x402.set_authorization_state(
             config.DB_PATH,

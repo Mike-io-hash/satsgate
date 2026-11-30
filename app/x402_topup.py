@@ -127,7 +127,10 @@ def issue(*, client_id: int, plan: Plan, resource_url: str) -> dict:
         "credits": int(existing["grant_credits"]),
         "price_currency": "usd",
         "payment_required": x402.b64_json(
-            x402.payment_required_document(resource_url=resource_url, accept=existing["requirements"])
+            x402.payment_required_document(
+                resource_url=resource_url,
+                accept=x402.served_accept(existing["requirements"], expires_at=int(existing["expires_at"])),
+            )
         ),
         "testing": x402.mode_labels(network)["testing"],
         "x402_mode": x402.mode_labels(network)["x402_mode"],
@@ -248,7 +251,7 @@ def settle(*, client_id: int, plan: Plan, encoded: str) -> dict:
 
     if state in {"inserted", "pending"}:
         try:
-            result = x402_facilitator.verify(payload, offer["requirements"])
+            result = x402_facilitator.verify(payload, x402.facilitator_requirements(offer["requirements"], payload))
         except x402_facilitator.FacilitatorError as exc:
             raise x402.X402Error(exc.code, status=502) from exc
         if not result.get("isValid"):
@@ -290,7 +293,7 @@ def settle(*, client_id: int, plan: Plan, encoded: str) -> dict:
         if again is None or again["state"] not in {"settling", "verified"}:
             raise x402.X402Error("x402_in_progress", status=409)
     try:
-        settled = x402_facilitator.settle(payload, offer["requirements"])
+        settled = x402_facilitator.settle(payload, x402.facilitator_requirements(offer["requirements"], payload))
     except x402_facilitator.FacilitatorError as exc:
         _back_to_verified(fields)
         raise x402.X402Error(exc.code, status=502) from exc
@@ -415,7 +418,10 @@ def issue_amount(*, client_id: int, usd_atomic: int, resource_url: str) -> dict:
         "price_currency": "usd",
         "usd_atomic": int(usd_atomic),
         "payment_required": x402.b64_json(
-            x402.payment_required_document(resource_url=resource_url, accept=requirements)
+            x402.payment_required_document(
+                resource_url=resource_url,
+                accept=x402.served_accept(requirements, expires_at=int(offer["expires_at"])),
+            )
         ),
         "testing": x402.mode_labels(network)["testing"],
         "x402_mode": x402.mode_labels(network)["x402_mode"],
