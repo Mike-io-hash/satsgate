@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - YYYY-MM-DD
+
+`satsgate` 0.2.1. `satsgate-proxy`, `satsgate-mcp`, and `satsgate-sdk` are unchanged. Core stays 0.20.5 and the hosted gate 0.15.3. No production change.
+
+### Changed
+- `satsgate try --check <payment_hash>` now finishes the unlock once the payment is confirmed, like interactive mode: it sends one request through the in-process proxy, returns the demo origin's response in `paid.origin_response`, and uses one free unlock. A repeat check returns the same response with `already_unlocked: true` and uses nothing more. A check of an unpaid invoice still uses nothing.
+- `paid` adds `unlocked`, `already_unlocked`, and `free_unlocks_left` in both modes. Existing fields are unchanged.
+
 ## [Package release] - 2026-11-29
 
 `satsgate` 0.2.0. `satsgate-proxy`, `satsgate-mcp`, and `satsgate-sdk` are unchanged. Core stays 0.20.5 and the hosted gate 0.15.3. No production change.

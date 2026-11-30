@@ -77,7 +77,12 @@ def build_parser() -> argparse.ArgumentParser:
     trial.add_argument("--lightning-address", default=None, help="Lightning Address that receives the test payment.")
     trial.add_argument("--sats", type=int, default=10, help="Price of the demo request, 1 to 1000 sats. Default: 10.")
     trial.add_argument("--no-wait", action="store_true", help="With --json, print the invoice and return at once.")
-    trial.add_argument("--check", default=None, metavar="PAYMENT_HASH", help="Read once whether a pending try was paid.")
+    trial.add_argument(
+        "--check",
+        default=None,
+        metavar="PAYMENT_HASH",
+        help="Check a pending try. Once it is paid, unlock the demo once and print the response.",
+    )
     trial.add_argument("--preimage", default=None, help="With --check, the payment preimage from the payer's wallet.")
     trial.add_argument("--timeout", type=int, default=600, help="Seconds to wait for the payment. Default: 600.")
     trial.add_argument("--no-qr", action="store_true", help="Print the invoice without the QR.")

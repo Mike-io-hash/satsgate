@@ -23,7 +23,7 @@ No Lightning Address yet? `satsgate try` and `satsgate init` list providers that
 ## Who it is for
 
 - You run an API or a remote MCP server and want agents to pay per request.
-- You are an agent setting this up for your owner. Use `satsgate init --json`. It does not prompt. `satsgate try --json --no-wait` returns an invoice for your owner to pay, and `satsgate status --json` reads the setup back.
+- You are an agent setting this up for your owner. Use `satsgate init --json`. It does not prompt. `satsgate try --json --no-wait` returns an invoice for your owner to pay, `satsgate try --check` then shows the unlocked response, and `satsgate status --json` reads the setup back.
 - You are a buyer agent. Use `satsgate-mcp` to read a 402, pay, and fetch.
 
 ## Why Satsgate

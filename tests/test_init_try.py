@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import time
 from pathlib import Path
 
 import httpx
@@ -195,16 +196,24 @@ def test_try_1_8_check_with_lud21_is_pending_then_paid(core: Core, work: Path, m
     assert pending["status"] == "pending"
     assert pending["retry_after_seconds"] == 5
     paid["done"] = True
-    code, done, _out, _err = run(work, core, check=payment_hash, lightning_address=None)
+    code, done, out, err = run(work, core, check=payment_hash, lightning_address=None)
     assert code == 0, done
     assert done["status"] == "paid"
+    assert done["paid"]["origin_response"]["message"] == "Hello from behind the paywall."
+    assert done["paid"]["unlocked"] is True and done["paid"]["already_unlocked"] is False
+    assert done["paid"]["free_unlocks_left"] == 499
     headers = {"X-Api-Key": core.account_key(work)}
-    rows = core.http.get("/v1/usage/summary", headers=headers).json()["summary"]
-    assert rows["verify_events"] == 0
-    assert core.http.get("/v1/client", headers=headers).json()["quota_remaining"] == 500
+    assert core.http.get("/v1/client", headers=headers).json()["quota_remaining"] == 499
+    assert all(item["revoked_at"] is not None for item in core.keys(work))
     checks = [item for item in core.transport.requests if item.url.path == f"/v1/paywall/status/{payment_hash}"]
     assert {dict(item.url.params)["charge"] for item in checks} == {"false"}
-    assert {dict(item.url.params)["consume"] for item in checks} == {"false"}
+    pending = json.loads((work / ".satsgate" / "try.json").read_text(encoding="utf-8"))
+    blob = out + err
+    assert pending["macaroon"] not in blob
+    assert core.account_key(work) not in blob
+    assert "sgr_" not in blob
+    assert pending["unlocked"]["origin_response"] == done["paid"]["origin_response"]
+    assert stat.S_IMODE((work / ".satsgate" / "try.json").stat().st_mode) == 0o600
 
 
 def test_try_1_9_agent_json_waits_when_lud21_is_on(core: Core, work: Path, monkeypatch) -> None:
@@ -218,6 +227,8 @@ def test_try_1_9_agent_json_waits_when_lud21_is_on(core: Core, work: Path, monke
     assert code == 0, body
     assert body["status"] == "paid"
     assert body["paid"]["origin_response"]["paid_sats"] == "10"
+    assert body["paid"]["unlocked"] is True
+    assert body["paid"]["already_unlocked"] is False
     assert body["paid"]["free_unlocks_left"] == 499
     assert err.startswith("invoice lnmock10sats:")
     assert not (work / ".satsgate" / "try.json").exists()
@@ -383,3 +394,167 @@ def test_try_1_21_no_wait_never_prompts_even_on_a_terminal(core: Core, work: Pat
     code, body, _out, _err = run(work, core, stdin=Answers([]), json_mode=False, no_wait=True)
     assert code == 0, body
     assert body["status"] == "awaiting_payment"
+
+
+def _quota(core: Core, work: Path) -> int:
+    headers = {"X-Api-Key": core.account_key(work)}
+    return int(core.http.get("/v1/client", headers=headers).json()["quota_remaining"])
+
+
+def _key_ids(core: Core, work: Path) -> list[int]:
+    return [int(item["id"]) for item in core.keys(work)]
+
+
+def test_try_1_22_repeat_check_after_unlock_does_not_debit_again(core: Core, work: Path, monkeypatch) -> None:
+    core.advertise_verify(monkeypatch, lambda: True)
+    _code, body, _out, _err = run(work, core, no_wait=True)
+    payment_hash = body["challenge"]["payment_hash"]
+    code, first, _out, _err = run(work, core, check=payment_hash, lightning_address=None)
+    assert code == 0, first
+    ids = _key_ids(core, work)
+    for _ in range(2):
+        code, again, out, err = run(work, core, check=payment_hash, lightning_address=None)
+        assert code == 0, again
+        assert again["status"] == "paid"
+        assert again["paid"]["already_unlocked"] is True
+        assert again["paid"]["unlocked"] is True
+        assert again["paid"]["origin_response"] == first["paid"]["origin_response"]
+        assert again["paid"]["free_unlocks_left"] == 499
+        blob = out + err
+        assert json.loads((work / ".satsgate" / "try.json").read_text(encoding="utf-8"))["macaroon"] not in blob
+        assert core.account_key(work) not in blob
+        assert "sgr_" not in blob
+    assert _quota(core, work) == 499
+    assert _key_ids(core, work) == ids
+
+
+def test_try_1_23_check_without_saved_response_still_reports_unlocked(core: Core, work: Path, monkeypatch) -> None:
+    core.advertise_verify(monkeypatch, lambda: True)
+    _code, body, _out, _err = run(work, core, no_wait=True)
+    payment_hash = body["challenge"]["payment_hash"]
+    path = work / ".satsgate" / "try.json"
+    before = path.read_text(encoding="utf-8")
+    run(work, core, check=payment_hash, lightning_address=None)
+    path.write_text(before, encoding="utf-8")
+    code, again, _out, _err = run(work, core, check=payment_hash, lightning_address=None)
+    assert code == 0, again
+    assert again["paid"]["already_unlocked"] is True
+    assert again["paid"]["origin_response"] is None
+    assert again["paid"]["free_unlocks_left"] is None
+    assert "origin_response_not_saved" in again["warnings"]
+    assert _quota(core, work) == 499
+
+
+def test_try_1_24_preimage_check_unlocks_and_debits_once(core: Core, work: Path) -> None:
+    _code, body, _out, _err = run(work, core, no_wait=True)
+    payment_hash = body["challenge"]["payment_hash"]
+    preimage = core.preimage(payment_hash)
+    code, paid, out, err = run(work, core, check=payment_hash, preimage=preimage, lightning_address=None)
+    assert code == 0, paid
+    assert paid["paid"]["origin_response"]["message"] == "Hello from behind the paywall."
+    assert paid["paid"]["unlocked"] is True and paid["paid"]["already_unlocked"] is False
+    blob = out + err
+    assert preimage not in blob
+    assert core.account_key(work) not in blob
+    assert "sgr_" not in blob
+    forwarded = [
+        item
+        for item in core.transport.async_transport.core_requests
+        if preimage in (item.headers.get("authorization") or "")
+    ]
+    assert forwarded
+    assert any(item.url.path == "/v1/paywall/verify" for item in forwarded)
+    ids = _key_ids(core, work)
+    code, again, _out, _err = run(work, core, check=payment_hash, preimage=preimage, lightning_address=None)
+    assert code == 0, again
+    assert again["paid"]["already_unlocked"] is True
+    assert again["paid"]["origin_response"] == paid["paid"]["origin_response"]
+    assert _quota(core, work) == 499
+    assert _key_ids(core, work) == ids
+
+
+def test_try_1_25_human_check_prints_the_unlock_lines(core: Core, work: Path, monkeypatch) -> None:
+    core.advertise_verify(monkeypatch, lambda: True)
+    _code, body, _out, _err = run(work, core, no_wait=True)
+    payment_hash = body["challenge"]["payment_hash"]
+    code, parsed, out, err = run(
+        work, core, stdin=Answers([]), stdout_tty=True, json_mode=False, check=payment_hash, lightning_address=None
+    )
+    assert code == 0, out + err
+    assert parsed is None
+    assert "Paid. The proxy confirmed 10 sats to merchant@pay.example and unlocked GET /hello." in out
+    assert 'The demo origin answered: {"message": "Hello from behind the paywall.", "paid_sats": "10"}' in out
+    assert "Free unlocks left this month: 499." in out
+    assert "This payment was already unlocked" not in out
+    assert out.splitlines()[-1] == "Next: put the same paywall in front of your API or MCP server with satsgate init."
+    code, _parsed, again, _err = run(
+        work, core, stdin=Answers([]), stdout_tty=True, json_mode=False, check=payment_hash, lightning_address=None
+    )
+    assert code == 0, again
+    assert "Paid. The proxy confirmed 10 sats to merchant@pay.example and unlocked GET /hello." in again
+    assert "Hello from behind the paywall." in again
+    assert "Free unlocks left this month: 499." in again
+    assert "This payment was already unlocked. Nothing more was taken." in again
+    assert _quota(core, work) == 499
+
+
+def test_try_1_26_pending_check_mints_no_key_and_does_not_debit(core: Core, work: Path, monkeypatch) -> None:
+    core.advertise_verify(monkeypatch, lambda: False)
+    code, body, _out, _err = run(work, core, no_wait=True)
+    assert code == 0, body
+    payment_hash = body["challenge"]["payment_hash"]
+    before = _key_ids(core, work)
+    code, pending, out, err = run(work, core, check=payment_hash, lightning_address=None)
+    assert code == 0, pending
+    assert pending["status"] == "pending"
+    assert pending["retry_after_seconds"] == 5
+    assert pending["paid"] is None
+    assert _key_ids(core, work) == before
+    assert _quota(core, work) == 500
+    assert "sgr_" not in out + err
+
+
+def test_try_1_27_expired_check_is_unchanged_and_mints_no_key(core: Core, work: Path, monkeypatch) -> None:
+    core.advertise_verify(monkeypatch, lambda: False)
+    code, body, _out, _err = run(work, core, no_wait=True)
+    assert code == 0, body
+    payment_hash = body["challenge"]["payment_hash"]
+    path = work / ".satsgate" / "try.json"
+    pending = json.loads(path.read_text(encoding="utf-8"))
+    pending["invoice_expires_at"] = int(time.time()) - 5
+    path.write_text(json.dumps(pending) + "\n", encoding="utf-8")
+    before = _key_ids(core, work)
+    code, expired, _out, _err = run(work, core, check=payment_hash, lightning_address=None)
+    assert code == 3, expired
+    assert expired["status"] == "expired"
+    assert "Nothing was charged" in expired["error"]["message"]
+    assert _key_ids(core, work) == before
+    assert _quota(core, work) == 500
+
+
+def test_try_1_28_old_try_file_unlocks_after_a_confirm_only_read(core: Core, work: Path, monkeypatch) -> None:
+    paid = {"done": False}
+    core.advertise_verify(monkeypatch, lambda: paid["done"])
+    _code, body, _out, _err = run(work, core, no_wait=True)
+    payment_hash = body["challenge"]["payment_hash"]
+    path = work / ".satsgate" / "try.json"
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    assert "unlocked" not in stored
+    paid["done"] = True
+    confirmed = core.http.get(
+        f"/v1/paywall/status/{payment_hash}",
+        params={"expected_resource": stored["resource"], "consume": "false", "charge": "false"},
+        headers={"X-Api-Key": core.account_key(work), "Authorization": f"L402 {stored['macaroon']}"},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["ok"] is True
+    assert _quota(core, work) == 500
+    paid["done"] = False
+    code, done, out, err = run(work, core, check=payment_hash, lightning_address=None)
+    assert code == 0, done
+    assert done["paid"]["origin_response"]["message"] == "Hello from behind the paywall."
+    assert done["paid"]["unlocked"] is True and done["paid"]["already_unlocked"] is False
+    assert done["paid"]["free_unlocks_left"] == 499
+    assert _quota(core, work) == 499
+    assert stored["macaroon"] not in out + err
+    assert all(item["revoked_at"] is not None for item in core.keys(work))
