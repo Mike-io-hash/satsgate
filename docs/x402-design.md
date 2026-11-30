@@ -127,7 +127,7 @@ sequenceDiagram
 
 The gate holds a 2xx origin body until `/settle` returns. A failed settle is a 402 to the buyer, and that body is not returned. The origin has already run. That is the accepted risk. Credit and use move only after settle succeeds. An origin HTTP error (anything outside 2xx) is returned as that status and body. `/settle` is not called. A transport failure is 502 or 504 with `use_spent: false`.
 
-A retry after an origin failure uses the same `PAYMENT-SIGNATURE`, does not call `/settle`, and tries the origin again while the offer is valid. A retry after a failed settle calls `/settle` again with the stored requirements. It does not ask the buyer for a new nonce while the row is `pending`. A `settled` nonce does not call `/settle` again, and the debit runs once. A `rejected` verify lets the buyer submit a new authorization.
+A retry after an origin failure uses the same `PAYMENT-SIGNATURE`, does not call `/settle`, and tries the origin again while the offer is valid. A retry after a failed settle calls `/settle` again with the stored requirements, with `maxTimeoutSeconds` set to the value the buyer accepted. It does not ask the buyer for a new nonce while the row is `pending`. A `settled` nonce does not call `/settle` again, and the debit runs once. A `rejected` verify lets the buyer submit a new authorization.
 
 ### 3.3 Both rails
 
@@ -271,7 +271,7 @@ Merchant account, all on the account key. A restricted `sgr_` key cannot set a p
 
 Core then calls facilitator `/verify` with the stored requirements, with `maxTimeoutSeconds` set to the value the buyer accepted. `isValid: false` is 402 `x402_rejected`. `invalidReason` is passed through only if it is a short token (`[a-z0-9_]{1,64}`). The nonce is `rejected`, the origin is not called, and the buyer can submit a new authorization. A verify timeout or a non-JSON body is 502 `paywall_unavailable`, the same shape as a Lightning provider failure in `_lud21_state`, and the nonce stays `pending`.
 
-On verify success the gate calls the origin. A non-2xx does not call `/settle`. On 2xx the gate calls core again, and core calls `/settle` with the stored requirements. `success: false` is 402 `x402_rejected`, the origin body is not returned, and the credit and the use stay put. The log line is the offer id, the nonce, the HTTP status, and the short reason. A settle timeout leaves `pending` (the tx may have landed). A retry of the same payload looks the row up and does not start a second payment. Only a `rejected` row allows a new nonce.
+On verify success the gate calls the origin. A non-2xx does not call `/settle`. On 2xx the gate calls core again, and core calls `/settle` with the stored requirements, with `maxTimeoutSeconds` set to the value the buyer accepted. `success: false` is 402 `x402_rejected`, the origin body is not returned, and the credit and the use stay put. The log line is the offer id, the nonce, the HTTP status, and the short reason. A settle timeout leaves `pending` (the tx may have landed). A retry of the same payload looks the row up and does not start a second payment. Only a `rejected` row allows a new nonce.
 
 `PAYMENT-RESPONSE` is the base64 settle result (`success`, `tx`, `network`, `payer`) on the buyer response that carries the origin body. It is not sent on the 402 or the 502.
 

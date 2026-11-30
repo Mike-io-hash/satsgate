@@ -230,6 +230,61 @@ def test_sw_9_route_reuses_above_the_floor_and_issues_below_it(tmp_path, monkeyp
         assert _accept(fresh["payment_required"])["maxTimeoutSeconds"] == x402.offer_timeout_seconds() - 10
 
 
+def test_sw_12_amount_topup_stays_payable_one_second_later(tmp_path, monkeypatch):
+    """POST /v1/topup/usdc advertises the signing window, and a standard client can pay it."""
+    treasury = Account.create().address
+    payer = Account.create()
+    module = _load_app(tmp_path, SATSGATE_TREASURY_EVM_ADDRESS=treasury)
+    clock = _pin(monkeypatch)
+    from test_x402 import _TX, _buy, _install_poster, _poster
+
+    with TestClient(module.app) as http:
+        key = _buy(http)
+        issued_at = int(time.time())
+        clock["now"] = issued_at
+        offered = http.post("/v1/topup/usdc", headers={"X-Api-Key": key}, json={"usd": "1.00"})
+        assert offered.status_code == 402, offered.text
+        x402 = importlib.import_module("app.x402")
+        window = x402.offer_timeout_seconds()
+        document = json.loads(base64.standard_b64decode(offered.headers["PAYMENT-REQUIRED"]))
+        accept = document["accepts"][0]
+        assert accept["maxTimeoutSeconds"] == window - x402.SIGNING_MARGIN_SECONDS
+        stored = json.loads(_row(module, offered.json()["offer_id"])["requirements_json"])
+        assert stored["maxTimeoutSeconds"] == window
+        signed_at = issued_at + 1
+        clock["now"] = signed_at
+        payload = {
+            "x402Version": 2,
+            "resource": document["resource"],
+            "accepted": accept,
+            "payload": {
+                "signature": "0x" + "11" * 65,
+                "authorization": {
+                    "from": payer.address,
+                    "to": accept["payTo"],
+                    "value": accept["amount"],
+                    "validAfter": "0",
+                    "validBefore": str(issued_at + 1 + int(accept["maxTimeoutSeconds"])),
+                    "nonce": "0x" + "ab" * 32,
+                },
+            },
+        }
+        encoded = base64.standard_b64encode(json.dumps(payload).encode()).decode()
+        calls, post = _poster(payer)
+        _install_poster(post)
+        saved = http.post(
+            "/v1/topup/usdc",
+            headers={"X-Api-Key": key, "PAYMENT-SIGNATURE": encoded},
+            json={"usd": "1.00"},
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["tx"] == _TX
+        assert [url for url, _body in calls if url.endswith("/verify")]
+        assert [url for url, _body in calls if url.endswith("/settle")]
+        for _url, sent in calls:
+            assert sent["paymentRequirements"]["maxTimeoutSeconds"] == accept["maxTimeoutSeconds"]
+
+
 def test_sw_10_pack_reuses_above_the_floor_and_issues_below_it(tmp_path, monkeypatch):
     treasury = Account.create().address
     module = _load_app(tmp_path, SATSGATE_TREASURY_EVM_ADDRESS=treasury)
