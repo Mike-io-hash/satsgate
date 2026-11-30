@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 
+import httpx
 import pytest
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
@@ -12,8 +13,9 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 import satsgate_proxy.protect as protect_module
-from protect_harness import KEY_ENV, ScriptedCore
 from satsgate_proxy.protect import ProtectError, paid, paid_tool, protect
+
+KEY_ENV = "SATSGATE_API_KEY"
 
 _HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 _PREIMAGE = "ab" * 32
@@ -70,6 +72,38 @@ def _protect(app, core, server=None, **kwargs):
     return protect(app, transport=core, api_url="http://127.0.0.1:9", mcp=server, **kwargs)
 
 
+class ScriptedCore(httpx.AsyncBaseTransport):
+    """Answers paywall calls. Kept here so the MCP 1.x job does not import segno."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if request.url.host != "127.0.0.1" or request.url.port != 9:
+            raise AssertionError(f"unexpected host {request.url.host}")
+        body = json.loads(request.content.decode() or "{}")
+        self.calls.append((request.url.path, body))
+        if request.url.path.endswith("/challenge"):
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "macaroon": "bWFjYXJvb24",
+                    "invoice": "lnbc1testinvoice",
+                    "payment_hash": "cd" * 32,
+                    "invoice_expires_at": 1893456000,
+                    "amount_sats": body["amount_sats"],
+                    "resource": body["resource"],
+                    "www_authenticate": 'L402 macaroon="bWFjYXJvb24", invoice="lnbc1testinvoice"',
+                },
+            )
+        if request.url.path.endswith("/v1/paywall/verify"):
+            return httpx.Response(200, json={"ok": True, "settled": True, "payment_hash": "cd" * 32, "amount_sats": 10})
+        if request.url.path.endswith("/v1/paywall/charge"):
+            return httpx.Response(200, json={"ok": True, "settled": True})
+        return httpx.Response(500, json={"ok": False, "error": "unexpected"})
+
+
 class _Once(ScriptedCore):
     """The second verify is token_used_up, so the same token cannot run the tool again."""
 
@@ -83,7 +117,7 @@ class _Once(ScriptedCore):
             if self.verifies > 1:
                 body = json.loads(request.content.decode() or "{}")
                 self.calls.append((request.url.path, body))
-                return __import__("httpx").Response(401, json={"ok": False, "error": "token_used_up"})
+                return httpx.Response(401, json={"ok": False, "error": "token_used_up"})
         return await super().handle_async_request(request)
 
 
@@ -135,10 +169,10 @@ def test_pt_account_key_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
         protect(app)
     assert "must be a restricted sgr_ key. Never give the app the account key." in str(caught.value)
     assert "sg_accountkeyvalue1234" not in str(caught.value)
-    try:
-        server, _kind = _server()
-    except ImportError:
+    built = _server()
+    if built is None:
         return
+    server, _kind = built
     with pytest.raises(ProtectError) as caught:
         protect(server)
     assert "must be a restricted sgr_ key. Never give the app the account key." in str(caught.value)
@@ -334,9 +368,11 @@ def test_pt_paid_route_still_works_and_a_shared_name_fails_closed(monkeypatch: p
 
 
 def test_pt_real_mcp_server_charges_only_a_successful_tool(monkeypatch: pytest.MonkeyPatch) -> None:
-    pytest.importorskip("mcp")
+    built = _server()
+    if built is None:
+        pytest.skip("MCP Python SDK is not installed")
+    server, kind = built
     monkeypatch.setenv(KEY_ENV, "sgr_testkeyvalue")
-    server, kind = _server()
     ran = []
 
     @server.tool()
@@ -381,7 +417,9 @@ def test_pt_real_mcp_server_charges_only_a_successful_tool(monkeypatch: pytest.M
 
 
 def test_pt_unbound_priced_name_is_not_free(monkeypatch: pytest.MonkeyPatch) -> None:
-    pytest.importorskip("mcp")
+    built = _server()
+    if built is None:
+        pytest.skip("MCP Python SDK is not installed")
     monkeypatch.setenv(KEY_ENV, "sgr_testkeyvalue")
     ran = []
 
@@ -390,7 +428,7 @@ def test_pt_unbound_priced_name_is_not_free(monkeypatch: pytest.MonkeyPatch) -> 
         ran.append(q)
         return q
 
-    server, kind = _server()
+    server, kind = built
 
     @server.tool()
     def ping() -> str:
@@ -407,14 +445,21 @@ def test_pt_unbound_priced_name_is_not_free(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def _server():
+    """A FastMCP 1.x or MCPServer 2.x instance, or None when the SDK is not installed.
+
+    ``import mcp`` is not enough: the repo's ``mcp/`` directory is on the path and is not the SDK.
+    """
     try:
         from mcp.server.fastmcp import FastMCP
-
-        return FastMCP("demo", stateless_http=True, json_response=True), "v1"
     except ImportError:
+        FastMCP = None
+    if FastMCP is not None:
+        return FastMCP("demo", stateless_http=True, json_response=True), "v1"
+    try:
         from mcp.server.mcpserver import MCPServer
-
-        return MCPServer("demo"), "v2"
+    except ImportError:
+        return None
+    return MCPServer("demo"), "v2"
 
 
 def _http_app(server, kind: str):
