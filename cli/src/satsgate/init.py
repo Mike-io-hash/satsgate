@@ -1172,6 +1172,12 @@ def _fill_next_steps(run: _Run, options: InitOptions) -> None:
         "A client that can reach the origin directly must fail closed.",
         "The packaged Caddy snippet is a note. It does not check the signature by itself.",
     ]
+    if options.kind != "mcp":
+        steps.append(
+            "A FastAPI or Starlette app can skip the proxy: put @paid(sats=10) under the route decorator of "
+            "each priced route and add app = protect(app). Both come from satsgate. protect reads "
+            "SATSGATE_API_KEY from the environment."
+        )
     if options.kind == "mcp":
         tools = _mcp_tools(options) or ()
         priced = ", ".join(f"{name} ({price} sats)" for name, price in tools)

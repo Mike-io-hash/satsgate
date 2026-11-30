@@ -34,9 +34,9 @@ def _check_tag():
 def test_rl_1_1_release_tags_match_the_tree() -> None:
     check_tag = _check_tag()
     expected = {
-        "proxy-v0.15.1": ("satsgate-proxy", "0.15.1"),
+        "proxy-v0.16.0": ("satsgate-proxy", "0.16.0"),
         "mcp-v0.14.1": ("satsgate-mcp", "0.14.1"),
-        "satsgate-v0.2.1": ("satsgate", "0.2.1"),
+        "satsgate-v0.3.0": ("satsgate", "0.3.0"),
         "sdk-v0.10.1": ("satsgate-sdk", "0.10.1"),
     }
     for tag, (dist, version) in expected.items():
@@ -49,7 +49,7 @@ def test_rl_1_2_satsgate_pins_the_new_minors() -> None:
     import tomllib
 
     project = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["dependencies"] == ["satsgate-sdk>=0.10.1,<0.11", "satsgate-proxy>=0.15.1,<0.16", "segno>=1.6.0"]
+    assert project["dependencies"] == ["satsgate-sdk>=0.10.1,<0.11", "satsgate-proxy>=0.16.0,<0.17", "segno>=1.6.0"]
     assert project["optional-dependencies"]["mcp"] == ["satsgate-mcp>=0.14.1,<0.15"]
 
 
@@ -66,12 +66,15 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
     matched = re.fullmatch(r"## \[Package release\] - (\d{4}-\d{2}-\d{2})", heading)
-    assert matched is not None
+    assert matched is not None, f"set the release date in {heading!r}"
     date.fromisoformat(matched.group(1))
     newest, older = after.split("## [Package release] - 2026-11-29\n", 1)
-    assert "`satsgate` 0.2.1" in newest
-    assert "`satsgate` 0.2.0" not in newest
+    assert "`satsgate-proxy` 0.16.0 and `satsgate` 0.3.0" in newest
     assert "## [" not in newest
+    previous, older = older.split("## [Package release] - 2026-11-29\n", 1)
+    assert "`satsgate` 0.2.1" in previous
+    assert "`satsgate` 0.2.0" not in previous
+    assert "## [" not in previous
     package = older.split("## [0.20.6] - ", 1)
     assert len(package) == 2
     assert "`satsgate` 0.2.0" in package[0]

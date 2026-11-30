@@ -1,3 +1,21 @@
-"""Umbrella command for a self-hosted satsgate paywall."""
+"""Umbrella command for a self-hosted satsgate paywall, and `protect` / `paid` for Python apps."""
 
-__version__ = "0.2.1"
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+__version__ = "0.3.0"
+
+__all__ = ["__version__", "paid", "protect"]
+
+if TYPE_CHECKING:
+    from satsgate_proxy.protect import paid, protect
+
+
+def __getattr__(name: str) -> Any:
+    # Loaded on first use, so `satsgate --version` does not import the web stack.
+    if name in {"paid", "protect"}:
+        import importlib
+
+        return getattr(importlib.import_module("satsgate_proxy.protect"), name)
+    raise AttributeError(f"module 'satsgate' has no attribute {name!r}")
