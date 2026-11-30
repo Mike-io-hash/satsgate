@@ -281,7 +281,7 @@ def _show_invoice(console: _Console, options: TryOptions, state: _TryState, addr
 
 def _paid(run: _Run, state: _TryState, console: _Console, started: float, body: Any, address: str) -> None:
     seconds = round(time.monotonic() - started, 1)
-    state.paid = {"seconds": seconds, "origin_response": body}
+    state.paid = {"seconds": seconds, "origin_response": body, "unlocked": True, "already_unlocked": False}
     run.status = "paid"
     run.exit_code = 0
     if console.human:
@@ -514,7 +514,7 @@ def _execute(
     if not _resolve_api(run, options):
         return
     if options.check is not None:
-        _check(options, console, run, state, root, sdk_transport)
+        _check(options, console, run, state, root, sdk_transport, proxy_transport)
         return
     if options.preimage is not None:
         _fail(run, code="usage", step="validate", message="--preimage needs --check.", exit_code=2, status="usage")
@@ -614,16 +614,17 @@ def _execute(
             )
         finally:
             _revoke(client, run, state)
-        if run.status == "paid":
+        if run.status == "paid" and isinstance(state.paid, dict):
+            left: int | None = None
             try:
-                info = client.get_client()
-                remaining = info.get("quota_remaining")
+                remaining = client.get_client().get("quota_remaining")
                 if isinstance(remaining, int):
-                    state.paid["free_unlocks_left"] = remaining
-                    if console.human:
-                        console.say(f"Free unlocks left this month: {remaining}.")
+                    left = remaining
             except SatsgateError:
-                pass
+                left = None
+            state.paid["free_unlocks_left"] = left
+            if console.human and isinstance(left, int):
+                console.say(f"Free unlocks left this month: {left}.")
     finally:
         client.close()
 
@@ -651,7 +652,15 @@ def _run_async(coro: Any) -> None:
         pool.submit(lambda: asyncio.run(coro)).result()
 
 
-def _check(options: TryOptions, console: _Console, run: _Run, state: _TryState, root: Path, transport: Any) -> None:
+def _check(
+    options: TryOptions,
+    console: _Console,
+    run: _Run,
+    state: _TryState,
+    root: Path,
+    transport: Any,
+    proxy_transport: Any = None,
+) -> None:
     wanted = (options.check or "").strip().lower()
     if not _HASH.fullmatch(wanted):
         _fail(run, code="bad_payment_hash", step="check", message="--check needs the 64-character payment_hash.", exit_code=2, status="usage")
@@ -710,13 +719,27 @@ def _check(options: TryOptions, console: _Console, run: _Run, state: _TryState, 
             console.say("Not paid yet. Check again in a few seconds.")
         return
     if response.status_code == 200 and body.get("ok") is True:
-        run.status = "paid"
-        state.paid = {"seconds": None, "origin_response": None}
-        if console.human:
-            console.say(f"Paid. {state.amount_sats} sats reached {run.payee}.")
-        run.next_steps.append("Next: put the same paywall in front of your API or MCP server with satsgate init.")
+        _check_unlock(run, state, console, root, pending, key, authorization, transport, proxy_transport)
         return
     code = str(body.get("error") or "")
+    if response.status_code == 401 and code in {"token_used_up", "token_expired"} and body.get("settled") is True:
+        used = body.get("uses_consumed")
+        taken = isinstance(used, int) and not isinstance(used, bool) and used >= 1
+        if code == "token_used_up" or taken:
+            _already_unlocked(run, state, console, pending, code)
+            return
+        _fail(
+            run,
+            code="unlock_window_ended",
+            step="check",
+            message=(
+                "This payment was confirmed but not unlocked within its access window. "
+                "The sats are in your wallet. Run satsgate try again."
+            ),
+            exit_code=3,
+            status="expired",
+        )
+        return
     if response.status_code == 401 and code == "preimage_required":
         _fail(
             run,
@@ -732,6 +755,142 @@ def _check(options: TryOptions, console: _Console, run: _Run, state: _TryState, 
         _fail(run, code=code or "preimage_rejected", step="check", message="The preimage did not match this payment.", exit_code=3, status="preimage_rejected")
         return
     _fail(run, code=code or "check_failed", step="check", message=f"The status read returned HTTP {response.status_code}.", exit_code=1, status="failed")
+
+
+def _unlocked_record(pending: dict[str, Any]) -> dict[str, Any] | None:
+    saved = pending.get("unlocked")
+    return saved if isinstance(saved, dict) else None
+
+
+def _say_unlocked(console: _Console, state: _TryState, run: _Run, origin: Any, left: Any) -> None:
+    if not console.human:
+        return
+    console.say(f"Paid. The proxy confirmed {state.amount_sats} sats to {run.payee} and unlocked GET {DEMO_PATH}.")
+    if origin is not None:
+        console.say(f"The demo origin answered: {json.dumps(origin)}")
+    if isinstance(left, int):
+        console.say(f"Free unlocks left this month: {left}.")
+
+
+def _already_unlocked(run: _Run, state: _TryState, console: _Console, pending: dict[str, Any], code: str) -> None:
+    """The core says this payment's one use is taken. Show what the first unlock saved. No new debit."""
+    saved = _unlocked_record(pending) or {}
+    origin = saved.get("origin_response")
+    left = saved.get("free_unlocks_left")
+    run.status = "paid"
+    state.paid = {
+        "seconds": None,
+        "origin_response": origin,
+        "unlocked": True,
+        "already_unlocked": True,
+        "free_unlocks_left": left if isinstance(left, int) else None,
+    }
+    if origin is None:
+        run.warnings.append("origin_response_not_saved")
+    _say_unlocked(console, state, run, origin, left)
+    if console.human:
+        console.say("This payment was already unlocked. Nothing more was taken.")
+    run.next_steps.append("Next: put the same paywall in front of your API or MCP server with satsgate init.")
+
+
+async def _unlock_once(settings: Any, proxy_transport: Any, authorization: str) -> httpx.Response:
+    transport = _DemoTransport(proxy_transport)
+    app = build_app(settings, transport=transport)
+    async with app.router.lifespan_context(app):
+        asgi = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=asgi, base_url="http://satsgate-try") as proxy:
+            response = await _get(proxy, authorization)
+            await response.aread()
+            return response
+
+
+def _check_unlock(
+    run: _Run,
+    state: _TryState,
+    console: _Console,
+    root: Path,
+    pending: dict[str, Any],
+    key: str,
+    authorization: str,
+    transport: Any,
+    proxy_transport: Any,
+) -> None:
+    """Paid: finish like interactive mode. One request through the in-process proxy, one free unlock."""
+    started = time.monotonic()
+    client = _client(run.api_url, key, transport)
+    holder: dict[str, Any] = {}
+    try:
+        try:
+            created_key = client.create_api_key(label=KEY_LABEL, resource_prefix=RESOURCE)
+        except SatsgateError as exc:
+            _fail(run, code=_error_code(exc), step="create_api_key", message=str(exc), exit_code=1, status="failed")
+            return
+        api_key = created_key.get("api_key")
+        key_info = created_key.get("key") or {}
+        if not isinstance(api_key, str) or not api_key.startswith("sgr_"):
+            _fail(run, code="bad_api_key", step="create_api_key", message="The core did not return a restricted key.", exit_code=1, status="failed")
+            return
+        state.api_key = api_key
+        state.key_id = int(key_info["id"]) if key_info.get("id") is not None else None
+        try:
+            with tempfile.TemporaryDirectory(prefix="satsgate-try-") as scratch:
+                path = Path(scratch) / "try.yaml"
+                path.write_text(render_try_yaml(api_url=run.api_url, sats=state.amount_sats), encoding="utf-8")
+                try:
+                    settings = _validate_yaml(path, api_key, secrets.token_hex(32))
+                except ConfigError as exc:
+                    _fail(run, code="invalid_yaml", step="config", message=str(exc), exit_code=1, status="failed")
+                    return
+
+            async def go() -> None:
+                holder["response"] = await _unlock_once(settings, proxy_transport, authorization)
+
+            _run_async(go())
+        finally:
+            _revoke(client, run, state)
+        response = holder.get("response")
+        if response is None:
+            _fail(run, code="unlock_failed", step="unlock", message="The demo paywall did not answer. Run the check again.", exit_code=1, status="failed")
+            return
+        if response.status_code != 200:
+            body = _json_or_none(response)
+            code = body.get("error") if isinstance(body, dict) else None
+            if response.status_code == 402 and code == "payment_pending":
+                run.status = "pending"
+                state.retry_after_seconds = 5
+                return
+            _fail(
+                run,
+                code=str(code or "unlock_failed"),
+                step="unlock",
+                message=f"The demo paywall answered HTTP {response.status_code}. Run the check again.",
+                exit_code=1,
+                status="failed",
+            )
+            return
+        origin = _json_or_text(response)
+        seconds = round(time.monotonic() - started, 1)
+        left: int | None = None
+        try:
+            remaining = client.get_client().get("quota_remaining")
+            left = remaining if isinstance(remaining, int) else None
+        except SatsgateError:
+            left = None
+        state.paid = {
+            "seconds": seconds,
+            "origin_response": origin,
+            "unlocked": True,
+            "already_unlocked": False,
+            "free_unlocks_left": left,
+        }
+        run.status = "paid"
+        saved = dict(pending)
+        saved["unlocked"] = {"origin_response": origin, "free_unlocks_left": left, "unlocked_at": int(time.time())}
+        _save_pending(run, root, saved)
+        _say_unlocked(console, state, run, origin, left)
+        run.next_steps.append("Next: put the same paywall in front of your API or MCP server with satsgate init.")
+    finally:
+        client.close()
 
 
 def run_try(

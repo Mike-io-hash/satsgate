@@ -42,7 +42,9 @@ satsgate try --check <payment_hash> --json
 satsgate try --check <payment_hash> --preimage <hex> --json
 ```
 
-`--no-wait` never prompts, even on a terminal. It returns `status` `awaiting_payment`, the `challenge` (`invoice`, `payment_hash`, `invoice_expires_at`), and a `check_command`. The macaroon stays in `.satsgate/try.json` and is not printed. `--check` reads the status once and returns `paid`, `pending` (with `retry_after_seconds`), `expired`, `preimage_required`, or `preimage_rejected`. A check does not debit and does not use a free unlock. With `--json` and without `--no-wait`, `try` waits for the payment when the address advertises LUD-21 verify and prints the invoice on stderr; otherwise it returns like `--no-wait`.
+`--no-wait` never prompts, even on a terminal. It returns `status` `awaiting_payment`, the `challenge` (`invoice`, `payment_hash`, `invoice_expires_at`), and a `check_command`. The macaroon stays in `.satsgate/try.json` and is not printed. `--check` reads the status once. While the invoice is unpaid it returns `pending` (with `retry_after_seconds`), `expired`, `preimage_required`, or `preimage_rejected`, and it does not mint a key or use a free unlock. A confirmed payment whose access window ended before it was unlocked returns `expired` with `unlock_window_ended`. Nothing is minted or debited. Once the payment is confirmed, `--check` sends one `GET /hello` through the same in-process proxy as interactive mode, prints the demo origin's response, and uses one free unlock. The core debits that unlock only after the origin answers 2xx, and only once for that payment. A repeat check returns the saved response with `already_unlocked: true` and uses nothing more. The core, not the local file, decides that the payment was already unlocked.
+
+`schema_version` stays 1 and `status` stays `paid`. Inside `paid`: `seconds` (a number, or null on a repeat check), `origin_response` (the demo origin's JSON), `unlocked` (true after a confirmed check or an interactive unlock), `already_unlocked` (true when this payment was already unlocked), and `free_unlocks_left` (an integer, or null when the quota was not read or was not saved). Interactive mode uses the same `paid` fields. `.satsgate/try.json` gains `unlocked`, with `origin_response`, `free_unlocks_left`, and `unlocked_at`. A file written by 0.2.0, without `unlocked`, still unlocks once. If the unlock succeeded and that record was not saved, a later check returns `paid` with `origin_response: null`, `free_unlocks_left: null`, and the warning `origin_response_not_saved`. With `--json` and without `--no-wait`, `try` waits for the payment when the address advertises LUD-21 verify and prints the invoice on stderr; otherwise it returns like `--no-wait`.
 
 ## API or MCP
 
@@ -111,7 +113,7 @@ Exit codes: 0 done, 1 the API or the network failed, 2 usage, 3 a human has to d
 | `satsgate-proxy.yaml` | | proxy config, no secrets |
 | `.satsgate/connect-link.txt` | 0600 | wallet link in agent mode |
 | `.satsgate/last-check.json` | 0600 | last LUD-21 result for `status`; a cache, not listed in `files` |
-| `.satsgate/try.json` | 0600 | the pending `try` for `--check`, with its macaroon |
+| `.satsgate/try.json` | 0600 | the pending `try` for `--check`, with its macaroon and, after the unlock, the saved origin response |
 
 A second run reuses the account and the keys. An existing YAML or snippet is not overwritten (agent exit 3 `file_exists`). A different `SATSGATE_*` value is exit 3 `env_conflict`. A symlink is refused. On Windows the run finishes and warns `permissions_not_restricted`; WSL is the supported way to get owner-only files.
 
@@ -138,7 +140,7 @@ Lightning has no test network. A paid Lightning request moves real sats to the m
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-`satsgate` 0.2.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.15.1`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`.
+`satsgate` 0.2.1. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.15.1`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`.
 
 ## Contributors' note
 
