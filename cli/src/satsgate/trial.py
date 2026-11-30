@@ -614,16 +614,17 @@ def _execute(
             )
         finally:
             _revoke(client, run, state)
-        if run.status == "paid":
+        if run.status == "paid" and isinstance(state.paid, dict):
+            left: int | None = None
             try:
-                info = client.get_client()
-                remaining = info.get("quota_remaining")
+                remaining = client.get_client().get("quota_remaining")
                 if isinstance(remaining, int):
-                    state.paid["free_unlocks_left"] = remaining
-                    if console.human:
-                        console.say(f"Free unlocks left this month: {remaining}.")
+                    left = remaining
             except SatsgateError:
-                pass
+                left = None
+            state.paid["free_unlocks_left"] = left
+            if console.human and isinstance(left, int):
+                console.say(f"Free unlocks left this month: {left}.")
     finally:
         client.close()
 
@@ -722,7 +723,22 @@ def _check(
         return
     code = str(body.get("error") or "")
     if response.status_code == 401 and code in {"token_used_up", "token_expired"} and body.get("settled") is True:
-        _already_unlocked(run, state, console, pending, code)
+        used = body.get("uses_consumed")
+        taken = isinstance(used, int) and not isinstance(used, bool) and used >= 1
+        if code == "token_used_up" or taken:
+            _already_unlocked(run, state, console, pending, code)
+            return
+        _fail(
+            run,
+            code="unlock_window_ended",
+            step="check",
+            message=(
+                "This payment was confirmed but not unlocked within its access window. "
+                "The sats are in your wallet. Run satsgate try again."
+            ),
+            exit_code=3,
+            status="expired",
+        )
         return
     if response.status_code == 401 and code == "preimage_required":
         _fail(

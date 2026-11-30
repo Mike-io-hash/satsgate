@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import stat
 import time
 from pathlib import Path
@@ -401,6 +402,14 @@ def _quota(core: Core, work: Path) -> int:
     return int(core.http.get("/v1/client", headers=headers).json()["quota_remaining"])
 
 
+def _set_access_until(core: Core, payment_hash: str, when: int = 1) -> None:
+    with sqlite3.connect(core.module.config.DB_PATH) as conn:
+        conn.execute(
+            "UPDATE paywall_challenges SET access_until = ? WHERE payment_hash = ?",
+            (when, payment_hash),
+        )
+
+
 def _key_ids(core: Core, work: Path) -> list[int]:
     return [int(item["id"]) for item in core.keys(work)]
 
@@ -558,3 +567,85 @@ def test_try_1_28_old_try_file_unlocks_after_a_confirm_only_read(core: Core, wor
     assert _quota(core, work) == 499
     assert stored["macaroon"] not in out + err
     assert all(item["revoked_at"] is not None for item in core.keys(work))
+
+
+def test_try_1_29_confirmed_payment_past_the_window_is_not_unlocked(core: Core, work: Path, monkeypatch) -> None:
+    paid = {"done": False}
+    core.advertise_verify(monkeypatch, lambda: paid["done"])
+    _code, body, _out, _err = run(work, core, no_wait=True)
+    payment_hash = body["challenge"]["payment_hash"]
+    stored = json.loads((work / ".satsgate" / "try.json").read_text(encoding="utf-8"))
+    paid["done"] = True
+    confirmed = core.http.get(
+        f"/v1/paywall/status/{payment_hash}",
+        params={"expected_resource": stored["resource"], "consume": "false", "charge": "false"},
+        headers={"X-Api-Key": core.account_key(work), "Authorization": f"L402 {stored['macaroon']}"},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["ok"] is True
+    _set_access_until(core, payment_hash)
+    before = _key_ids(core, work)
+    code, again, out, err = run(work, core, check=payment_hash, lightning_address=None)
+    assert code == 3, again
+    assert again["status"] == "expired"
+    assert again["error"]["code"] == "unlock_window_ended"
+    assert again["error"]["message"] == (
+        "This payment was confirmed but not unlocked within its access window. "
+        "The sats are in your wallet. Run satsgate try again."
+    )
+    assert again["paid"] is None
+    assert _key_ids(core, work) == before
+    assert _quota(core, work) == 500
+    assert stored["macaroon"] not in out + err
+
+
+def test_try_1_30_unlocked_payment_past_the_window_stays_already_unlocked(core: Core, work: Path, monkeypatch) -> None:
+    core.advertise_verify(monkeypatch, lambda: True)
+    _code, body, _out, _err = run(work, core, no_wait=True)
+    payment_hash = body["challenge"]["payment_hash"]
+    code, first, _out, _err = run(work, core, check=payment_hash, lightning_address=None)
+    assert code == 0, first
+    saved = first["paid"]["origin_response"]
+    _set_access_until(core, payment_hash)
+    ids = _key_ids(core, work)
+    code, again, out, err = run(work, core, check=payment_hash, lightning_address=None)
+    assert code == 0, again
+    assert again["status"] == "paid"
+    assert again["paid"]["already_unlocked"] is True
+    assert again["paid"]["unlocked"] is True
+    assert again["paid"]["origin_response"] == saved
+    assert again["paid"]["seconds"] is None
+    assert _quota(core, work) == 499
+    assert _key_ids(core, work) == ids
+    assert json.loads((work / ".satsgate" / "try.json").read_text(encoding="utf-8"))["macaroon"] not in out + err
+
+
+def test_try_1_31_interactive_quota_failure_sets_free_unlocks_left_null(core: Core, work: Path, monkeypatch) -> None:
+    paid = {"done": False}
+
+    async def pay_while_waiting(_seconds: float) -> None:
+        paid["done"] = True
+
+    core.advertise_verify(monkeypatch, lambda: paid["done"])
+    inner = core.transport
+    original = inner.handle_request
+    seen = {"n": 0}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/client":
+            seen["n"] += 1
+            if seen["n"] > 1:
+                return httpx.Response(503, json={"ok": False, "error": "down"})
+        return original(request)
+
+    inner.handle_request = handle
+    code, body, _out, _err = run(work, core, sleep=pay_while_waiting)
+    assert code == 0, body
+    assert seen["n"] > 1
+    assert body["status"] == "paid"
+    assert body["paid"]["free_unlocks_left"] is None
+    assert body["paid"]["unlocked"] is True
+    assert body["paid"]["already_unlocked"] is False
+    assert body["paid"]["origin_response"]["message"] == "Hello from behind the paywall."
+    assert set(body["paid"]) == {"seconds", "origin_response", "unlocked", "already_unlocked", "free_unlocks_left"}
+    assert _quota(core, work) == 499

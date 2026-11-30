@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,12 +64,14 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
-    assert rest.startswith("## [Package release] - ")
-    newest, older = rest.split("## [Package release] - 2026-11-29\n", 1)
-    body = newest.split("\n", 1)[1]
-    assert "`satsgate` 0.2.1" in body
-    assert "`satsgate` 0.2.0" not in body
-    assert "## [" not in body
+    heading, after = rest.split("\n", 1)
+    matched = re.fullmatch(r"## \[Package release\] - (\d{4}-\d{2}-\d{2})", heading)
+    assert matched is not None
+    date.fromisoformat(matched.group(1))
+    newest, older = after.split("## [Package release] - 2026-11-29\n", 1)
+    assert "`satsgate` 0.2.1" in newest
+    assert "`satsgate` 0.2.0" not in newest
+    assert "## [" not in newest
     package = older.split("## [0.20.5] - ", 1)
     assert len(package) == 2
     assert "`satsgate` 0.2.0" in package[0]
