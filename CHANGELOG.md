@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [Package release] - YYYY-MM-DD
+## [Package release] - 2026-11-30
 
 `satsgate-proxy` 0.16.0 and `satsgate` 0.3.0. `satsgate-mcp` and `satsgate-sdk` are unchanged. Core stays 0.20.6 and the hosted gate 0.15.3. No production change.
 
