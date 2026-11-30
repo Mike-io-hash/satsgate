@@ -94,6 +94,28 @@ routes:
     scope: route
 ```
 
+## Charge from inside a Python app
+
+A FastAPI or Starlette app can charge without the proxy: one decorator per priced route and one line per app.
+
+```python
+from fastapi import FastAPI
+from satsgate import paid, protect
+
+app = FastAPI()
+
+
+@app.get("/joke")
+@paid(sats=10)
+def joke() -> dict:
+    return {"joke": "A paid joke."}
+
+
+app = protect(app)
+```
+
+`protect` reads `SATSGATE_API_KEY`, the restricted key that `satsgate init` writes to `.env`, and raises at import when it is missing. Put `@paid` directly above the function. Buyers get the same 402 as from the proxy, and a payment is charged only after the route returns 2xx. Routes without `@paid` are not touched. To offer USDC too: `protect(app, usdc="test", public_url="https://api.example.com")`. See [proxy/README.md](proxy/README.md#charge-from-inside-a-python-app).
+
 ## How it works
 
 ```

@@ -34,9 +34,9 @@ def _check_tag():
 def test_rl_1_1_release_tags_match_the_tree() -> None:
     check_tag = _check_tag()
     expected = {
-        "proxy-v0.15.1": ("satsgate-proxy", "0.15.1"),
+        "proxy-v0.16.0": ("satsgate-proxy", "0.16.0"),
         "mcp-v0.14.1": ("satsgate-mcp", "0.14.1"),
-        "satsgate-v0.2.1": ("satsgate", "0.2.1"),
+        "satsgate-v0.3.0": ("satsgate", "0.3.0"),
         "sdk-v0.10.1": ("satsgate-sdk", "0.10.1"),
     }
     for tag, (dist, version) in expected.items():
@@ -49,7 +49,7 @@ def test_rl_1_2_satsgate_pins_the_new_minors() -> None:
     import tomllib
 
     project = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["dependencies"] == ["satsgate-sdk>=0.10.1,<0.11", "satsgate-proxy>=0.15.1,<0.16", "segno>=1.6.0"]
+    assert project["dependencies"] == ["satsgate-sdk>=0.10.1,<0.11", "satsgate-proxy>=0.16.0,<0.17", "segno>=1.6.0"]
     assert project["optional-dependencies"]["mcp"] == ["satsgate-mcp>=0.14.1,<0.15"]
 
 

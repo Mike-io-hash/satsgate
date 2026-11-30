@@ -6,6 +6,7 @@ import hashlib
 import logging
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -238,8 +239,8 @@ def _env_name(value: object, label: str) -> str:
     return name
 
 
-def _env_value(name: str) -> str:
-    raw = os.environ.get(name)
+def _env_value(name: str, environ: Mapping[str, str] | None = None) -> str:
+    raw = (os.environ if environ is None else environ).get(name)
     if raw is None or not raw.strip():
         raise ConfigError(f"environment variable {name} is not set")
     return raw.strip()
@@ -319,15 +320,15 @@ def _trusted_proxies(value: object) -> str:
     return ",".join(items)
 
 
-def _api_key(env_name: str) -> str:
-    key = _env_value(env_name)
+def _api_key(env_name: str, environ: Mapping[str, str] | None = None) -> str:
+    key = _env_value(env_name, environ)
     if not key.startswith("sgr_") or len(key) < 12:
         raise ConfigError("core api key must be a restricted sgr_ key")
     return key
 
 
-def _origin_secret(env_name: str) -> tuple[str, str | None]:
-    secret = _env_value(env_name)
+def _origin_secret(env_name: str, environ: Mapping[str, str] | None = None) -> tuple[str, str | None]:
+    secret = _env_value(env_name, environ)
     if len(secret) < 16:
         raise ConfigError("origin secret must be at least 16 characters")
     warning = None
@@ -336,7 +337,7 @@ def _origin_secret(env_name: str) -> tuple[str, str | None]:
     return secret, warning
 
 
-def _inject_headers(value: object) -> tuple[tuple[str, str], ...]:
+def _inject_headers(value: object, environ: Mapping[str, str] | None = None) -> tuple[tuple[str, str], ...]:
     if value is None:
         return ()
     if not isinstance(value, list):
@@ -356,7 +357,7 @@ def _inject_headers(value: object) -> tuple[tuple[str, str], ...]:
             raise ConfigError(f"inject header {name} is listed twice")
         seen.add(lower)
         env_name = _env_name(_require(data, "value_env", "inject value_env"), "inject value_env")
-        out.append((name, _env_value(env_name)))
+        out.append((name, _env_value(env_name, environ)))
     return tuple(out)
 
 
@@ -726,7 +727,17 @@ def load_settings(path: str | Path) -> Settings:
         loaded = yaml.safe_load(raw_text)
     except yaml.YAMLError as exc:
         raise ConfigError("config is not valid YAML") from exc
-    data = _mapping(loaded, "config")
+    return settings_from_mapping(_mapping(loaded, "config"))
+
+
+def settings_from_mapping(data: Mapping[str, object], *, environ: Mapping[str, str] | None = None) -> Settings:
+    """Settings from an already parsed config, with the same checks as a YAML file.
+
+    Secrets are read from ``environ`` (default: the process environment) by the names in the config.
+    """
+    if not isinstance(data, Mapping):
+        raise ConfigError("config must be a mapping")
+    data = dict(data)
     _reject_unknown(data, _TOP_LEVEL, "config")
 
     core = _mapping(_require(data, "core", "core"), "core")
@@ -757,13 +768,15 @@ def load_settings(path: str | Path) -> Settings:
             receipt_gate_base = _http_base(receipt["gate_base"], "receipt.gate_base")
         receipt_store = str(receipt.get("store") or "").strip()
         if receipt.get("previous_secrets_env"):
-            raw_previous = _env_value(_env_name(receipt["previous_secrets_env"], "previous_secrets_env"))
+            raw_previous = _env_value(_env_name(receipt["previous_secrets_env"], "previous_secrets_env"), environ)
             previous_secrets = tuple(part for part in raw_previous.split(",") if part)
         api_key = ""
     else:
-        api_key = _api_key(_env_name(core.get("api_key_env", "SATSGATE_API_KEY"), "api_key_env"))
-    secret, secret_warning = _origin_secret(_env_name(origin.get("secret_env", "SATSGATE_ORIGIN_SECRET"), "secret_env"))
-    inject = _inject_headers(upstream.get("inject_headers"))
+        api_key = _api_key(_env_name(core.get("api_key_env", "SATSGATE_API_KEY"), "api_key_env"), environ)
+    secret, secret_warning = _origin_secret(
+        _env_name(origin.get("secret_env", "SATSGATE_ORIGIN_SECRET"), "secret_env"), environ
+    )
+    inject = _inject_headers(upstream.get("inject_headers"), environ)
     routes = _routes(_require(data, "routes", "routes"))
     if mode == "receipt" and any(route.mcp is not None for route in routes):
         named = next(route.name for route in routes if route.mcp is not None)
