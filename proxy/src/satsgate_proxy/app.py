@@ -679,29 +679,33 @@ class Admitted:
     paid_usd_atomic: int | None = None
 
 
-async def admit_payment(request: Request, settings: Settings, route: PayRoute) -> Response | Admitted:
+async def admit_payment(
+    request: Request, settings: Settings, route: PayRoute, notice: _Notice | None = None
+) -> Response | Admitted:
     """First half of ``_paywall`` for an app that serves the route itself.
 
     Returns ``Admitted`` when the request carries a payment the core accepts, else the
     response to send (402 challenge, 402 pending, 400, 429 or 502). Keep it in step with
-    ``_paywall``, ``_serve_lightning`` and ``_pay_x402``.
+    ``_paywall``, ``_serve_lightning`` and ``_pay_x402``. ``notice`` turns that response
+    into the MCP in-band price notice. Callers that omit it get the same HTTP response
+    as before.
     """
     client: httpx.AsyncClient = request.app.state.http
     reason: str | None = None
     authorization = _l402_authorization(request)
     payment_signature = _payment_signature(request)
     if authorization is not None and payment_signature is not None:
-        return _json(400, "one_rail_only")
+        return _json(400, "one_rail_only", notice)
     if payment_signature is not None:
         if (
             not payment_signature
             or len(payment_signature.encode("utf-8")) > _PAYMENT_SIGNATURE_MAX
             or any(char in payment_signature for char in "\r\n")
         ):
-            return _json(400, "bad_signature")
+            return _json(400, "bad_signature", notice)
         verified = await verify_x402(client, settings, route, payment_signature, request_path=request.url.path)
         if verified.action != "serve" or verified.amount_usd_atomic is None or not verified.payment_hash:
-            return _x402_failure(verified)
+            return _x402_failure(verified, notice)
         return Admitted(
             rail="x402",
             credential=payment_signature,
@@ -711,11 +715,11 @@ async def admit_payment(request: Request, settings: Settings, route: PayRoute) -
     if authorization is not None:
         unlocked = await _unlock(request, settings, route, authorization)
         if unlocked.action == "pending":
-            return _pending(unlocked)
+            return _pending(unlocked, notice)
         if unlocked.action == "limited":
-            return _limited(unlocked)
+            return _limited(unlocked, notice)
         if unlocked.action == "unavailable":
-            return _json(502, "paywall_unavailable")
+            return _json(502, "paywall_unavailable", notice)
         if unlocked.action == "forward":
             payment_hash = unlocked.payment_hash
             if not payment_hash:
@@ -728,11 +732,11 @@ async def admit_payment(request: Request, settings: Settings, route: PayRoute) -
                     payment_hash = fields["ph"]
             if not payment_hash:
                 log.warning("settled unlock had no payment hash")
-                return _json(502, "paywall_unavailable")
+                return _json(502, "paywall_unavailable", notice)
             paid = unlocked.amount_sats if unlocked.amount_sats is not None else route.price_sats
             if isinstance(paid, bool) or not isinstance(paid, int) or paid < 1:
                 log.warning("settled unlock had no sats amount")
-                return _json(502, "paywall_unavailable")
+                return _json(502, "paywall_unavailable", notice)
             return Admitted(
                 rail="lightning",
                 credential=authorization,
@@ -740,10 +744,12 @@ async def admit_payment(request: Request, settings: Settings, route: PayRoute) -
                 paid_sats=paid,
             )
         reason = unlocked.error or None
-    return await _challenge(request, settings, route, reason)
+    return await _challenge(request, settings, route, reason, notice)
 
 
-async def _challenge(request: Request, settings: Settings, route: PayRoute, reason: str | None) -> Response:
+async def _challenge(
+    request: Request, settings: Settings, route: PayRoute, reason: str | None, notice: _Notice | None = None
+) -> Response:
     buyer_ip = buyer_ip_for_core(
         peer=_peer(request),
         forwarded_for=request.headers.get("x-forwarded-for"),
@@ -757,14 +763,18 @@ async def _challenge(request: Request, settings: Settings, route: PayRoute, reas
         request_path=request.url.path,
     )
     if challenge.action == "limited":
-        return _limited(challenge)
+        return _limited(challenge, notice)
     if challenge.action != "challenge":
-        return _json(502, "paywall_unavailable")
-    return _challenge_response(challenge, reason, route)
+        return _json(502, "paywall_unavailable", notice)
+    return _challenge_response(challenge, reason, route, notice)
 
 
 async def settle_payment(
-    request: Request, settings: Settings, route: PayRoute, admitted: Admitted
+    request: Request,
+    settings: Settings,
+    route: PayRoute,
+    admitted: Admitted,
+    notice: _Notice | None = None,
 ) -> Response | tuple[tuple[str, str], ...]:
     """Second half: charge after the endpoint returned 2xx.
 
@@ -775,7 +785,7 @@ async def settle_payment(
     if admitted.rail == "x402":
         settled = await settle_x402(client, settings, route, admitted.credential, request_path=request.url.path)
         if settled.action != "settled" or not settled.payment_response:
-            return _x402_failure(settled)
+            return _x402_failure(settled, notice)
         return (("PAYMENT-RESPONSE", settled.payment_response),)
     charged = await charge_lightning(
         client,
@@ -787,8 +797,8 @@ async def settle_payment(
     if charged.action == "charged":
         return ()
     if charged.action == "fresh":
-        return await _challenge(request, settings, route, charged.error or "token_used_up")
-    return _json(502, "paywall_unavailable")
+        return await _challenge(request, settings, route, charged.error or "token_used_up", notice)
+    return _json(502, "paywall_unavailable", notice)
 
 
 async def _serve_mcp(request: Request, settings: Settings, route: PayRoute) -> Response:

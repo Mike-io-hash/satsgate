@@ -16,5 +16,5 @@ def invoice_qr(invoice: str) -> tuple[bytes | None, str | None]:
     png = io.BytesIO()
     code.save(png, kind="png", scale=4, border=2)
     text = io.StringIO()
-    code.save(text, kind="txt", border=1)
+    code.terminal(out=text, compact=True, border=2)
     return png.getvalue(), text.getvalue()

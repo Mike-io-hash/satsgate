@@ -4,7 +4,7 @@ Charge AI agents in Lightning and USDC on the same 402. Payments go straight to 
 
 A buyer-side MCP server. An agent (Claude Desktop, Cursor, or any stdio MCP client) can see the price of a Satsgate-paywalled URL, pay it, and read the response.
 
-This package is version **0.14.1**. It talks to whatever URL returned the 402. Works with core 0.20.3 or later. The self-hosted proxy is **0.16.0**. Works with gate 0.15.2 or later. On a gate host (`SATSGATE_MCP_GATE_HOSTS`, default `gate.satsgate.org`) `pay_and_fetch` pays the gate, keeps the receipt, and repeats the request at `redeem_url` when that host is on the allowlist. The receipt is not logged. A stored receipt is returned by `challenge_status`. The body sent to a gate host is not forwarded. A 402 may offer Lightning, x402 (USDC on Base), or both. One 402 lists one USDC network. `list_sites` includes a public route priced only in USD, with `price_currency` and `price_usd_atomic`. This process cannot load a seller's prepaid service balance, and it does not hold a buyer private key. An account tops up on the core with `POST /v1/topup/lightning` or `POST /v1/topup/usdc`. On api.satsgate.org a USDC top-up is Base mainnet USDC (a self-hosted core needs `SATSGATE_X402_CDP=1`; see [self-hosting](https://github.com/Mike-io-hash/satsgate/blob/main/docs/self-hosting.md)). The USDC path is not an MCP tool.
+This package is version **0.15.0**. It talks to whatever URL returned the 402. Works with core 0.20.3 or later. The self-hosted proxy is **0.17.0**. Works with gate 0.15.2 or later. On a gate host (`SATSGATE_MCP_GATE_HOSTS`, default `gate.satsgate.org`) `pay_and_fetch` pays the gate, keeps the receipt, and repeats the request at `redeem_url` when that host is on the allowlist. The receipt is not logged. A stored receipt is returned by `challenge_status`. The body sent to a gate host is not forwarded. A 402 may offer Lightning, x402 (USDC on Base), or both. One 402 lists one USDC network. `list_sites` includes a public route priced only in USD, with `price_currency` and `price_usd_atomic`. This process cannot load a seller's prepaid service balance, and it does not hold a buyer private key. An account tops up on the core with `POST /v1/topup/lightning` or `POST /v1/topup/usdc`. On api.satsgate.org a USDC top-up is Base mainnet USDC (a self-hosted core needs `SATSGATE_X402_CDP=1`; see [self-hosting](https://github.com/Mike-io-hash/satsgate/blob/main/docs/self-hosting.md)). The USDC path is not an MCP tool.
 
 ## Install
 
@@ -72,10 +72,10 @@ Put `SATSGATE_MCP_NWC_URI` in that env block when you want the agent to pay. Do 
 | --- | --- |
 | `discover` | GET (or POST) the URL with no payment. Reads `WWW-Authenticate: L402 macaroon="...", invoice="..."` and the JSON body: `amount_sats`, `max_uses`, `access_seconds`, `invoice_expires_at`. When the 402 offers x402, also reads `PAYMENT-REQUIRED` and the JSON `x402` mirror. |
 | `quote` | Same request, plus a short sentence. |
-| `pay_and_fetch` | `mode=human` (default) returns the Lightning invoice, a text QR, and a PNG when that rail is offered. `mode=nwc` pays Lightning from the environment wallet if the sats caps allow it, then fetches. An optional `payment_signature` forwards a `PAYMENT-SIGNATURE` the caller already has. This process does not sign. |
+| `pay_and_fetch` | `mode=human` (default) returns the Lightning invoice, a text QR, and a PNG when that rail is offered. `mode=nwc` pays Lightning from the environment wallet if the sats caps allow it, then fetches. An optional `preimage` (64 hex) finishes a payment when the seller's Lightning Address does not advertise LUD-21 verify. An optional `payment_signature` forwards a `PAYMENT-SIGNATURE` the caller already has. This process does not sign. |
 | `remote_list_tools` | Lists the tools of a remote MCP server. Free: it never calls a tool and never pays. |
-| `remote_call_tool` | Calls one tool on a remote MCP server. Reads the price from an HTTP 402 or from the in-band price notice, then pays with the same modes and caps as `pay_and_fetch`. See [Remote MCP servers](#remote-mcp-servers). |
-| `check_payment` | One poll of a human payment. `payment_pending` means call it again after `retry_after_seconds`. On settlement it fetches the URL with `Authorization: L402 <macaroon>` and no preimage. |
+| `remote_call_tool` | Calls one tool on a remote MCP server. Reads the price from an HTTP 402 or from the in-band price notice, then pays with the same modes and caps as `pay_and_fetch`. Optional `preimage` finishes a human payment when the address does not advertise LUD-21 verify. See [Remote MCP servers](#remote-mcp-servers). |
+| `check_payment` | One poll of a human payment. `payment_pending` means call it again after `retry_after_seconds`. On settlement it fetches the URL with `Authorization: L402 <macaroon>`. Pass `preimage` when the address does not advertise LUD-21 verify. |
 | `credits_balance` | `GET /v1/balance` with the optional restricted key. An `sgr_` key can read the balance. It cannot top up. Nothing is written. |
 | `challenge_status` | `GET /v1/paywall/status/{payment_hash}?consume=false`. The macaroon is the one stored locally. It is not a tool argument. |
 | `list_sites` | Approved, listed sites from `GET /v1/sites`. Routes keep `price_sats` when that is an integer, and `price_currency` plus `price_usd_atomic` when the route is priced in USD. A file or other URL in `SATSGATE_MCP_REGISTRY` replaces the directory. |
@@ -86,17 +86,17 @@ If the server answers a stored token with a fresh 402 `token_used_up` or `token_
 
 `discover` followed within 60 seconds by `pay_and_fetch` for the same URL reuses that invoice instead of minting another one.
 
-## Human pay, no preimage
+## Human pay
 
 1. `pay_and_fetch` with `mode=human`.
-2. Pay the BOLT11 invoice in any wallet. You do not need the preimage.
-3. `check_payment` with the `payment_hash`.
+2. Pay the BOLT11 invoice. If the seller's Lightning Address advertises LUD-21 verify, any Lightning wallet can pay it and you do not send a preimage.
+3. `check_payment` with the `payment_hash`. If the address does not advertise LUD-21 verify, pass `preimage` (64 hex characters). The retry then sends `Authorization: L402 <macaroon>:<preimage>`.
 
 When `SATSGATE_MCP_API_KEY` is set and the challenge names a resource, `check_payment` first calls core `GET /v1/paywall/status/{payment_hash}` with the macaroon and `consume=false`. That is the LUD-21 poll. Unpaid is `status=pending`. Settled, it retries the original URL with the macaroon. The proxy then consumes one use and forwards.
 
 Without a key, `check_payment` retries the URL directly. The proxy does the core poll. Pending is HTTP 402 `payment_pending` and does not mint a second invoice.
 
-If the payee wallet does not advertise LUD-21 (Wallet of Satoshi), core returns `preimage_required`. Human poll cannot finish. Use `mode=nwc`, or a wallet that shows the preimage.
+If the payee wallet does not advertise LUD-21 (Wallet of Satoshi), core returns `preimage_required`. A macaroon-only poll cannot finish. Pass `preimage` to `check_payment` or `pay_and_fetch`, or use `mode=nwc`, which pays with the preimage.
 
 ## x402 (USDC on Base)
 
@@ -112,17 +112,17 @@ The gate or proxy runs verify, then the origin, then settle. A 2xx returns the b
 
 Both `SATSGATE_MCP_MAX_PAYMENT_USD` and `SATSGATE_MCP_DAILY_MAX_USD` must be set or the tool will not proceed. `0` refuses every positive amount. Unset or over the cap, `discover` still returns the parsed requirements with `payable: false`. `pay_and_fetch` then refuses and does not send the header. The sats caps do not apply to USDC. An over-cap USDC amount does not block paying the Lightning invoice on the same 402.
 
-`mode=human` still returns the invoice and QR when Lightning is offered, so a person can pay from any phone wallet and the agent continues with `check_payment`. A dual 402 returns that invoice and the x402 block together. An x402-only URL has no invoice. NWC is not required for it. An `sgr_` key is still only for `challenge_status` and `credits_balance`. The x402 tools do not call a route that needs an account key.
+`mode=human` still returns the invoice and QR when Lightning is offered. If the address advertises LUD-21 verify, a person can pay from any Lightning wallet and the agent continues with `check_payment`. If it does not, pass `preimage`. A dual 402 returns that invoice and the x402 block together. An x402-only URL has no invoice. NWC is not required for it. An `sgr_` key is still only for `challenge_status` and `credits_balance`. The x402 tools do not call a route that needs an account key.
 
 ## Remote MCP servers
 
 `remote_call_tool` calls one tool on a remote MCP server, such as a route of `satsgate-proxy` priced per tool. Added in 0.14.0.
 
-Each call opens its own connection. The client first tries the 2026-07-28 `server/discover`. If the server does not answer it, the client uses `initialize` and the session the server assigns, and ends that session after the call. A server on an earlier MCP version can answer `server/discover` with an HTTP error such as 400. `satsgate-proxy` forwards that answer from the server. It is expected, not a failure. `satsgate-mcp` logs one INFO line on stderr that says so. The HTTP client libraries log only warnings. Then it lists the tools. The handshake and the list are never paid. A tool the server does not list is not called.
+Each call opens its own connection. The client first tries the 2026-07-28 `server/discover`. If the server does not answer it, the client uses `initialize` and the session the server assigns, and ends that session after the call. A server on an earlier MCP version can answer `server/discover` with an HTTP error such as 400. `satsgate-proxy` forwards that answer from the server. It is expected, not a failure. `satsgate-mcp` logs one INFO line on stderr that says so, and does not also log a generic `request … -> 400` line for that answer. The HTTP client libraries log only warnings. Then it lists the tools. The handshake and the list are never paid. A tool the server does not list is not called.
 
 An unpaid call to a priced tool gets the price either as an HTTP 402 or as an in-band price notice: a tool result with `isError: true` and the offer in `structuredContent`. Both are read the same way.
 
-- `mode=human` returns the invoice and the QR. Pay it, then call `remote_call_tool` again with the same `url` and `tool`. The same invoice is used until it expires. Do not call `check_payment` for a remote tool.
+- `mode=human` returns the invoice and the QR. If the seller's Lightning Address advertises LUD-21 verify, pay it from any Lightning wallet, then call `remote_call_tool` again with the same `url` and `tool`. Do not send a preimage. If it does not, pass `preimage`. The same invoice is used until it expires. Do not call `check_payment` for a remote tool. The terminal QR is drawn with block characters a phone camera can scan. The PNG is unchanged.
 - `mode=nwc` pays from the environment wallet if the sats caps allow it, then repeats the same call with `Authorization: L402 <macaroon>:<preimage>`.
 - `payment_signature` sends a `PAYMENT-SIGNATURE` from an external wallet inside the call, in `params._meta["x402/payment"]`. The USD caps apply. This process does not sign.
 
@@ -162,7 +162,7 @@ Example: a human offer (placeholders for values that change).
   "mode": "human",
   "action": "pay_invoice",
   "qr_text": "<qr_text>",
-  "detail": "Pay this invoice from any Lightning wallet, then call remote_call_tool again with the same url and tool. Do not send a preimage. The same invoice is used until it expires. Do not call check_payment for a remote tool."
+  "detail": "If the seller's Lightning Address advertises LUD-21 verify, pay this invoice from any Lightning wallet, then call remote_call_tool again with the same url and tool. Do not send a preimage. If it does not advertise LUD-21 verify, call remote_call_tool again with preimage set to the payment preimage. The same invoice is used until it expires. Do not call check_payment for a remote tool."
 }
 ```
 

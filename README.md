@@ -64,7 +64,7 @@ satsgate init --docker
 docker compose -f docker-compose.satsgate.yml up
 ```
 
-The image is `ghcr.io/mike-io-hash/satsgate-proxy:0.16.x`. The compose file pins the proxy version you installed.
+The image is `ghcr.io/mike-io-hash/satsgate-proxy:0.17.x`. The compose file pins the proxy version you installed.
 
 Copy an origin HMAC check with `--framework fastapi`, `express`, or `nginx`. A client that can reach the origin directly must fail closed.
 
@@ -104,17 +104,29 @@ from satsgate import paid, protect
 
 app = FastAPI()
 
-
 @app.get("/joke")
 @paid(sats=10)
 def joke() -> dict:
     return {"joke": "A paid joke."}
 
-
 app = protect(app)
 ```
 
-`protect` reads `SATSGATE_API_KEY`, the restricted key that `satsgate init` writes to `.env`, and raises at import when it is missing. Put `@paid` directly above the function. Buyers get the same 402 as from the proxy, and a payment is charged only after the route returns 2xx. Routes without `@paid` are not touched. To offer USDC too: `protect(app, usdc="test", public_url="https://api.example.com")`. See [proxy/README.md](proxy/README.md#charge-from-inside-a-python-app).
+The same `protect` prices a FastMCP or MCP Python tool. Unmarked tools stay free, and a tool is charged only after it succeeds.
+
+```python
+from mcp.server.fastmcp import FastMCP
+from satsgate import paid_tool, protect
+mcp = FastMCP("demo")
+
+@mcp.tool()
+@paid_tool(sats=10)
+def deep_search(q: str) -> str:
+    return f"result for {q}"
+app = protect(mcp.streamable_http_app())
+```
+
+`protect` reads `SATSGATE_API_KEY`, the restricted key that `satsgate init` writes to `.env`, and raises at import when it is missing. Put `@paid` or `@paid_tool` directly above the function. Buyers get the same 402 as from the proxy, and a payment is charged only after the route returns 2xx or the tool succeeds. Routes and tools without a decorator are not touched. To offer USDC too: `protect(app, usdc="test", public_url="https://api.example.com")`. See [proxy/README.md](proxy/README.md#charge-from-inside-a-python-app).
 
 ## How it works
 
@@ -127,7 +139,6 @@ self-hosted proxy    hosted gate    your own call to the API
   v
 seller Lightning Address, or the seller's address on Base
 ```
-
 Satsgate debits the seller's prepaid service balance after the free quota: with the proxy, only after the origin returns 2xx; on the hosted gate, when the receipt is issued.
 
 Four ways to integrate:
@@ -137,12 +148,11 @@ Four ways to integrate:
 3. The Python SDK, if you mint challenges in your own code.
 4. The hosted gate, which sells a signed receipt for an approved site.
 
-Per-tool pricing for remote MCP servers: put the proxy in front of the server and add `mcp` to the route. Only `tools/call` is charged, at the price of that tool. The handshake, the tool list, and other MCP messages pass free. See [MCP servers](proxy/README.md#mcp-servers).
+Per-tool pricing for remote MCP servers: put the proxy in front of the server and add `mcp` to the route, or price a tool in process with `@paid_tool` and `protect`. Only `tools/call` is charged, at the price of that tool, and only after the tool succeeds. The handshake, the tool list, and other MCP messages pass free. See [MCP servers](proxy/README.md#mcp-servers).
 
 ### Hosted gate (x402)
 
 The hosted gate at `https://gate.satsgate.org` is open to everyone. A new site goes live by itself after a successful origin check and acceptance of the current terms. The self-hosted proxy needs no approval. The buyer pays the seller's wallet, then repeats the request at the seller with `Satsgate-Receipt`. See [docs/api.md](docs/api.md#hosted-sites).
-
 ## Pricing
 
 The buyer pays the seller's wallet directly. The seller loads a prepaid service balance (Lightning, or USDC on Base converted at the BTC/USD rate at load time) kept in millisatoshis. Each paid unlock debits the model B service fee. The balance is not money, not transferable, not redeemable, and it does not expire.
@@ -154,7 +164,6 @@ The buyer pays the seller's wallet directly. The seller loads a prepaid service 
 - Top up from 1,000 sats or US$1.
 - Loading the balance adds 10% from 100,000 sats, and 20% from 1,000,000 sats.
 - If the free quota and the balance are both empty, buyers get `502 paywall_unavailable`.
-
 ## USDC payments: Base network only
 
 USDC payments use Base only. Ethereum mainnet, Polygon, Solana, Arbitrum, and any other chain are not accepted.

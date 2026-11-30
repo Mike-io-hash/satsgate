@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
-__all__ = ["__version__", "paid", "protect"]
+__all__ = ["__version__", "paid", "paid_tool", "protect"]
 
 if TYPE_CHECKING:
-    from satsgate_proxy.protect import paid, protect
+    from satsgate_proxy.protect import paid, paid_tool, protect
 
 
 def __getattr__(name: str) -> Any:
     # Loaded on first use, so `satsgate --version` does not import the web stack.
-    if name in {"paid", "protect"}:
+    if name in {"paid", "paid_tool", "protect"}:
         import importlib
 
         return getattr(importlib.import_module("satsgate_proxy.protect"), name)

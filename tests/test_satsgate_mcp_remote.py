@@ -314,9 +314,11 @@ def test_rc_1_10_server_registers_the_remote_tools(tmp_path: Path) -> None:
     )
     assert called.description == (
         "Call one tool on a remote MCP server at url with arguments. If the tool is priced, mode human "
-        "returns a Lightning invoice and a QR: pay it, then call remote_call_tool again with the same url "
-        "and tool. mode nwc pays from the environment wallet inside the caps. payment_signature sends an "
-        "x402 PAYMENT-SIGNATURE from an external wallet. A stored token is reused for later calls to the same tool."
+        "returns a Lightning invoice and a QR. If the seller's Lightning Address advertises LUD-21 verify, "
+        "pay from any Lightning wallet and call remote_call_tool again with the same url and tool. "
+        "If it does not, pass preimage (64 hex). mode nwc pays from the environment wallet inside the caps. "
+        "payment_signature sends an x402 PAYMENT-SIGNATURE from an external wallet. "
+        "A stored token is reused for later calls to the same tool."
     )
     assert listed.annotations.read_only_hint is _READ.read_only_hint
     assert listed.annotations.destructive_hint is _READ.destructive_hint
@@ -965,8 +967,10 @@ _D_X402 = (
     "(success, transaction, network, payer). This server did not sign the payment and did not log it."
 )
 _REMOTE_HUMAN = (
-    "Pay this invoice from any Lightning wallet, then call remote_call_tool again with the same url and tool. "
-    "Do not send a preimage. The same invoice is used until it expires. Do not call check_payment for a remote tool."
+    "If the seller's Lightning Address advertises LUD-21 verify, pay this invoice from any Lightning wallet, "
+    "then call remote_call_tool again with the same url and tool. Do not send a preimage. "
+    "If it does not advertise LUD-21 verify, call remote_call_tool again with preimage set to the payment preimage. "
+    "The same invoice is used until it expires. Do not call check_payment for a remote tool."
 )
 _REMOTE_PAY_DETAIL = (
     "This MCP server does not hold a buyer private key, does not sign, and does not submit this payment. "
@@ -983,7 +987,8 @@ _PENDING_DETAIL = (
 )
 _PREIMAGE_DETAIL = (
     "The payee wallet did not advertise LUD-21 verify, so a retry without the preimage cannot finish. "
-    "Call remote_call_tool with mode nwc, which pays with the preimage, or use a wallet that can show the preimage."
+    "Call remote_call_tool again with preimage set to the payment preimage, "
+    "or use mode nwc, which pays with the preimage."
 )
 _SUCCESS_KEYS = [
     "ok",
@@ -2775,7 +2780,7 @@ def test_rc_12_1_docs_describe_the_remote_tools() -> None:
     root = Path(__file__).resolve().parents[1]
     readme = (root / "mcp" / "README.md").read_text(encoding="utf-8")
     assert "| `remote_list_tools` | Lists the tools of a remote MCP server. Free: it never calls a tool and never pays. |" in readme
-    assert "| `remote_call_tool` | Calls one tool on a remote MCP server. Reads the price from an HTTP 402 or from the in-band price notice, then pays with the same modes and caps as `pay_and_fetch`. See [Remote MCP servers](#remote-mcp-servers). |" in readme
+    assert "| `remote_call_tool` | Calls one tool on a remote MCP server. Reads the price from an HTTP 402 or from the in-band price notice, then pays with the same modes and caps as `pay_and_fetch`. Optional `preimage` finishes a human payment when the address does not advertise LUD-21 verify. See [Remote MCP servers](#remote-mcp-servers). |" in readme
     section = readme.split("## Remote MCP servers", 1)[1].split("## NWC", 1)[0]
     for sentence in (
         "Added in 0.14.0.",

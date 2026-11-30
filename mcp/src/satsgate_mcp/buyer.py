@@ -148,10 +148,17 @@ class Buyer:
         method: str = "GET",
         body: str | None = None,
         payment_signature: str | None = None,
+        preimage: str | None = None,
     ) -> Presentation:
         way = mode.strip().lower()
         if way not in {"human", "nwc"}:
             raise BuyerError("invalid_mode", "mode must be human or nwc.")
+        supplied = _optional_preimage(preimage)
+        if supplied and payment_signature not in (None, ""):
+            raise BuyerError(
+                "one_rail_only",
+                "Pass preimage or payment_signature, not both. Nothing was sent.",
+            )
         if payment_signature is not None and payment_signature != "":
             return await self._pay_with_signature(url, method, body, payment_signature)
         payload = None if body is None else body.encode("utf-8")
@@ -176,6 +183,8 @@ class Buyer:
         if not challenge.offers_lightning:
             return self._x402_offer(self._annotate(challenge), mode=way)
         if way == "human":
+            if supplied:
+                return await self._redeem_preimage(challenge, supplied)
             return self._human_offer(challenge)
         return await self._pay_with_nwc(challenge, allow_autopay=False)
 
@@ -191,12 +200,14 @@ class Buyer:
         arguments: dict | None = None,
         mode: str = "human",
         payment_signature: str | None = None,
+        preimage: str | None = None,
     ) -> Presentation:
         from satsgate_mcp.remote import call_remote_tool
 
-        return await call_remote_tool(self, url, tool, arguments, mode, payment_signature)
+        return await call_remote_tool(self, url, tool, arguments, mode, payment_signature, preimage)
 
-    async def check_payment(self, payment_hash: str) -> Presentation:
+    async def check_payment(self, payment_hash: str, preimage: str | None = None) -> Presentation:
+        supplied = _optional_preimage(preimage)
         if not _HEX64.fullmatch(payment_hash or ""):
             raise BuyerError("invalid_payment_hash", "payment_hash must be 64 hex characters.")
         row = self.store.quote_by_hash(payment_hash.lower())
@@ -225,17 +236,20 @@ class Buyer:
             state = await self._core_status(challenge)
             if state["state"] == "pending":
                 return Presentation(_pending(challenge, state.get("retry_after")))
-            if state["state"] == "preimage_required":
+            if state["state"] == "preimage_required" and supplied is None:
                 return Presentation(_preimage_required(challenge))
             if state["state"] == "error":
                 return Presentation(state["payload"])
+        header = f"L402 {challenge.macaroon}"
+        if supplied:
+            header = f"{header}:{supplied}"
         fetched = await self._send(
             challenge.method,
             challenge.url,
-            {"Accept": _FETCH_ACCEPT, "Authorization": f"L402 {challenge.macaroon}"},
+            {"Accept": _FETCH_ACCEPT, "Authorization": header},
             challenge.request_body,
         )
-        return await self._interpret(fetched, challenge, preimage=None, allow_autopay=False)
+        return await self._interpret(fetched, challenge, preimage=supplied, allow_autopay=False)
 
     async def credits_balance(self) -> dict:
         if self.settings.api_key_rejected:
@@ -499,8 +513,10 @@ class Buyer:
         payload["action"] = "pay_invoice"
         payload["qr_text"] = text
         lightning = (
-            "Pay this invoice from any Lightning wallet, then call check_payment with payment_hash. "
-            "Do not send a preimage. check_payment polls settlement and retries the URL with the macaroon."
+            "If the seller's Lightning Address advertises LUD-21 verify, pay this invoice from any Lightning wallet, "
+            "then call check_payment with payment_hash. Do not send a preimage. "
+            "check_payment polls settlement and retries the URL with the macaroon. "
+            "If it does not advertise LUD-21 verify, pass that payment's preimage to check_payment or pay_and_fetch."
         )
         x402 = payload.get("x402") if isinstance(payload.get("x402"), dict) else None
         if x402 and x402.get("payable"):
@@ -515,6 +531,15 @@ class Buyer:
         else:
             payload["detail"] = lightning
         return Presentation(payload, png)
+
+    async def _redeem_preimage(self, challenge: Challenge, preimage: str) -> Presentation:
+        fetched = await self._send(
+            challenge.method,
+            challenge.url,
+            {"Accept": _FETCH_ACCEPT, "Authorization": f"L402 {challenge.macaroon}:{preimage}"},
+            challenge.request_body,
+        )
+        return await self._interpret(fetched, challenge, preimage=preimage, allow_autopay=False)
 
     async def _pay_with_signature(
         self,
@@ -1050,7 +1075,9 @@ class Buyer:
             "redeem_url": redeem_url,
         }
 
-    async def _send(self, method: str, url: str, headers: dict[str, str], body: bytes | None) -> "_Raw":
+    async def _send(
+        self, method: str, url: str, headers: dict[str, str], body: bytes | None, *, quiet: bool = False
+    ) -> "_Raw":
         target = validate_url(url) if _is_core(url, self.settings.core_url) else validate_url(url, self.settings.allowlist)
         if (urlsplit(target).hostname or "").lower() in self.settings.gate_hosts:
             body = None
@@ -1096,7 +1123,8 @@ class Buyer:
             await response.aclose()
         host = urlsplit(target).hostname or ""
         path = urlsplit(target).path
-        log.info("request %s %s%s -> %s", method, host, path, response.status_code)
+        if not quiet:
+            log.info("request %s %s%s -> %s", method, host, path, response.status_code)
         lowered = {key.lower(): value for key, value in response.headers.items()}
         return _Raw(response.status_code, lowered, bytes(chunks), truncated)
 
@@ -1197,6 +1225,15 @@ def _pending_unknown(body: dict, response: _Raw) -> dict:
     }
 
 
+def _optional_preimage(value: str | None) -> str | None:
+    """64 hex, stored lowercased. None when the caller did not pass one. Never logged."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or not _PREIMAGE.fullmatch(value):
+        raise BuyerError("invalid_preimage", "preimage must be 64 hex characters. It was not sent.")
+    return value.lower()
+
+
 def _preimage_required(challenge: Challenge) -> dict:
     return {
         "ok": False,
@@ -1204,7 +1241,7 @@ def _preimage_required(challenge: Challenge) -> dict:
         "payment_hash": challenge.payment_hash,
         "detail": (
             "The payee wallet did not advertise LUD-21 verify, so a macaroon-only poll cannot finish. "
-            "Pay with mode nwc, which uses the preimage, or use a wallet that can show the preimage."
+            "Pass preimage to check_payment or pay_and_fetch, or pay with mode nwc, which uses the preimage."
         ),
     }
 
