@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import dataclasses
+import json
 import time
 
 from eth_account import Account
@@ -184,6 +186,8 @@ def test_derived_rail_locks_and_a_stale_rate_keeps_the_main_price(tmp_path, monk
         )
         assert verified.status_code == 200, verified.text
         assert calls[0][1]["paymentRequirements"]["amount"] == "13650"
+        accepted_timeout = json.loads(base64.standard_b64decode(body["payment_required"]))["accepts"][0]["maxTimeoutSeconds"]
+        assert calls[0][1]["paymentRequirements"]["maxTimeoutSeconds"] == accepted_timeout
         assert _credits(http, key) == before
 
         stale_at = int(time.time())

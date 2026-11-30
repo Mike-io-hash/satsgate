@@ -309,6 +309,54 @@ def offer_timeout_seconds() -> int:
     return min(300, max(60, int(config.X402_OFFER_SECONDS)))
 
 
+SIGNING_MARGIN_SECONDS = 10
+"""Seconds kept between the advertised ``maxTimeoutSeconds`` and the offer end.
+
+A standard client signs ``validBefore = its own now + maxTimeoutSeconds``. That
+lands after the offer end when it signs a second later than the offer was
+served, or when its clock is a little ahead. The margin absorbs both, so the
+rule "validBefore is never after the offer end" stays strict.
+"""
+MIN_SERVED_SECONDS = 20
+"""An offer is served again only while at least this many seconds remain to sign."""
+
+
+def reuse_floor(now: int) -> int:
+    """An offer whose ``expires_at`` is not above this value is not reused."""
+    return int(now) + SIGNING_MARGIN_SECONDS + MIN_SERVED_SECONDS
+
+
+def served_accept(requirements: dict, *, expires_at: int, now: int | None = None) -> dict:
+    """The accept as shown to a buyer now: ``maxTimeoutSeconds`` is what is left, minus the margin."""
+    now = int(time.time()) if now is None else int(now)
+    served = dict(requirements)
+    stored = int(requirements.get("maxTimeoutSeconds") or 0)
+    left = int(expires_at) - now - SIGNING_MARGIN_SECONDS
+    served["maxTimeoutSeconds"] = max(1, min(stored, left)) if stored else max(1, left)
+    return served
+
+
+def facilitator_requirements(requirements: dict, payload: dict) -> dict:
+    """The stored accept with the ``maxTimeoutSeconds`` the buyer accepted.
+
+    ``validate_payload`` already requires that value to be an int from 1 through
+    the stored window. A value outside that range is left as stored.
+    """
+    sent = dict(requirements)
+    accepted = payload.get("accepted") if isinstance(payload.get("accepted"), dict) else {}
+    value = accepted.get("maxTimeoutSeconds")
+    stored = requirements.get("maxTimeoutSeconds")
+    if (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and isinstance(stored, int)
+        and not isinstance(stored, bool)
+        and 1 <= value <= stored
+    ):
+        sent["maxTimeoutSeconds"] = value
+    return sent
+
+
 def accept_for(
     *,
     resource_url: str,
@@ -436,6 +484,17 @@ def validate_payload(payload: dict, *, offer: dict, now: int | None = None) -> d
     if amount != str(int(offer["amount_usd_atomic"])):
         raise X402Error("amount_mismatch")
     if accepted.get("extra") != extra_for_network(network):
+        raise X402Error("bad_signature")
+    timeout = accepted.get("maxTimeoutSeconds")
+    stored_timeout = requirements.get("maxTimeoutSeconds")
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, int)
+        or isinstance(stored_timeout, bool)
+        or not isinstance(stored_timeout, int)
+        or timeout < 1
+        or timeout > stored_timeout
+    ):
         raise X402Error("bad_signature")
     inner = payload.get("payload")
     if not isinstance(inner, dict):

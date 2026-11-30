@@ -475,6 +475,10 @@ def test_verify_settle_replay_and_failures(tmp_path, monkeypatch):
         assert calls[0][0].endswith("/verify")
         assert calls[0][1]["paymentRequirements"]["amount"] == "25000"
         assert calls[0][1]["paymentRequirements"]["payTo"] == owner.address
+        accepted_timeout = json.loads(base64.standard_b64decode(required))["accepts"][0]["maxTimeoutSeconds"]
+        assert calls[0][1]["paymentRequirements"]["maxTimeoutSeconds"] == accepted_timeout
+        settled = next(body for url, body in calls if url.endswith("/settle"))
+        assert settled["paymentRequirements"]["maxTimeoutSeconds"] == accepted_timeout
         decoded = json.loads(base64.b64decode(issued_receipt.headers["payment-response"]))
         assert decoded["success"] is True
         assert decoded["transaction"] == _TX
@@ -638,7 +642,7 @@ def test_old_site_routes_keep_their_sats_price(tmp_path):
     assert row == (21, "sats", None)
     price = next(column for column in notnull if column[1] == "price_sats")
     assert price[3] == 0
-    assert module.config.APP_VERSION == "0.20.5"
+    assert module.config.APP_VERSION == "0.20.6"
 
 
 def test_address_change_clears_the_x402_rail(tmp_path, monkeypatch):

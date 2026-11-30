@@ -383,7 +383,7 @@ def find_reusable_offer(
         buyer_ip_hash,
         int(max_uses) if max_uses is not None else None,
         int(access_seconds) if access_seconds is not None else None,
-        int(now),
+        x402.reuse_floor(now),
         int(now) - int(config.CHALLENGE_REUSE_SECONDS),
     )
     sats_sql = """
@@ -946,7 +946,7 @@ def find_topup_offer(
                 int(amount_usd_atomic),
                 int(grant_credits),
                 network,
-                int(now),
+                x402.reuse_floor(now),
             ),
         ).fetchone()
     return None if row is None else _offer_dict(row)
