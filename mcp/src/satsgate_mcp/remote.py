@@ -23,6 +23,7 @@ from satsgate_mcp.buyer import (
     _challenge_from_quote,
     _clean_payment_signature,
     _first_display,
+    _optional_preimage,
     _retry_after,
 )
 from satsgate_mcp.challenge import Challenge, ChallengeError, parse_challenge
@@ -71,8 +72,10 @@ _NWC_MISSING = (
     "Do not paste it into the chat."
 )
 _REMOTE_HUMAN = (
-    "Pay this invoice from any Lightning wallet, then call remote_call_tool again with the same url and tool. "
-    "Do not send a preimage. The same invoice is used until it expires. Do not call check_payment for a remote tool."
+    "If the seller's Lightning Address advertises LUD-21 verify, pay this invoice from any Lightning wallet, "
+    "then call remote_call_tool again with the same url and tool. Do not send a preimage. "
+    "If it does not advertise LUD-21 verify, call remote_call_tool again with preimage set to the payment preimage. "
+    "The same invoice is used until it expires. Do not call check_payment for a remote tool."
 )
 _REMOTE_PAY_DETAIL = (
     "This MCP server does not hold a buyer private key, does not sign, and does not submit this payment. "
@@ -103,7 +106,8 @@ _PENDING_DETAIL = (
 )
 _PREIMAGE_DETAIL = (
     "The payee wallet did not advertise LUD-21 verify, so a retry without the preimage cannot finish. "
-    "Call remote_call_tool with mode nwc, which pays with the preimage, or use a wallet that can show the preimage."
+    "Call remote_call_tool again with preimage set to the payment preimage, "
+    "or use mode nwc, which pays with the preimage."
 )
 _REQUOTE_DETAIL = (
     "The server rejected the token ({reason}). Here is a new quote. "
@@ -146,6 +150,7 @@ class _Call:
     token_in_use: bool = False
     signature_sent: bool = False
     secrets: tuple = ()
+    preimage: str | None = None
 
 
 @dataclass
@@ -451,16 +456,25 @@ class _Remote:
         arguments: object,
         mode: object,
         payment_signature: object,
+        preimage: object = None,
     ) -> Presentation:
         target = _validate_url(self.buyer, url)
         name = _validate_tool(tool)
         payload = _validate_arguments(self.buyer, name, arguments)
         way = _validate_mode(mode)
+        if preimage is not None and not isinstance(preimage, str):
+            raise BuyerError("invalid_preimage", "preimage must be 64 hex characters. It was not sent.")
+        supplied = _optional_preimage(preimage)
+        if supplied and payment_signature not in (None, ""):
+            raise BuyerError(
+                "one_rail_only",
+                "Pass preimage or payment_signature, not both. Nothing was sent.",
+            )
         signature = _validate_signature(payment_signature)
         async with self.buyer.hold_remote(_cache_key(target, name)):
-            return await self._locked_call(target, name, payload, way, signature, payment_signature)
+            return await self._locked_call(target, name, payload, way, signature, payment_signature, supplied)
 
-    async def _locked_call(self, target, name, payload, way, signature, payment_signature) -> Presentation:
+    async def _locked_call(self, target, name, payload, way, signature, payment_signature, preimage) -> Presentation:
         conn: _Conn | None = None
         try:
             conn = await self._connect(target)
@@ -478,6 +492,7 @@ class _Remote:
                 param_headers,
                 signature,
                 payment_signature if isinstance(payment_signature, str) else None,
+                preimage,
             )
         finally:
             if conn is not None:
@@ -520,7 +535,7 @@ class _Remote:
             "MCP-Protocol-Version": _MODERN,
             "Mcp-Method": "server/discover",
         }
-        raw = await self.buyer._send("POST", conn.url, headers, body)
+        raw = await self.buyer._send("POST", conn.url, headers, body, quiet=True)
         self._raise_transport_status(raw, "server/discover")
         message = _match(raw, request_id)
         if _modern_answer(raw.status, message):
@@ -724,8 +739,20 @@ class _Remote:
         param_headers: dict,
         signature: dict | None,
         signature_text: str | None,
+        preimage: str | None = None,
     ) -> Presentation:
-        ctx = _Call(conn, tool, arguments, mode, name_header, param_headers, signature, signature_text, _cache_key(conn.url, tool))
+        ctx = _Call(
+            conn,
+            tool,
+            arguments,
+            mode,
+            name_header,
+            param_headers,
+            signature,
+            signature_text,
+            _cache_key(conn.url, tool),
+            preimage=preimage,
+        )
         if signature is not None:
             return await self._with_signature(ctx)
         token = self.buyer._usable_token(ctx.key)
@@ -836,7 +863,7 @@ class _Remote:
             state = await self.buyer._core_status(challenge)
             if state["state"] == "pending":
                 return Presentation(self._pending(ctx, challenge.payment_hash, state.get("retry_after")))
-            if state["state"] == "preimage_required":
+            if state["state"] == "preimage_required" and not ctx.preimage:
                 return Presentation(self._preimage(ctx, challenge.payment_hash))
             if state["state"] == "error":
                 source = state["payload"]
@@ -860,7 +887,10 @@ class _Remote:
                 )
                 return Presentation(payload)
         try:
-            raw, request_id, expired = await self._tools_call(ctx, f"L402 {challenge.macaroon}", None)
+            header = f"L402 {challenge.macaroon}"
+            if ctx.preimage:
+                header = f"{header}:{ctx.preimage}"
+            raw, request_id, expired = await self._tools_call(ctx, header, None)
         except BuyerError as exc:
             return Presentation(self._transport(ctx, exc, paid=False, token_kept=False, invoice_kept=True))
         if expired is not None:
@@ -869,7 +899,7 @@ class _Remote:
         if found["kind"] == "success":
             uses = None if challenge.max_uses is None else int(challenge.max_uses) - 1
             access_until = None if challenge.access_seconds is None else self.buyer._now() + int(challenge.access_seconds)
-            self._save_token(ctx, challenge, preimage=None, uses_remaining=uses, access_until=access_until)
+            self._save_token(ctx, challenge, preimage=ctx.preimage, uses_remaining=uses, access_until=access_until)
             self.buyer.store.delete_quote(challenge.payment_hash)
             return Presentation(
                 self._ok(
@@ -889,7 +919,7 @@ class _Remote:
             return Presentation(self._pending(ctx, found.get("payment_hash") or challenge.payment_hash, found.get("retry")))
         if found["kind"] == "notice" and found.get("challenge") is not None:
             fresh = found["challenge"]
-            if fresh.payment_hash == challenge.payment_hash and fresh.reason == "preimage_required":
+            if fresh.payment_hash == challenge.payment_hash and fresh.reason == "preimage_required" and not ctx.preimage:
                 return Presentation(self._preimage(ctx, challenge.payment_hash))
             if fresh.payment_hash != challenge.payment_hash:
                 return self._human_offer(ctx, fresh, store=True)
@@ -1606,5 +1636,6 @@ async def call_remote_tool(
     arguments: object = None,
     mode: object = "human",
     payment_signature: object = None,
+    preimage: object = None,
 ) -> Presentation:
-    return await _Remote(buyer).call_tool(url, tool, arguments, mode, payment_signature)
+    return await _Remote(buyer).call_tool(url, tool, arguments, mode, payment_signature, preimage)

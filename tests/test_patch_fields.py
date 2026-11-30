@@ -125,6 +125,19 @@ def test_pf_2_1_discover_fallback_is_one_info_line(tmp_path: Path, logger_state)
     assert [record.getMessage() for record in lines] == [_FALLBACK]
     assert [record.levelno for record in lines] == [logging.INFO]
     assert [record for record in sink.records if record.levelno >= logging.WARNING] == []
+    assert [record for record in sink.records if record.getMessage().startswith("request ") and "-> 400" in record.getMessage()] == []
+
+
+def test_pf_2_4_a_normal_400_still_logs_the_generic_line(tmp_path: Path, logger_state) -> None:
+    def handler(request):
+        return __import__("httpx").Response(400, json={"ok": False, "error": "bad"})
+
+    buyer, _http, _wallet = _buyer(tmp_path, handler)
+    sink = _listen()
+    asyncio.run(buyer._send("GET", URL.replace("/mcp", "/paid"), {"Accept": "*/*"}, None))
+    generic = [record.getMessage() for record in sink.records if record.getMessage().startswith("request ")]
+    assert generic == ["request GET shop.example/paid -> 400"]
+    assert [record for record in sink.records if "server/discover" in record.getMessage()] == []
 
 
 def test_pf_2_2_modern_server_logs_no_fallback(tmp_path: Path, logger_state) -> None:

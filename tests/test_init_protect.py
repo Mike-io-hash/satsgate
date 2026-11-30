@@ -791,7 +791,8 @@ def _paywall_of(app):
 def test_pr_5_1_satsgate_exports_protect_and_paid() -> None:
     assert satsgate.protect is protect
     assert satsgate.paid is paid
-    assert satsgate.__version__ == "0.3.0"
+    assert satsgate.__version__ == "0.4.0"
+    assert satsgate.paid_tool is protect_module.paid_tool
     with pytest.raises(AttributeError):
         satsgate.nothing_here  # noqa: B018
 

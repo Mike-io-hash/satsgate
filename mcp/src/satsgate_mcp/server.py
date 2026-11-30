@@ -86,20 +86,23 @@ def build_server(buyer: Buyer | None = None, settings: Settings | None = None) -
         method: str = "GET",
         body: str | None = None,
         payment_signature: str | None = None,
+        preimage: str | None = None,
     ) -> list:
         """Fetch a paywalled URL.
 
         mode human returns the Lightning invoice, a text QR, and a PNG when that rail is offered.
-        Then call check_payment. mode nwc pays Lightning with the NWC URI from the environment,
+        Then call check_payment. If the seller's Lightning Address advertises LUD-21 verify, pay from
+        any Lightning wallet and do not send a preimage. If it does not, pass preimage (64 hex).
+        mode nwc pays Lightning with the NWC URI from the environment,
         inside the sats budget. A token that still has uses or time left is reused and is not paid again.
         x402 is not signed here. Within the USD cap the result tells an external wallet what to pay.
         Pass that wallet's PAYMENT-SIGNATURE as payment_signature to retry. The same value can be
-        sent again if the origin failed. Do not pass an L402 header in the same call.
+        sent again if the origin failed. Do not pass an L402 header or a preimage in the same call.
         A fresh 402 token_used_up is returned as a new quote unless SATSGATE_MCP_AUTO_PAY is on
         and the new invoice is inside the sats budget.
         """
         try:
-            return _present(await buyer.pay_and_fetch(url, mode, method, body, payment_signature))
+            return _present(await buyer.pay_and_fetch(url, mode, method, body, payment_signature, preimage))
         except (BuyerError, UrlError, ConfigError) as exc:
             return [_error(exc)]
 
@@ -118,24 +121,27 @@ def build_server(buyer: Buyer | None = None, settings: Settings | None = None) -
         arguments: dict | None = None,
         mode: str = "human",
         payment_signature: str | None = None,
+        preimage: str | None = None,
     ) -> list:
-        """Call one tool on a remote MCP server at url with arguments. If the tool is priced, mode human returns a Lightning invoice and a QR: pay it, then call remote_call_tool again with the same url and tool. mode nwc pays from the environment wallet inside the caps. payment_signature sends an x402 PAYMENT-SIGNATURE from an external wallet. A stored token is reused for later calls to the same tool."""
+        """Call one tool on a remote MCP server at url with arguments. If the tool is priced, mode human returns a Lightning invoice and a QR. If the seller's Lightning Address advertises LUD-21 verify, pay from any Lightning wallet and call remote_call_tool again with the same url and tool. If it does not, pass preimage (64 hex). mode nwc pays from the environment wallet inside the caps. payment_signature sends an x402 PAYMENT-SIGNATURE from an external wallet. A stored token is reused for later calls to the same tool."""
         try:
-            return _present(await buyer.remote_call_tool(url, tool, arguments, mode, payment_signature))
+            return _present(await buyer.remote_call_tool(url, tool, arguments, mode, payment_signature, preimage))
         except (BuyerError, UrlError, ConfigError) as exc:
             return [_error(exc)]
 
     @mcp.tool(annotations=_READ, structured_output=False)
-    async def check_payment(payment_hash: str) -> list:
+    async def check_payment(payment_hash: str, preimage: str | None = None) -> list:
         """Poll a human payment and, once it has settled, fetch the URL.
 
         One call does one poll. payment_pending means call again after retry_after_seconds.
         When a restricted key and resource are known, this first calls the core
         no-preimage status route with consume=false, then retries the URL with the macaroon.
-        Without a key, the URL itself is the poll: the proxy asks core. No preimage is sent.
+        Without a key, the URL itself is the poll: the proxy asks core.
+        If the seller's Lightning Address advertises LUD-21 verify, do not send a preimage.
+        If it does not, pass preimage (64 hex) and the retry sends Authorization: L402 <macaroon>:<preimage>.
         """
         try:
-            return _present(await buyer.check_payment(payment_hash))
+            return _present(await buyer.check_payment(payment_hash, preimage))
         except (BuyerError, UrlError, ConfigError) as exc:
             return [_error(exc)]
 

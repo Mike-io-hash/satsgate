@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-11-30
 
+`satsgate-proxy` 0.17.0, `satsgate-mcp` 0.15.0, and `satsgate` 0.4.0. `satsgate-sdk` is unchanged. Core stays 0.20.6 and the hosted gate 0.15.3. No production change.
+
+`satsgate` 0.4.0 requires `satsgate-proxy` 0.17.0 or later 0.17 and, with the `mcp` extra, `satsgate-mcp` 0.15.0 or later 0.15. The proxy image is `ghcr.io/mike-io-hash/satsgate-proxy:0.17.0`.
+
+### Added
+- `@paid_tool(sats=N)` and `protect(mcp.streamable_http_app())` charge for individual tools of a FastMCP or MCP Python server from inside the app, with no proxy process: one decorator per priced tool and one line per app. Import from `satsgate`. Buyers get the same 402 as from the proxy (HTTP 402 or the in-band price notice). A tool is charged only after it succeeds. Unmarked tools, the handshake and the tool list stay free. See [proxy/README.md](proxy/README.md#charge-from-inside-a-python-app).
+- `satsgate init --kind mcp` prints a next step that names `@paid_tool` and `protect`.
+- `satsgate-mcp`: optional `preimage` on `pay_and_fetch`, `check_payment` and `remote_call_tool` so a human payment can finish when the seller's Lightning Address does not advertise LUD-21 verify.
+
+### Changed
+- `satsgate-mcp` human copy now states when a payment can finish from any Lightning wallet (LUD-21 verify) and when a preimage is needed.
+- The `satsgate-mcp` terminal invoice QR is drawn with block characters a phone camera can scan. The PNG is unchanged.
+- The expected HTTP error from `server/discover` on an earlier MCP version is no longer also logged as a generic `request … -> 400` line.
+
+## [Package release] - 2026-11-30
+
 `satsgate-proxy` 0.16.0 and `satsgate` 0.3.0. `satsgate-mcp` and `satsgate-sdk` are unchanged. Core stays 0.20.6 and the hosted gate 0.15.3. No production change.
 
 `satsgate` 0.3.0 requires `satsgate-proxy` 0.16.0 or later 0.16. The proxy image is `ghcr.io/mike-io-hash/satsgate-proxy:0.16.0`.

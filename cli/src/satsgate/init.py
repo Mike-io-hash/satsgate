@@ -1194,6 +1194,11 @@ def _fill_next_steps(run: _Run, options: InitOptions) -> None:
                 f"{_PLACEHOLDER_TOOL} is a placeholder. Delete the YAML and run satsgate init --kind mcp "
                 "--paid-tool NAME=SATS with the tool you charge for. The keys are reused.",
             )
+        steps.append(
+            "A FastMCP or MCP Python server can charge a tool in process, with no proxy: "
+            "put @paid_tool(sats=10) under @mcp.tool() and add app = protect(mcp.streamable_http_app()). "
+            "Both come from satsgate. Unmarked tools stay free. protect reads SATSGATE_API_KEY from the environment."
+        )
     if run.lud21 and run.lud21.get("supported") is False:
         steps.append(guide.guide_step("init", replace=True))
     if run.x402:
