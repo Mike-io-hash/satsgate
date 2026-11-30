@@ -140,7 +140,11 @@ Lightning has no test network. A paid Lightning request moves real sats to the m
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-`satsgate` 0.2.1. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.15.1`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`.
+`satsgate` 0.3.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.16.0`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`.
+
+## Inside a Python app
+
+A FastAPI or Starlette app can skip the proxy: put `@paid(sats=10)` under the route decorator of each priced route, and add `app = protect(app)`. Both come from `satsgate`. `protect` reads `SATSGATE_API_KEY` from the environment. See [Charge from inside a Python app](https://github.com/Mike-io-hash/satsgate/blob/main/proxy/README.md#charge-from-inside-a-python-app).
 
 ## Contributors' note
 

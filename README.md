@@ -64,7 +64,7 @@ satsgate init --docker
 docker compose -f docker-compose.satsgate.yml up
 ```
 
-The image is `ghcr.io/mike-io-hash/satsgate-proxy:0.15.x`. The compose file pins the proxy version you installed.
+The image is `ghcr.io/mike-io-hash/satsgate-proxy:0.16.x`. The compose file pins the proxy version you installed.
 
 Copy an origin HMAC check with `--framework fastapi`, `express`, or `nginx`. A client that can reach the origin directly must fail closed.
 
@@ -130,11 +130,12 @@ seller Lightning Address, or the seller's address on Base
 
 Satsgate debits the seller's prepaid service balance after the free quota: with the proxy, only after the origin returns 2xx; on the hosted gate, when the receipt is issued.
 
-Three ways to integrate:
+Four ways to integrate:
 
 1. Self-hosted proxy in front of an HTTP API you already run.
-2. The Python SDK, if you mint challenges in your own code.
-3. The hosted gate, which sells a signed receipt for an approved site.
+2. `protect(app)` inside a FastAPI or Starlette app, with no proxy to run.
+3. The Python SDK, if you mint challenges in your own code.
+4. The hosted gate, which sells a signed receipt for an approved site.
 
 Per-tool pricing for remote MCP servers: put the proxy in front of the server and add `mcp` to the route. Only `tools/call` is charged, at the price of that tool. The handshake, the tool list, and other MCP messages pass free. See [MCP servers](proxy/README.md#mcp-servers).
 
@@ -199,7 +200,7 @@ Paying also needs `SATSGATE_MCP_NWC_URI` or the USD caps in that env block. Wall
 | --- | --- |
 | `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.1.x |
 | `satsgate-sdk` | [PyPI](https://pypi.org/project/satsgate-sdk/) 0.10.x |
-| `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.15.x and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
+| `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.16.x and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
 | `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) 0.14.x |
 
 OpenAPI: [https://api.satsgate.org/openapi.json](https://api.satsgate.org/openapi.json). Works with core 0.20.3 or later.

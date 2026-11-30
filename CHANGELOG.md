@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - YYYY-MM-DD
+
+`satsgate-proxy` 0.16.0 and `satsgate` 0.3.0. `satsgate-mcp` and `satsgate-sdk` are unchanged. Core stays 0.20.6 and the hosted gate 0.15.3. No production change.
+
+`satsgate` 0.3.0 requires `satsgate-proxy` 0.16.0 or later 0.16. The proxy image is `ghcr.io/mike-io-hash/satsgate-proxy:0.16.0`.
+
+### Added
+- `protect(app)` and `@paid(sats=N)` charge for routes of a FastAPI or Starlette app from inside the app, with no proxy process and no origin check: one decorator per priced route and one line per app. Import both from `satsgate`. `protect` reads the restricted key from `SATSGATE_API_KEY` and raises at import without it. Buyers get the same 402 (L402, and x402 when `usdc="test"` or `"live"`). A payment is confirmed before the route runs and charged only after a 2xx. Routes without `@paid` are not buffered and make no call to the API. See [Charge from inside a Python app](proxy/README.md#charge-from-inside-a-python-app).
+- `satsgate init` for an API adds a next step that names `@paid` and `protect`.
+
+### Changed
+- `satsgate-proxy` adds `settings_from_mapping`, the YAML checks for an already parsed config. Proxy behavior is unchanged.
+
 ## [Package release] - 2026-11-29
 
 `satsgate` 0.2.1. `satsgate-proxy`, `satsgate-mcp`, and `satsgate-sdk` are unchanged. Core stays 0.20.5 and the hosted gate 0.15.3. No production change.
