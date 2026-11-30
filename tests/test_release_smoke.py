@@ -55,6 +55,65 @@ def test_smoke_install_never_uses_testpypi_as_an_index(tmp_path: Path) -> None:
             assert "satsgate-proxy==0.15.1" in joined
 
 
+def _project(path: Path, name: str, version: str, deps: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = ",\n".join(f'  "{dep}"' for dep in deps)
+    path.write_text(
+        "[project]\n"
+        f'name = "{name}"\n'
+        f'version = "{version}"\n'
+        "dependencies = [\n"
+        f"{body}\n"
+        "]\n",
+        encoding="utf-8",
+    )
+
+
+def test_tag_mode_installs_satsgate_third_party_deps(tmp_path: Path) -> None:
+    """Tag smoke must install the real third-party lines. The wheel stays --no-deps."""
+    smoke = _load("smoke_install")
+    matrix = _load("package_matrix")
+    _wheels(tmp_path)
+    third = matrix.third_party(ROOT, "cli")
+    assert "segno>=1.6.0" in third
+    planned = smoke.commands(ROOT, "satsgate", tmp_path, "tag")
+    wheel_cmds = [cmd for cmd in planned if any(str(arg).endswith(".whl") for arg in cmd)]
+    wheel = tmp_path / "satsgate-0.1.0-py3-none-any.whl"
+    assert wheel_cmds == [["install", "--index-url", smoke.INDEX, "--no-deps", str(wheel)]]
+    for dep in third:
+        owners = [cmd for cmd in planned if dep in cmd]
+        assert owners == [["install", "--index-url", smoke.INDEX, *third]]
+        assert "--no-deps" not in owners[0]
+        assert not any(str(arg).endswith(".whl") for arg in owners[0])
+    pins = planned[0]
+    assert pins[:3] == ["install", "--index-url", smoke.INDEX]
+    assert "satsgate-sdk==0.10.1" in pins
+    assert "satsgate-proxy==0.15.1" in pins
+    for arg in pins[3:]:
+        assert arg in {"satsgate-sdk==0.10.1", "satsgate-proxy==0.15.1"}
+
+
+def test_tag_mode_without_third_party_deps_still_plans(tmp_path: Path) -> None:
+    smoke = _load("smoke_install")
+    root = tmp_path / "tree"
+    artifacts = tmp_path / "dist"
+    _wheels(artifacts)
+    _project(root / "sdk" / "python" / "pyproject.toml", "satsgate-sdk", "0.1.0", [])
+    _project(root / "proxy" / "pyproject.toml", "satsgate-proxy", "0.1.0", [])
+    _project(
+        root / "cli" / "pyproject.toml",
+        "satsgate",
+        "0.1.0",
+        ["satsgate-sdk==0.1.0", "satsgate-proxy==0.1.0"],
+    )
+    planned = smoke.commands(root, "satsgate", artifacts, "tag")
+    wheel = artifacts / "satsgate-0.1.0-py3-none-any.whl"
+    assert planned == [
+        ["install", "--index-url", smoke.INDEX, "satsgate-sdk==0.1.0", "satsgate-proxy==0.1.0"],
+        ["install", "--index-url", smoke.INDEX, "--no-deps", str(wheel)],
+    ]
+
+
 def test_hash_mismatch_names_the_file_only(tmp_path: Path) -> None:
     hashes = _load("hashes")
     payload = b"built-bytes"

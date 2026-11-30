@@ -1,8 +1,9 @@
 """Install a built distribution into an existing interpreter.
 
 Our own names are never resolved from an index on the pull-request path.
-On a tag, sibling packages are installed from pypi.org at the in-tree version.
-TestPyPI is never used as an index.
+On a tag, sibling packages are installed from pypi.org at the in-tree version,
+and that package's own third-party dependencies are installed from the same index.
+The built wheel stays ``--no-deps``. TestPyPI is never used as an index.
 """
 
 from __future__ import annotations
@@ -70,10 +71,15 @@ def commands(root: Path, dist: str, artifacts: Path, mode: str) -> list[list[str
     for name in _SIBLINGS:
         version, _deps = check_tag._load_project(root / _spec(name)["package_dir"] / "pyproject.toml")
         versions.append(f"{name}=={version}")
-    return [
+    # Sibling pins are the only satsgate* names the index may resolve.
+    # The wheel stays --no-deps; its own third-party lines are a separate install.
+    planned = [
         ["install", "--index-url", INDEX, *versions],
         ["install", "--index-url", INDEX, "--no-deps", str(ours)],
     ]
+    if third:
+        planned.append(["install", "--index-url", INDEX, *third])
+    return planned
 
 
 def main(argv: list[str] | None = None) -> int:
