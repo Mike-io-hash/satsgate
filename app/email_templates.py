@@ -16,6 +16,7 @@ SECURITY_ADVISORY_URL = "https://github.com/Mike-io-hash/satsgate/security/advis
 ROTATE_QUICKSTART_URL = (
     "https://github.com/Mike-io-hash/satsgate/blob/main/CUSTOMER_QUICKSTART.md#rotate-the-account-key"
 )
+CONNECT_API_URL = "https://api.satsgate.org/v1/client/payee/evm/connect"
 _ELLIPSIS = "…"
 
 
@@ -49,15 +50,28 @@ def payout_params(
     at: int,
     via: str,
     rails_cleared: bool,
+    rails_resumed_live: int = 0,
+    rails_resumed_test: int = 0,
+    rails_paused: int = 0,
+    rails_dead: int = 0,
+    funded: bool | None = None,
 ) -> dict:
     """Shortened addresses only. The full payout address is not stored in the outbox."""
     shorten = shorten_evm if rail == "evm" else shorten_lightning
+    live = int(rails_resumed_live)
+    test = int(rails_resumed_test)
     return {
         "new": shorten(new_address) if new_address else "none",
         "previous": "none" if not previous else shorten(previous),
         "at": format_utc(at),
         "via": via,
         "rails_cleared": bool(rails_cleared),
+        "rails_resumed": live + test,
+        "rails_resumed_live": live,
+        "rails_resumed_test": test,
+        "rails_paused": int(rails_paused),
+        "rails_dead": int(rails_dead),
+        "funded": funded,
     }
 
 
@@ -155,27 +169,92 @@ def _if_it_wasnt_you() -> str:
     )
 
 
-def _payout(*, client_id: int, params: dict, subject: str, rail: str) -> tuple[str, str, str]:
+def _count_sites(count: int) -> str:
+    count = int(count)
+    if count == 1:
+        return "1 site"
+    return f"{count} sites"
+
+
+def _usdc_case(params: dict) -> str:
+    live = int(params.get("rails_resumed_live") or 0)
+    test = int(params.get("rails_resumed_test") or 0)
+    if live + test > 0:
+        return "resumed"
+    if params.get("rails_cleared"):
+        return "off"
+    return "unchanged"
+
+
+def _resumed_sentence(live: int, test: int) -> str:
+    total = int(live) + int(test)
+    head = f"USDC was turned back on for {_count_sites(total)}"
+    if live and test:
+        body = f"{head}: {int(live)} live (Base), {int(test)} in test mode (Base Sepolia)."
+    elif live:
+        body = f"{head} (live, Base)."
+    else:
+        body = f"{head} (test mode, Base Sepolia, test USDC only)."
+    return f"{body} You chose this when you signed."
+
+
+def _payout_paragraphs(*, client_id: int, params: dict, rail: str) -> tuple[str, list[str]]:
+    """Return the subject override (empty when unchanged) and the body paragraphs."""
     previous = params.get("previous") or "none"
+    head = [
+        f"Account #{int(client_id)}",
+        f"{rail} payout address is now {params.get('new') or 'none'}.",
+        f"Previous address: {previous}.",
+        f"When: {params.get('at') or ''}.",
+        f"How: {params.get('via') or 'API'}.",
+    ]
+    case = _usdc_case(params) if rail == "USDC on Base" else "unchanged"
+    if case == "resumed":
+        live = int(params.get("rails_resumed_live") or 0)
+        test = int(params.get("rails_resumed_test") or 0)
+        parts = [_resumed_sentence(live, test)]
+        paused = int(params.get("rails_paused") or 0)
+        if paused:
+            parts.append(
+                f"{_count_sites(paused)} stayed off because live USDC is not available on this server."
+            )
+        if params.get("funded") is False:
+            parts.append(
+                "Live USDC payments are refused until you top up: your prepaid balance is empty "
+                "and this month's free unlocks are used. Top up with POST /v1/topup/lightning "
+                "or POST /v1/topup/usdc."
+            )
+        parts.append(_if_it_wasnt_you())
+        parts.append("If this was you, you don't need to do anything.")
+        return "", head + parts
+    if case == "off":
+        paused = int(params.get("rails_paused") or 0)
+        dead = int(params.get("rails_dead") or 0)
+        turned_off = f"USDC was turned off on {_count_sites(paused)}."
+        if dead:
+            turned_off = f"{turned_off} {int(dead)} of them accept no payment until USDC is on."
+        how = (
+            "If this was you and you want USDC back on:\n"
+            f"1. Create a new connect link: POST {CONNECT_API_URL}, with your account key in the X-Api-Key header.\n"
+            '2. Open it, connect the same wallet, keep "Turn USDC back on" ticked and sign. '
+            "The link works once and lasts one hour."
+        )
+        parts = [turned_off, how, _if_it_wasnt_you()]
+        return "Satsgate: your USDC payout address changed and USDC is off", head + parts
     rails = params.get("rails_cleared")
     rails_line = (
         "USDC was turned off on your sites."
         if rails
         else "USDC on your sites was left as it was."
     )
-    text = "\n\n".join(
-        [
-            f"Account #{int(client_id)}",
-            f"{rail} payout address is now {params.get('new') or 'none'}.",
-            f"Previous address: {previous}.",
-            f"When: {params.get('at') or ''}.",
-            f"How: {params.get('via') or 'API'}.",
-            rails_line,
-            _if_it_wasnt_you(),
-            "If this was you, you don't need to do anything.",
-        ]
-    )
-    return subject, text, _html_of(text)
+    parts = [rails_line, _if_it_wasnt_you(), "If this was you, you don't need to do anything."]
+    return "", head + parts
+
+
+def _payout(*, client_id: int, params: dict, subject: str, rail: str) -> tuple[str, str, str]:
+    override, paragraphs = _payout_paragraphs(client_id=client_id, params=params, rail=rail)
+    text = "\n\n".join(paragraphs)
+    return override or subject, text, _html_of(text)
 
 
 def _confirm(*, client_id: int, params: dict) -> tuple[str, str, str]:

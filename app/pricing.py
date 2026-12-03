@@ -101,6 +101,20 @@ def floor_msat_at_rate(rate_num: int, rate_den: int, usd_atomic: int | None = No
     return item_msat_from_usd(atomic, rate_num, rate_den)
 
 
+def smallest_x402_offer_fee_msat(rate_num: int | None = None, rate_den: int | None = None) -> int:
+    """Least fee an x402 offer can lock.
+
+    ``usdc_fee_msat`` is ``max(base, floor)``, so the floor is the minimum
+    once a rate is known. With no rate, 1 msat is the smallest positive fee
+    ``can_fund`` treats as a real debit.
+    """
+    if rate_num is not None and rate_den is not None:
+        floor = floor_msat_at_rate(int(rate_num), int(rate_den))
+        if floor > 0:
+            return floor
+    return 1
+
+
 def sats_ceil_from_usd(usd_atomic: int, rate_num: int, rate_den: int) -> int:
     """Ceil of a USDC top-up into sats, before the bonus. Favours the seller."""
     usd_atomic = require_int(usd_atomic, "usd_atomic")

@@ -333,6 +333,135 @@ def _stored_mode(row) -> str:
     return ""
 
 
+def _x402_paused(row) -> bool:
+    if "x402_paused_at" not in row.keys():
+        return False
+    return row["x402_paused_at"] is not None
+
+
+def x402_mode_after_enable(stored: str, *, turning_on: bool, set_mode: bool, requested: str | None) -> str:
+    """Mode PATCH stores when x402 is turned on. An empty mode becomes ``test``."""
+    mode = str(requested) if set_mode else stored
+    if turning_on and not mode:
+        return "test"
+    return mode
+
+
+def x402_turn_on_block(
+    *,
+    next_mode: str,
+    turning_on: bool,
+    set_mode: bool,
+    payee_verified: bool,
+    payee_flagged: bool = False,
+    account_suspended: bool = False,
+) -> str | None:
+    """PATCH refusal for turning x402 on, or None when the turn-on is allowed.
+
+    Resume uses the same function. A flagged payee or a suspended account
+    is an extra stop that PATCH does not pass.
+    """
+    if payee_flagged:
+        return "payee_flagged"
+    if account_suspended:
+        return "account_suspended"
+    if next_mode == "live" and not x402.mainnet_enabled() and (turning_on or set_mode):
+        return "x402_mainnet_disabled"
+    if turning_on and not payee_verified:
+        return "payee_evm_not_verified"
+    return None
+
+
+def usdc_site_counts(conn, client_id: int) -> dict:
+    """Counts only. No slugs and no names."""
+    row = conn.execute(
+        """
+        SELECT
+          COALESCE(SUM(CASE WHEN rail_x402 = 1 THEN 1 ELSE 0 END), 0) AS sites_on,
+          COALESCE(SUM(CASE WHEN x402_paused_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS sites_paused,
+          COALESCE(SUM(CASE WHEN rail_lightning = 0 AND rail_x402 = 0 THEN 1 ELSE 0 END), 0) AS dead_sites
+        FROM sites
+        WHERE client_id = ?
+        """,
+        (int(client_id),),
+    ).fetchone()
+    return {
+        "usdc_sites_on": int(row["sites_on"]),
+        "usdc_sites_paused": int(row["sites_paused"]),
+        "usdc_dead_sites": int(row["dead_sites"]),
+    }
+
+
+def resume_paused_x402(conn, *, client_id: int, now: int) -> dict:
+    """Turn marked sites back on. The caller is inside the write transaction.
+
+    Sites without ``x402_paused_at`` are not touched. A live site stays off
+    while mainnet USDC is off, and keeps its mark.
+    """
+    out = {"usdc_resumed_live": 0, "usdc_resumed_test": 0, "usdc_not_resumed": 0, "usdc_blocked": None}
+    client = conn.execute(
+        """
+        SELECT payee_evm_address, payee_evm_verified_at, payee_flagged_at, suspended_at
+        FROM clients WHERE id = ?
+        """,
+        (int(client_id),),
+    ).fetchone()
+    if client is None:
+        return out
+    rows = conn.execute(
+        """
+        SELECT * FROM sites
+        WHERE client_id = ? AND x402_paused_at IS NOT NULL
+        ORDER BY id
+        """,
+        (int(client_id),),
+    ).fetchall()
+    if not rows:
+        return out
+    verified = bool(client["payee_evm_address"]) and client["payee_evm_verified_at"] is not None
+    flagged = client["payee_flagged_at"] is not None
+    suspended = client["suspended_at"] is not None
+    for row in rows:
+        stored = _stored_mode(row)
+        turning_on = int(row["rail_x402"]) != 1
+        mode = x402_mode_after_enable(stored, turning_on=turning_on, set_mode=False, requested=None)
+        block = x402_turn_on_block(
+            next_mode=mode,
+            turning_on=turning_on,
+            set_mode=False,
+            payee_verified=verified,
+            payee_flagged=flagged,
+            account_suspended=suspended,
+        )
+        if block in {"payee_flagged", "account_suspended"}:
+            out["usdc_blocked"] = block
+            return out
+        if block == "payee_evm_not_verified":
+            return out
+        if block == "x402_mainnet_disabled":
+            out["usdc_not_resumed"] += 1
+            continue
+        if not turning_on:
+            conn.execute(
+                "UPDATE sites SET x402_paused_at = NULL, updated_at = ? WHERE id = ?",
+                (int(now), int(row["id"])),
+            )
+            continue
+        conn.execute(
+            """
+            UPDATE sites
+            SET rail_x402 = 1, x402_paused_at = NULL, x402_mode = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (mode, int(now), int(row["id"])),
+        )
+        if mode == "live":
+            out["usdc_resumed_live"] += 1
+        else:
+            out["usdc_resumed_test"] += 1
+    return out
+
+
 def _x402_mode_fields(row) -> dict:
     """Owner and directory labels. payTo stays off this object."""
     mode = _stored_mode(row) or None
@@ -367,6 +496,7 @@ def _site_owner(row, routes: list[dict]) -> dict:
         "terms_accepted_at": None if row["terms_accepted_at"] is None else int(row["terms_accepted_at"]),
         "rail_lightning": bool(int(row["rail_lightning"])),
         "rail_x402": bool(int(row["rail_x402"])),
+        "x402_paused": _x402_paused(row),
         **_x402_mode_fields(row),
         "routes": routes,
     }
@@ -542,8 +672,15 @@ def update_site(
         raise ValueError("terms_not_accepted")
     if set_x402_mode and x402_mode not in {"test", "live"}:
         raise ValueError("x402_mode_invalid")
-    if set_x402_mode and x402_mode == "live" and not x402.mainnet_enabled():
-        raise ValueError("x402_mainnet_disabled")
+    if set_x402_mode:
+        early = x402_turn_on_block(
+            next_mode=str(x402_mode),
+            turning_on=False,
+            set_mode=True,
+            payee_verified=True,
+        )
+        if early:
+            raise ValueError(early)
     new_name = None if display_name is None else clean_display_name(display_name)
     new_description = clean_description(description) if set_description else None
     new_origin = None if origin_url is None else validate_origin_url(origin_url, resolver=resolver)
@@ -560,30 +697,36 @@ def update_site(
             conn.execute("ROLLBACK")
             raise ValueError("rails_required")
         stored_mode = _stored_mode(row)
-        if set_x402_mode:
-            next_mode = str(x402_mode)
-        else:
-            next_mode = stored_mode
         turning_on = next_x402 == 1 and int(row["rail_x402"]) != 1
-        if turning_on and not next_mode:
-            next_mode = "test"
-        if next_mode == "live" and not x402.mainnet_enabled() and (turning_on or set_x402_mode):
-            conn.execute("ROLLBACK")
-            raise ValueError("x402_mainnet_disabled")
-        if next_x402 == 1 and int(row["rail_x402"]) != 1:
+        next_mode = x402_mode_after_enable(
+            stored_mode,
+            turning_on=turning_on,
+            set_mode=set_x402_mode,
+            requested=x402_mode,
+        )
+        payee_verified = True
+        if turning_on:
             payee = conn.execute(
                 "SELECT payee_evm_verified_at FROM clients WHERE id = ?",
                 (int(client_id),),
             ).fetchone()
-            if payee is None or payee["payee_evm_verified_at"] is None:
-                conn.execute("ROLLBACK")
-                raise ValueError("payee_evm_not_verified")
+            payee_verified = payee is not None and payee["payee_evm_verified_at"] is not None
+        blocked = x402_turn_on_block(
+            next_mode=next_mode,
+            turning_on=turning_on,
+            set_mode=set_x402_mode,
+            payee_verified=payee_verified,
+        )
+        if blocked:
+            conn.execute("ROLLBACK")
+            raise ValueError(blocked)
         origin_changed = new_origin is not None and new_origin != row["origin_url"]
         conn.execute(
             """
             UPDATE sites
             SET display_name = ?, description = ?, origin_url = ?, listed = ?,
                 rail_lightning = ?, rail_x402 = ?, x402_mode = ?, updated_at = ?,
+                x402_paused_at = CASE WHEN ? THEN NULL ELSE x402_paused_at END,
                 origin_verified_at = CASE WHEN ? THEN NULL ELSE origin_verified_at END,
                 terms_version = CASE WHEN ? THEN ? ELSE terms_version END,
                 terms_accepted_at = CASE WHEN ? THEN ? ELSE terms_accepted_at END
@@ -598,6 +741,7 @@ def update_site(
                 next_x402,
                 next_mode,
                 now,
+                1 if rail_x402 is not None else 0,
                 1 if origin_changed else 0,
                 1 if accept_terms else 0,
                 accept_terms,

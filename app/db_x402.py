@@ -81,16 +81,28 @@ def connect_session(db_path: str, token: str, *, now: int | None = None) -> dict
     else:
         shown = x402.checksum_address(address)
         verified = row["payee_evm_verified_at"] is not None
+    from .db_sites import usdc_site_counts
+
+    counts = usdc_site_counts(conn, int(row["id"]))
     return {
         "client_id": int(row["id"]),
         "address": shown,
         "verified": verified,
         "expires_at": int(row["payee_evm_connect_expires"]),
         "kind": "contract" if row["payee_evm_kind"] == "contract" else "eoa",
+        "usdc_sites_on": counts["usdc_sites_on"],
+        "usdc_sites_paused": counts["usdc_sites_paused"],
     }
 
 
-def begin_payee_challenge(db_path: str, *, client_id: int, address: str, now: int | None = None) -> dict:
+def begin_payee_challenge(
+    db_path: str,
+    *,
+    client_id: int,
+    address: str,
+    now: int | None = None,
+    resume_usdc: bool = False,
+) -> dict:
     now = int(time.time()) if now is None else int(now)
     checksum = x402.checksum_address(address)
     from . import ofac
@@ -99,7 +111,14 @@ def begin_payee_challenge(db_path: str, *, client_id: int, address: str, now: in
         raise x402.X402Error("payee_not_allowed", status=403)
     nonce = "0x" + secrets.token_hex(16)
     expires = now + int(config.X402_PAYEE_CHALLENGE_SECONDS)
-    message = x402.payee_message(client_id=client_id, address=checksum, nonce=nonce, expires=expires)
+    resume = bool(resume_usdc) and _resume_would_turn_on(db_path, client_id=int(client_id), address=checksum)
+    message = x402.payee_message(
+        client_id=client_id,
+        address=checksum,
+        nonce=nonce,
+        expires=expires,
+        resume=resume,
+    )
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute(
@@ -210,8 +229,46 @@ def verify_payee_signature(
             )
         if rails_cleared:
             conn.execute(
-                "UPDATE sites SET rail_x402 = 0, updated_at = ? WHERE client_id = ?",
-                (now, int(client_id)),
+                """
+                UPDATE sites
+                SET x402_paused_at = COALESCE(x402_paused_at, ?),
+                    rail_x402 = 0,
+                    updated_at = ?
+                WHERE client_id = ? AND rail_x402 = 1
+                """,
+                (now, now, int(client_id)),
+            )
+        resume_asked = bool(consume_connect) and x402.message_has_resume_action(current_message)
+        resumed = {
+            "usdc_resumed_live": 0,
+            "usdc_resumed_test": 0,
+            "usdc_not_resumed": 0,
+            "usdc_blocked": None,
+        }
+        if resume_asked:
+            from .db_sites import resume_paused_x402
+
+            resumed = resume_paused_x402(conn, client_id=int(client_id), now=now)
+        from .db_sites import usdc_site_counts
+
+        counts = usdc_site_counts(conn, int(client_id))
+        funded = None
+        if int(resumed["usdc_resumed_live"]) > 0:
+            from .charging import can_fund
+            from .pricing import smallest_x402_offer_fee_msat
+            from .rates import quote_rate
+
+            rate = quote_rate(now)
+            fee = smallest_x402_offer_fee_msat(
+                None if rate is None else int(rate.rate_num),
+                None if rate is None else int(rate.rate_den),
+            )
+            funded = can_fund(
+                conn,
+                client_id=int(client_id),
+                fee_msat=fee,
+                now=now,
+                test_mode=False,
             )
         if address_changed:
             queued = db_alert_email.queue_payout(
@@ -223,6 +280,11 @@ def verify_payee_signature(
                 previous=None if previous is None else x402.checksum_address(previous),
                 via=via,
                 rails_cleared=rails_cleared,
+                rails_resumed_live=int(resumed["usdc_resumed_live"]),
+                rails_resumed_test=int(resumed["usdc_resumed_test"]),
+                rails_paused=int(counts["usdc_sites_paused"]),
+                rails_dead=int(counts["usdc_dead_sites"]),
+                funded=funded,
                 now=now,
             )
             if queued:
@@ -232,7 +294,43 @@ def verify_payee_signature(
         email_send.notify()
     if queued.webhook:
         webhook_send.notify()
-    return {"address": checksum, "verified_at": now, "rails_cleared": rails_cleared, "kind": kind}
+    return {
+        "address": checksum,
+        "verified_at": now,
+        "rails_cleared": rails_cleared,
+        "kind": kind,
+        "usdc_resumed_live": int(resumed["usdc_resumed_live"]),
+        "usdc_resumed_test": int(resumed["usdc_resumed_test"]),
+        "usdc_not_resumed": int(resumed["usdc_not_resumed"]),
+        "usdc_paused": int(counts["usdc_sites_paused"]),
+        "usdc_dead_sites": int(counts["usdc_dead_sites"]),
+        "usdc_funded": funded,
+        "usdc_blocked": resumed["usdc_blocked"],
+    }
+
+
+def _resume_would_turn_on(db_path: str, *, client_id: int, address: str) -> bool:
+    """True when a ticked box would turn USDC on for this address.
+
+    Paused sites qualify. Sites that are on qualify only when the address
+    is not the current one. The same address with every site on does not.
+    """
+    from .db_sites import usdc_site_counts
+
+    with _connect(db_path) as conn:
+        counts = usdc_site_counts(conn, int(client_id))
+        if counts["usdc_sites_paused"] > 0:
+            return True
+        if counts["usdc_sites_on"] <= 0:
+            return False
+        row = conn.execute(
+            "SELECT payee_evm_address FROM clients WHERE id = ?",
+            (int(client_id),),
+        ).fetchone()
+    current = None if row is None else row["payee_evm_address"]
+    if not current:
+        return True
+    return x402.checksum_address(current) != address
 
 
 def _pending_challenge(row, now: int) -> tuple[str, int]:

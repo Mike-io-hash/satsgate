@@ -44,6 +44,8 @@ _EXTRA_BY_NETWORK = {
 }
 MODES = frozenset({"test", "live"})
 TEST_DESCRIPTION = "Test payment on Base Sepolia. Not Base mainnet."
+# One extra line on the payee challenge, only when the merchant asks to turn USDC back on.
+RESUME_ACTION_LINE = "Action: turn USDC back on for the sites that had it on"
 
 
 class X402Error(Exception):
@@ -77,8 +79,8 @@ def checksum_address(value: object) -> str:
         raise X402Error("invalid_address", status=400) from exc
 
 
-def payee_message(*, client_id: int, address: str, nonce: str, expires: int) -> str:
-    return (
+def payee_message(*, client_id: int, address: str, nonce: str, expires: int, resume: bool = False) -> str:
+    message = (
         "Satsgate x402 payee\n"
         "Domain: satsgate\n"
         f"Client: {int(client_id)}\n"
@@ -86,6 +88,16 @@ def payee_message(*, client_id: int, address: str, nonce: str, expires: int) -> 
         f"Nonce: {nonce}\n"
         f"Expires: {int(expires)}\n"
     )
+    if resume:
+        message += RESUME_ACTION_LINE + "\n"
+    return message
+
+
+def message_has_resume_action(message: str) -> bool:
+    """True when the action line is its own line of the stored challenge text."""
+    if not isinstance(message, str) or not message:
+        return False
+    return RESUME_ACTION_LINE in message.splitlines()
 
 
 def payee_message_candidates(message: str) -> tuple[str, ...]:

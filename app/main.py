@@ -764,6 +764,11 @@ class EvmPayeeChallengeIn(BaseModel):
     address: str = Field(..., min_length=42, max_length=42)
 
 
+class EvmConnectChallengeIn(BaseModel):
+    address: str = Field(..., min_length=42, max_length=42)
+    resume_usdc: bool = False
+
+
 def _x402_error(exc: x402_mod.X402Error) -> JSONResponse:
     if exc.retry_after:
         return JSONResponse(
@@ -782,7 +787,14 @@ def _payee_verified_body(client_id: int, saved: dict) -> dict:
         "payee_evm_verified": True,
         "payee_evm_kind": saved["kind"],
         "rails_cleared": saved["rails_cleared"],
-        "note": "x402 stays off until you enable it on a site. Changing the address turns it off again.",
+        "usdc_resumed_live": int(saved.get("usdc_resumed_live") or 0),
+        "usdc_resumed_test": int(saved.get("usdc_resumed_test") or 0),
+        "usdc_not_resumed": int(saved.get("usdc_not_resumed") or 0),
+        "usdc_paused": int(saved.get("usdc_paused") or 0),
+        "usdc_dead_sites": int(saved.get("usdc_dead_sites") or 0),
+        "usdc_funded": saved.get("usdc_funded", None),
+        "usdc_blocked": saved.get("usdc_blocked", None),
+        "note": "USDC stays off unless the signed message asked to turn it back on.",
     }
 
 
@@ -898,12 +910,14 @@ def v1_connect_evm(x_connect_token: str | None = Header(default=None, alias="X-C
         "alert_email_status": alerts["alert_email_status"],
         "alert_email_pending": alerts["alert_email_pending"],
         "email_alerts_available": db_alert_email.alerts_available(),
+        "usdc_sites_on": int(session.get("usdc_sites_on") or 0),
+        "usdc_sites_paused": int(session.get("usdc_sites_paused") or 0),
     }
 
 
 @app.post("/v1/connect/evm/challenge")
 def v1_connect_evm_challenge(
-    body: EvmPayeeChallengeIn,
+    body: EvmConnectChallengeIn,
     x_connect_token: str | None = Header(default=None, alias="X-Connect-Token"),
 ):
     """Same challenge as the account-key route. A bad token does not start one."""
@@ -915,6 +929,7 @@ def v1_connect_evm_challenge(
             config.DB_PATH,
             client_id=session["client_id"],
             address=body.address,
+            resume_usdc=bool(body.resume_usdc),
         )
     except x402_mod.X402Error as exc:
         return JSONResponse(status_code=exc.status, content={"ok": False, "error": exc.code})
