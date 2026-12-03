@@ -384,12 +384,14 @@ async def create_challenge(
     site: CachedSite,
     route: GateRoute,
     buyer_ip: str | None,
+    *,
+    requested_path: str,
 ) -> CoreResult:
     request = client.build_request(
         "POST",
         f"{settings.core_base_url}/internal/gate/challenge",
         headers=_headers(settings, buyer_ip),
-        json={"slug": site.slug, "path": route.path},
+        json={"slug": site.slug, "path": requested_path},
     )
     try:
         response = await _send(client, request, settings.core_timeout)
@@ -413,12 +415,12 @@ async def create_challenge(
     if response.status_code != 200:
         log.warning("core challenge rejected http %s error %s", response.status_code, error or "unavailable")
         return CoreResult(action="unavailable", error="paywall_unavailable")
-    if body.get("resource") != site.resource(route.path):
+    if body.get("resource") != site.resource(requested_path):
         log.warning("core challenge did not match the route")
         return CoreResult(action="unavailable", error="paywall_unavailable")
     try:
         policy = _policy(body, route)
-        lightning = _lightning_offer(body, site, route)
+        lightning = _lightning_offer(body, site, route, requested_path)
         x402_offer = _x402_offer(body, response, route)
     except ValueError:
         log.warning("core challenge was rejected")
@@ -429,7 +431,7 @@ async def create_challenge(
     return CoreResult(
         action="challenge",
         challenge=Challenge(
-            resource=site.resource(route.path),
+            resource=site.resource(requested_path),
             max_uses=policy[0],
             access_seconds=policy[1],
             **(lightning or {}),
@@ -446,7 +448,7 @@ def _policy(body: dict, route: GateRoute) -> tuple[int | None, int | None]:
     return max_uses, access
 
 
-def _lightning_offer(body: dict, site: CachedSite, route: GateRoute) -> dict | None:
+def _lightning_offer(body: dict, site: CachedSite, route: GateRoute, requested_path: str) -> dict | None:
     macaroon = body.get("macaroon")
     invoice = body.get("invoice")
     payment_hash = body.get("payment_hash")
@@ -463,7 +465,7 @@ def _lightning_offer(body: dict, site: CachedSite, route: GateRoute) -> dict | N
     if route.price_currency == "sats" and amount != route.price_sats:
         raise ValueError("lightning")
     header = _www_authenticate(macaroon, invoice, body.get("www_authenticate"))
-    if body.get("resource") != site.resource(route.path):
+    if body.get("resource") != site.resource(requested_path):
         raise ValueError("lightning")
     return {
         "macaroon": macaroon,
@@ -806,19 +808,23 @@ def core_http_client(settings) -> httpx.AsyncClient:
     )
 
 
-async def request_lightning_receipt(client, settings, site, route, *, method: str, authorization: str) -> CoreResult:
+async def request_lightning_receipt(
+    client, settings, site, route, *, method: str, authorization: str, requested_path: str
+) -> CoreResult:
     return await _post_receipt(
         client,
         settings,
         "/internal/gate/receipt",
-        {"slug": site.slug, "path": route.path, "method": method, "authorization": authorization},
+        {"slug": site.slug, "path": requested_path, "method": method, "authorization": authorization},
     )
 
 
-async def request_x402_receipt(client, settings, site, route, *, method: str, payment_signature: str) -> CoreResult:
+async def request_x402_receipt(
+    client, settings, site, route, *, method: str, payment_signature: str, requested_path: str
+) -> CoreResult:
     return await _post_receipt(
         client,
         settings,
         "/internal/gate/x402/receipt",
-        {"slug": site.slug, "path": route.path, "method": method, "payment_signature": payment_signature},
+        {"slug": site.slug, "path": requested_path, "method": method, "payment_signature": payment_signature},
     )

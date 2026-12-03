@@ -347,11 +347,23 @@ async def handle(request: Request) -> Response:
         ):
             return _json(400, "bad_signature")
         paid = await request_x402_receipt(
-            client, settings, site, route, method=method, payment_signature=payment_signature
+            client,
+            settings,
+            site,
+            route,
+            method=method,
+            payment_signature=payment_signature,
+            requested_path=route_path,
         )
     elif authorization is not None:
         paid = await request_lightning_receipt(
-            client, settings, site, route, method=method, authorization=authorization
+            client,
+            settings,
+            site,
+            route,
+            method=method,
+            authorization=authorization,
+            requested_path=route_path,
         )
     if paid is not None:
         if paid.action == "receipt":
@@ -360,7 +372,7 @@ async def handle(request: Request) -> Response:
             request.app.state.cache.drop(slug)
         return _head_if_402(_failure(paid, settings), head=method == "HEAD")
 
-    challenge = await create_challenge(client, settings, site, route, buyer_ip)
+    challenge = await create_challenge(client, settings, site, route, buyer_ip, requested_path=route_path)
     if challenge.action == "missing":
         request.app.state.cache.drop(slug)
         return _json(404, "not_found")
