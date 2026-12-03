@@ -100,8 +100,16 @@ def _approved(slug: str) -> dict | None:
 
 
 def _route(site: dict, path: str) -> dict | None:
-    """Stored route for this request. The length cap applies to the stored path."""
+    """Stored route for this request.
+
+    A stored route whose own resource is longer than ``_RESOURCE_MAX`` is
+    ignored, as before. A requested path that would make
+    ``gate:<slug>:<path>`` longer than that cap is also ignored, so a long
+    request under a short wildcard is 404, not 500.
+    """
     slug = site["slug"]
+    if len(gate_resource(slug, path)) > _RESOURCE_MAX:
+        return None
     usable = []
     for route in site.get("routes") or []:
         stored = route.get("path")

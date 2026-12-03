@@ -321,6 +321,36 @@ def test_unknown_path_is_not_found(tmp_path, monkeypatch):
         assert beside.status_code == 404
 
 
+def test_long_requested_path_under_a_wildcard_is_not_found(tmp_path, monkeypatch):
+    """A request whose resource would exceed 200 characters is 404, not 500."""
+    module = _load_app(tmp_path)
+    _patch_dns(monkeypatch, module)
+    from app import internal_gate
+
+    with TestClient(module.app) as http:
+        _open_shop(http, [{"path": "/api/*", "price_sats": 21, "max_uses": 1}])
+        prefix = "gate:my-shop:"
+        room = internal_gate._RESOURCE_MAX - len(prefix)
+        exact = "/api/" + "a" * (room - len("/api/"))
+        assert len(internal_gate.gate_resource("my-shop", exact)) == internal_gate._RESOURCE_MAX
+        ok = _gate(http, "POST", "/internal/gate/challenge", json={"slug": "my-shop", "path": exact})
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["resource"] == f"gate:my-shop:{exact}"
+        assert ok.json()["amount_sats"] == 21
+        over = exact + "x"
+        assert len(over) < 200
+        assert len(internal_gate.gate_resource("my-shop", over)) == internal_gate._RESOURCE_MAX + 1
+        denied = _gate(http, "POST", "/internal/gate/challenge", json={"slug": "my-shop", "path": over})
+        assert denied.status_code == 404
+        assert denied.json()["error"] == "not_found"
+        long_path = "/api/" + "a" * (190 - len("/api/"))
+        assert len(long_path) == 190
+        assert len(internal_gate.gate_resource("my-shop", long_path)) > internal_gate._RESOURCE_MAX
+        long_denied = _gate(http, "POST", "/internal/gate/challenge", json={"slug": "my-shop", "path": long_path})
+        assert long_denied.status_code == 404
+        assert long_denied.json()["error"] == "not_found"
+
+
 def test_lightning_receipt_sub_is_the_concrete_path(tmp_path, monkeypatch):
     module = _load_app(tmp_path)
     _patch_dns(monkeypatch, module)
