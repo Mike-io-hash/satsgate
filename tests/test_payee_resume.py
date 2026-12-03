@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import subprocess
 from pathlib import Path
 
 from eth_account import Account
@@ -644,32 +643,29 @@ def test_email_cases_and_webhook_keep_the_old_fields(tmp_path, monkeypatch):
     assert owner.address not in json.dumps(data)
 
 
+# SHA-256 of the dependency files on main at 87ca613. CI checks out the
+# branch without origin/main, so the pin is the file bytes.
+_DEPENDENCY_SHA256 = {
+    "requirements.txt": "a56a234f58beb3104cef0d069ddccde894bd036349918cc351a60b11f011ec0c",
+    "requirements-dev.txt": "7dff6a4b30faca583564e45bb3db521d51048041c8dcf13a5057e3e290926df8",
+    "gate/requirements.txt": "a4e8daab7ed8cf3d5e6958e6339d5b9eb3f7e2ff927fe950f6871f4c33d21bf1",
+    "proxy/requirements.txt": "3da72a7a073a12a4acecbdf2de07fa5b892693761d2cc67548013a708dc8b068",
+    "mcp/requirements.txt": "3a306da87afbfcfda2b3908828c9ec0852f7a1be44ee5e6afa3f5a85302331d5",
+    "scripts/release/requirements-build.txt": "2702e8b8f97f7997a30b76f0635cb978be2c59e323a6ad2caf7b2879b0a94ef0",
+    "scripts/release/requirements-lint.txt": "c8a05c3e251e628bfe3d3478331f35b92b354b6e66589a06da431ad790c6e0ce",
+    "cli/pyproject.toml": "126a687f7829b60d1c6162f3191838141c064c1813005733ef1da3d1d3570617",
+    "mcp/pyproject.toml": "cc5c100b578671d74cd8501dfe8470e4fd966c268f14e71860610a234f88172f",
+    "proxy/pyproject.toml": "89b6aa20315cab4b4d002a07f3481b10b6252872da02c426b204a0b3d05ac5d5",
+    "sdk/python/pyproject.toml": "778331c66903a7e034e8b14ade2ec2dcf5270f6e0fa9418c547223a7a2ab57d0",
+}
+
+
 def test_dependency_lists_are_unchanged():
-    diff = subprocess.run(
-        [
-            "git",
-            "diff",
-            "origin/main",
-            "--",
-            "requirements.txt",
-            "requirements-dev.txt",
-            "gate/requirements.txt",
-            "proxy/requirements.txt",
-            "mcp/requirements.txt",
-            "scripts/release/requirements-build.txt",
-            "scripts/release/requirements-lint.txt",
-            "cli/pyproject.toml",
-            "mcp/pyproject.toml",
-            "proxy/pyproject.toml",
-            "sdk/python/pyproject.toml",
-        ],
-        cwd=ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert diff.returncode == 0
-    assert diff.stdout == ""
+    import hashlib
+
+    for rel, expected in _DEPENDENCY_SHA256.items():
+        digest = hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()
+        assert digest == expected, rel
     package = json.loads((ROOT / "web/connect/package.json").read_text(encoding="utf-8"))
     assert package["dependencies"] == {
         "@reown/appkit": "1.8.24",
