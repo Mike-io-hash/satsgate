@@ -40,7 +40,7 @@ Configured via env vars:
   - checks the BOLT11 amount, network, `description_hash` (LUD-06), expiry, and payment hash before issuing a challenge
   - if the provider advertises LUD-21 `verify`, settlement is confirmed there too, including without the payer returning a preimage. Providers that omit it (Wallet of Satoshi) stay preimage-only
 
-`GET /health` returns `{"ok": true, "version": "0.20.7"}` and nothing else. Works with core 0.20.3 or later.
+`GET /health` returns `{"ok": true, "version": "0.20.8"}` and nothing else. Works with core 0.20.3 or later.
 
 ## Prepaid balance (millisatoshis)
 
@@ -219,7 +219,7 @@ Set the payee with the account key before the proxy creates challenges. There is
 
 ## Hosted sites
 
-Core stores the site. `satsgate-gate` (version 0.15.3, in [`gate/`](../gate/README.md)) charges at `https://gate.satsgate.org/<slug>/<path>` and returns a signed receipt. It does not call, relay, or serve the origin. The buyer repeats the request at `redeem_url` with the header `Satsgate-Receipt`. Works with core 0.20.3 or later. The self-hosted proxy is 0.17.0. satsgate-mcp is 0.15.0 and follows that receipt when the host is allowed. The connect page stays 0.17.0. Lightning goes to the merchant's Lightning Address. USDC goes to the merchant's verified address on the one network that site is in: Base Sepolia in test mode, Base when the site is live (on by default on api.satsgate.org). On this gate, the prepaid balance is debited when the receipt is issued. Test mode stores the receipt and does not debit. Self-hosted `/v1/paywall/*` still debits on settle and still forwards from the proxy. Satsgate does not hold the sats or the USDC and does not refund buyers.
+Core stores the site. `satsgate-gate` (version 0.15.4, in [`gate/`](../gate/README.md)) charges at `https://gate.satsgate.org/<slug>/<path>` and returns a signed receipt. It does not call, relay, or serve the origin. The buyer repeats the request at `redeem_url` with the header `Satsgate-Receipt`. Works with core 0.20.3 or later. The self-hosted proxy is 0.17.0. satsgate-mcp is 0.15.0 and follows that receipt when the host is allowed. The connect page stays 0.17.0. Lightning goes to the merchant's Lightning Address. USDC goes to the merchant's verified address on the one network that site is in: Base Sepolia in test mode, Base when the site is live (on by default on api.satsgate.org). On this gate, the prepaid balance is debited when the receipt is issued. Test mode stores the receipt and does not debit. Self-hosted `/v1/paywall/*` still debits on settle and still forwards from the proxy. Satsgate does not hold the sats or the USDC and does not refund buyers.
 
 ```bash
 curl -sI https://gate.satsgate.org/my-shop/blog/post
@@ -275,6 +275,8 @@ The response includes `origin_secret` once. It is the HMAC key the seller uses t
 
 Routes take `price_sats` or a USD price, optional `max_uses`, and optional `access_seconds`. On the hosted gate a missing `max_uses` is one use and a missing `access_seconds` is `SATSGATE_RECEIPT_SECONDS`. A self-hosted paywall challenge still stays open when both policy fields are omitted. Slugs are lowercase `[a-z0-9-]`, 3 to 40 characters, and a reserved-word list blocks names such as `admin` and `api`.
 
+A route path with no `*` is exact. A path that ends with `/*`, where `*` is its own final segment, is a prefix wildcard: `/api/*` and `/a/b/c/*` are valid. `/api/*` matches a request for `/api`, `/api/`, `/api/x` or `/api/x/y`, and it does not match `/apix`. These patterns are rejected with `400 invalid_path` on create and on a path change: `/*` alone, a star that is not the final segment (`/api*`, `/api/*/x`, `/api/*/`), and any `**` (`/api/**`). An exact stored route wins. Otherwise the matching wildcard with the longest prefix wins. Two wildcards cannot share a prefix (`409 route_exists`). The wildcard selects the price, `max_uses` and `access_seconds` only. The resource, the macaroon, the x402 offer and the receipt `sub` use the requested path, so a payment for `/api/a` does not unlock `/api/b`. Trailing slashes, letter case and percent-encoding are compared as sent.
+
 New sites start `pending`. On `api.satsgate.org` a site moves to `approved` by itself after two steps: a successful `POST /v1/sites/{slug}/verify-origin`, and acceptance of the current terms (`accept_terms` on create, or `PATCH /v1/sites/{slug}` with `accept_terms`). The current version is `terms_version` in `/.well-known/satsgate.json`, and a `terms_not_accepted` error returns it with `terms_url`. A suspended account cannot go live.
 
 `POST /v1/sites`, `GET /v1/sites/mine`, `GET /v1/sites/{slug}`, `PATCH /v1/sites/{slug}`, and `POST /v1/sites/{slug}/verify-origin` return `site.activation`: `live` (true or false) and `reasons`, a list of `{"code", "detail"}`. The codes are `origin_not_verified`, `terms_not_accepted` (with `terms_version` and `terms_url`), `recheck_needed`, `operator_review`, `site_disabled`, and `account_suspended`. An approved site of an account in good standing has `live: true` and no reasons.
@@ -295,7 +297,7 @@ On the gate, a registered site that is not approved answers HTTP 404 with `error
 | `SATSGATE_GEOIP_DB` | `/data/geoip/dbip-country-lite.mmdb` | DB-IP Country Lite. Required only when the country list is set. |
 | `SATSGATE_OFAC_EVM_FILE` | `/data/ofac/ofac_evm.txt` | Local EVM addresses from the OFAC SDN list. Missing file fails open. |
 | `SATSGATE_SITES_MAX_PER_ACCOUNT` | 3 | Sites per account, including disabled ones. |
-| `SATSGATE_SITES_MAX_ROUTES` | 20 | Routes per site. |
+| `SATSGATE_SITES_MAX_ROUTES` | 200 | Routes per site. A site that already has 200 routes rejects another with `409 route_limit`. Updating an existing route is not capped. |
 | `SATSGATE_GATE_PUBLIC_BASE` | `https://gate.satsgate.org` | https origin used in public `url` values. No path. |
 | `SATSGATE_GATE_TOKEN` | unset | Shared with the gate container. Unset means `/internal/gate/*` is 404. |
 | `SATSGATE_GATE_PEERS` | empty (Compose sets `172.28.0.4`) | When set, only that TCP peer may present the gate token. |
@@ -319,7 +321,7 @@ A route has one price. `{"path":"/blog/post","price_sats":21}` stays Lightning. 
 | `SATSGATE_PAYEE_CONNECT_SECONDS` | 3600 | Connect-link lifetime. Values outside 600–86400 are clamped. |
 | `SATSGATE_CONNECT_PUBLIC_BASE` | `https://satsgate.org/connect` | https URL with the page path. The token is appended as a fragment. |
 
-Gate 0.15.3 serves both Lightning and USD routes. Leave the facilitator variables unset unless you are pointing at another facilitator. `SATSGATE_X402_NETWORK` stays `eip155:84532`; mainnet USDC is `SATSGATE_X402_CDP`, not that variable.
+Gate 0.15.4 serves both Lightning and USD routes. Leave the facilitator variables unset unless you are pointing at another facilitator. `SATSGATE_X402_NETWORK` stays `eip155:84532`; mainnet USDC is `SATSGATE_X402_CDP`, not that variable.
 
 ### Rates
 
@@ -436,7 +438,7 @@ Startup adds columns. It does not add a table. Copy `satsgate.sqlite3` before re
 
 An unpaid request is **402** with `WWW-Authenticate: L402 macaroon="...", invoice="..."` (macaroon before invoice, standard base64), which lnget and Alby `fetch402` already parse. The JSON body carries `amount_sats`, `payment_hash`, `invoice_expires_at`, and a hint for wallets that do not return a preimage. A route with `x402: true` adds `PAYMENT-REQUIRED` on that same 402. `Authorization: L402 <macaroon>:<preimage>` confirms the payment. `Authorization: L402 <macaroon>` polls status. The unlock fee is debited after the origin returns 2xx. Pending stays on that invoice (`402 payment_pending`, `Retry-After`). A used, expired, or wrong-route token is a fresh 402, not 401.
 
-The self-hosted proxy is 0.17.0. `GET /healthz` on the proxy reports `0.17.0`. Core health is `0.20.7`. In `mode: paywall` the proxy confirms payment, calls the origin, and debits only after a 2xx, on Lightning and on x402. A failed origin reports no debit. The same `PAYMENT-SIGNATURE` can be retried after that failure. Set `x402: true` on a route, and `server.public_base` to the URL buyers pay, to offer USDC as well. `x402: true` without `x402_mode` is test (Base Sepolia). `x402_mode: live` is Base (on by default on api.satsgate.org; a self-hosted core needs `SATSGATE_X402_CDP=1`, see [self-hosting](self-hosting.md)). Try on Base Sepolia with your agent first, then switch the site to live. Startup logs `key fp` and a SHA-256 fingerprint of the restricted key, not any part of the key. An x402 settle through this proxy records that key's id on the ledger debit. The proxy does not sell prepaid balance. Top up on the core, with Lightning or with `POST /v1/topup/usdc`.
+The self-hosted proxy is 0.17.0. `GET /healthz` on the proxy reports `0.17.0`. Core health is `0.20.8`. In `mode: paywall` the proxy confirms payment, calls the origin, and debits only after a 2xx, on Lightning and on x402. A failed origin reports no debit. The same `PAYMENT-SIGNATURE` can be retried after that failure. Set `x402: true` on a route, and `server.public_base` to the URL buyers pay, to offer USDC as well. `x402: true` without `x402_mode` is test (Base Sepolia). `x402_mode: live` is Base (on by default on api.satsgate.org; a self-hosted core needs `SATSGATE_X402_CDP=1`, see [self-hosting](self-hosting.md)). Try on Base Sepolia with your agent first, then switch the site to live. Startup logs `key fp` and a SHA-256 fingerprint of the restricted key, not any part of the key. An x402 settle through this proxy records that key's id on the ledger debit. The proxy does not sell prepaid balance. Top up on the core, with Lightning or with `POST /v1/topup/usdc`.
 
 Config is YAML: upstream base URL, routes (`per_request`, `uses:N`, `pass:<seconds>`, scope `route` or `site`), free paths, body limits, and an origin secret from the environment. `pricing.sats_per_credit` in an old file is ignored. Cheap calls should be bundles or passes.
 
@@ -460,7 +462,7 @@ Full steps, the signature, and a mainnet checklist are in [`proxy/README.md`](..
 
 An optional `sgr_` key enables read-only `challenge_status` and `credits_balance`. The key cannot top up or change the payee. Nothing in the x402 path asks for an account key. `list_sites` reads `GET /v1/sites` on the core URL: approved, listed sites, each with a gate URL and route prices. A USD-only route is included, with `price_currency` and `price_usd_atomic`. Set `SATSGATE_MCP_REGISTRY` to a JSON file or another URL only when that directory should be replaced.
 
-Core health is `0.20.7`. `GET /health` reports `0.20.7`. The MCP package is 0.15.0. Works with core 0.20.3 or later and gate 0.15.2 or later. It still cannot top up. Buying prepaid balance with USDC is `POST /v1/topup/usdc` on the core with the account key, not an MCP tool. While `SATSGATE_X402_CDP` is on, that top-up is Base mainnet USDC only. While it is off, it stays on Base Sepolia.
+Core health is `0.20.8`. `GET /health` reports `0.20.8`. The MCP package is 0.15.0. Works with core 0.20.3 or later and gate 0.15.2 or later. It still cannot top up. Buying prepaid balance with USDC is `POST /v1/topup/usdc` on the core with the account key, not an MCP tool. While `SATSGATE_X402_CDP` is on, that top-up is Base mainnet USDC only. While it is off, it stays on Base Sepolia.
 
 ```bash
 pip install satsgate-mcp

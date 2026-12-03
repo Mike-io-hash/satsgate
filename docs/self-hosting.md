@@ -79,7 +79,7 @@ docker compose -f proxy/docker-compose.yml up --build
 
 ## Backups
 
-Copy `satsgate.sqlite3` before you restart the core. Deploy notes for the current core line are `docs/deploy-core-0.20.1.md`, `docs/deploy-core-0.20.2-terms-sdk.md`, `docs/deploy-core-0.20.3.md`, `docs/deploy-core-0.20.4.md`, `docs/deploy-terms-2026-11-27.md`, `docs/deploy-core-0.20.5.md`, `docs/deploy-core-0.20.6.md`, and `docs/deploy-core-0.20.7.md`. Core health for this line is 0.20.7.
+Copy `satsgate.sqlite3` before you restart the core. Deploy notes for the current core line are `docs/deploy-core-0.20.1.md`, `docs/deploy-core-0.20.2-terms-sdk.md`, `docs/deploy-core-0.20.3.md`, `docs/deploy-core-0.20.4.md`, `docs/deploy-terms-2026-11-27.md`, `docs/deploy-core-0.20.5.md`, `docs/deploy-core-0.20.6.md`, `docs/deploy-core-0.20.7.md`, and `docs/deploy-core-0.20.8-gate-0.15.4.md`. Core health for this line is 0.20.8. Gate health for this line is 0.15.4.
 
 ## Environment variables
 
@@ -109,10 +109,12 @@ The tables below are the same settings the API reference describes.
 | `SATSGATE_GEOIP_DB` | `/data/geoip/dbip-country-lite.mmdb` | DB-IP Country Lite. Required only when the country list is set. |
 | `SATSGATE_OFAC_EVM_FILE` | `/data/ofac/ofac_evm.txt` | Local EVM addresses from the OFAC SDN list. Missing file fails open. |
 | `SATSGATE_SITES_MAX_PER_ACCOUNT` | 3 | Sites per account, including disabled ones. |
-| `SATSGATE_SITES_MAX_ROUTES` | 20 | Routes per site. |
+| `SATSGATE_SITES_MAX_ROUTES` | 200 | Routes per site, exact or prefix wildcard. |
 | `SATSGATE_GATE_PUBLIC_BASE` | `https://gate.satsgate.org` | https origin used in public `url` values. No path. |
 | `SATSGATE_GATE_TOKEN` | unset | Shared with the gate container. Unset means `/internal/gate/*` is 404. |
 | `SATSGATE_GATE_PEERS` | empty (Compose sets `172.28.0.4`) | When set, only that TCP peer may present the gate token. |
+
+A route with no `*` is exact. A route that ends with `/*`, and whose `*` is its own final segment, is a prefix wildcard. `/api/*` matches `/api`, `/api/`, `/api/x` and `/api/x/y`. It does not match `/apix`. `/*` alone, a star that is not the final segment (`/api*`, `/api/*/x`, `/api/*/`), and any `**` (`/api/**`) are rejected with `400 invalid_path` on create and on a path change. An exact stored route wins. Otherwise the longest matching prefix wins. The wildcard selects the price, `max_uses` and `access_seconds`. The resource, the macaroon, the x402 offer and the receipt use the requested path, so a payment for one path does not unlock another. Core and the hosted gate both apply this rule, so replace those two images together.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

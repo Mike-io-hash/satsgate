@@ -63,6 +63,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When USDC is off, the next steps of a successful `init` include: to also accept USDC on Base, run `satsgate init` again with `--want-usdc`. If that run mints a connect link, the next step is to connect the wallet and run `satsgate init --want-usdc` again.
 - `init` saves the LUD-21 result in `.satsgate/last-check.json` for `satsgate status`.
 
+## [0.20.8] - 2026-12-03
+
+Core 0.20.8 and hosted gate 0.15.4. No package is released.
+
+### Added
+- A hosted-gate route may end with `/*`, with the star as its own final segment. That route prices the path and every path under it. An exact stored route wins. Otherwise the longest matching prefix wins. The resource, the macaroon, the x402 offer and the receipt use the requested path, so a payment for one path does not unlock another.
+
+### Changed
+- The default of `SATSGATE_SITES_MAX_ROUTES` is 200 routes per site. It was 20. The maximum stays 200.
+
 ## [0.20.7] - 2026-12-03
 
 Core 0.20.7. No package is released. The hosted gate stays 0.15.3.

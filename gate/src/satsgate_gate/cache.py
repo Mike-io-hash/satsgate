@@ -21,6 +21,44 @@ class GateRoute:
     price_usd_atomic: int | None = None
 
 
+def wildcard_prefix(pattern: str) -> str | None:
+    """Directory prefix of a stored ``/prefix/*`` route.
+
+    The star counts only when it is the whole final segment. ``/*`` alone
+    is not a prefix wildcard. This copy matches core ``match_route``.
+    """
+    if not isinstance(pattern, str) or not pattern.endswith("/*") or pattern.count("*") != 1:
+        return None
+    prefix = pattern[:-2]
+    if not prefix.startswith("/"):
+        return None
+    return prefix
+
+
+def match_route(routes, path: str):
+    """Exact path wins. Otherwise the longest matching prefix wildcard wins."""
+    exact = None
+    best = None
+    best_len = -1
+    for route in routes:
+        stored = getattr(route, "path", None)
+        if not isinstance(stored, str):
+            continue
+        if stored == path:
+            exact = route
+            continue
+        prefix = wildcard_prefix(stored)
+        if prefix is None:
+            continue
+        if path == prefix or path.startswith(prefix + "/"):
+            if len(prefix) > best_len:
+                best = route
+                best_len = len(prefix)
+    if exact is not None:
+        return exact
+    return best
+
+
 @dataclass(frozen=True)
 class CachedSite:
     slug: str
@@ -33,10 +71,7 @@ class CachedSite:
     x402_mode: str = ""
 
     def route(self, path: str) -> GateRoute | None:
-        for item in self.routes:
-            if item.path == path:
-                return item
-        return None
+        return match_route(self.routes, path)
 
     def resource(self, path: str) -> str:
         return f"gate:{self.slug}:{path}"

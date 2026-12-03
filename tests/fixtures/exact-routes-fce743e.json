@@ -1,0 +1,38 @@
+{
+  "challenge": {
+    "body": "{\"ok\":true,\"resource\":\"gate:my-shop:/blog/post\",\"amount_sats\":21,\"payee_lightning_address\":\"merchant@pay.example\",\"payee_saved\":false,\"payee_note\":null,\"macaroon\":\"AgEIc2F0c2dhdGUCQgAAonSUNu38kf51qVJSmYn+CBc/8LsVG3fxcZSOHuJMpvwhM4V6PmygHtFP/gEvX2K9bKWnYS4BfF0TtR2/9h6hsQACA3Y9MgACBWtpZD0xAAIPcHVycG9zZT1wYXl3YWxsAAJDcGg9YTI3NDk0MzZlZGZjOTFmZTc1YTk1MjUyOTk4OWZlMDgxNzNmZjBiYjE1MWI3N2YxNzE5NDhlMWVlMjRjYTZmYwACG3Jlcz1nYXRlOm15LXNob3A6L2Jsb2cvcG9zdAACBmFtdD0yMQACSHBheWVlX2g9MWM0ZDdiMjU2N2QzYzBkZGViZTBlZTg3ZTFkNzUyMDk0ZTYwNGEyMTUwOTU0ZmFlYzJkN2E2ZTJiZTgxNWJiYQACRmludl9oPTFmMWI3OGIzMzA2OWIxOTk2NjEyZWU4YzI5Y2UwNTNlYTNkZjI4OTcwYmMxZTg1ZTBlYmIxYWY5NGU3Y2MyNDMAAg5leHA9MTcwMDAwNDIwMAACBWNpZD0xAAAGIJqdW5mZayQf1OPCsbQYnR9yLES89zwoI/JrWrPSz8TP\",\"invoice\":\"lnmock21sats:a2749436edfc91fe75a952529989fe08173ff0bb151b77f171948e1ee24ca6fc\",\"payment_hash\":\"a2749436edfc91fe75a952529989fe08173ff0bb151b77f171948e1ee24ca6fc\",\"valid_until\":1700004200,\"claim_until\":1700004200,\"invoice_expires_at\":1700000600,\"cache_until\":1700004200,\"max_uses\":3,\"access_seconds\":120,\"uses_consumed\":0,\"uses_remaining\":3,\"access_until\":null,\"settled_at\":null,\"reused\":false,\"buyer_ip_accepted\":false,\"www_authenticate\":\"L402 macaroon=\\\"AgEIc2F0c2dhdGUCQgAAonSUNu38kf51qVJSmYn+CBc/8LsVG3fxcZSOHuJMpvwhM4V6PmygHtFP/gEvX2K9bKWnYS4BfF0TtR2/9h6hsQACA3Y9MgACBWtpZD0xAAIPcHVycG9zZT1wYXl3YWxsAAJDcGg9YTI3NDk0MzZlZGZjOTFmZTc1YTk1MjUyOTk4OWZlMDgxNzNmZjBiYjE1MWI3N2YxNzE5NDhlMWVlMjRjYTZmYwACG3Jlcz1nYXRlOm15LXNob3A6L2Jsb2cvcG9zdAACBmFtdD0yMQACSHBheWVlX2g9MWM0ZDdiMjU2N2QzYzBkZGViZTBlZTg3ZTFkNzUyMDk0ZTYwNGEyMTUwOTU0ZmFlYzJkN2E2ZTJiZTgxNWJiYQACRmludl9oPTFmMWI3OGIzMzA2OWIxOTk2NjEyZWU4YzI5Y2UwNTNlYTNkZjI4OTcwYmMxZTg1ZTBlYmIxYWY5NGU3Y2MyNDMAAg5leHA9MTcwMDAwNDIwMAACBWNpZD0xAAAGIJqdW5mZayQf1OPCsbQYnR9yLES89zwoI/JrWrPSz8TP\\\", invoice=\\\"lnmock21sats:a2749436edfc91fe75a952529989fe08173ff0bb151b77f171948e1ee24ca6fc\\\"\",\"token_version\":2,\"note\":\"invoice_expires_at is when the Lightning invoice stops being payable. claim_until and valid_until are when a payment of that invoice can still be unlocked (invoice expiry plus grace, and never later than the claim cap). valid_until is the macaroon expiry. cache_until on a successful unlock is how long to cache that result. How long the buyer may use your product is your decision. This challenge has a usage policy. Pass consume=true on verify or status to take one use. access_until is set when the payment first settles. HTTP 401 token_used_up or token_expired means the buyer needs a new challenge.\"}",
+    "cache_control": "no-store",
+    "status": 200,
+    "www_authenticate": null
+  },
+  "config": {
+    "body": "{\"ok\":true,\"slug\":\"my-shop\",\"client_id\":1,\"origin_url\":\"https://origin.example\",\"payee_lightning_address\":\"merchant@pay.example\",\"rail_lightning\":true,\"rail_x402\":false,\"x402_mode\":\"\",\"routes\":[{\"path\":\"/blog/post\",\"price_currency\":\"sats\",\"price_sats\":21,\"price_usd_atomic\":null,\"max_uses\":3,\"access_seconds\":120}]}",
+    "cache_control": "no-store",
+    "status": 200,
+    "www_authenticate": null
+  },
+  "receipt": {
+    "body": "{\"ok\":true,\"paid\":true,\"rail\":\"lightning\",\"payment_hash\":\"a2749436edfc91fe75a952529989fe08173ff0bb151b77f171948e1ee24ca6fc\",\"receipt\":\"eyJhbGciOiJIUzI1NiIsImtpZCI6ImIzN2ZkNDBkMWQyMjEzOTkiLCJ0eXAiOiJzYXRzZ2F0ZS1yZWNlaXB0K2p3dCJ9.eyJhbXQiOnsic2F0cyI6MjF9LCJhdWQiOiJteS1zaG9wIiwiZXhwIjoxNzAwMDAwMTIwLCJpYXQiOjE3MDAwMDAwMDAsImlzcyI6Imh0dHBzOi8vZ2F0ZS5zYXRzZ2F0ZS5vcmciLCJqdGkiOiJyY3BfaWprbG1ub3BxcnN0dXZ3eHl6QUJDRCIsInBoIjoiYTI3NDk0MzZlZGZjOTFmZTc1YTk1MjUyOTk4OWZlMDgxNzNmZjBiYjE1MWI3N2YxNzE5NDhlMWVlMjRjYTZmYyIsInJhaWwiOiJsaWdodG5pbmciLCJyZXMiOiJnYXRlOm15LXNob3A6L2Jsb2cvcG9zdCIsInN1YiI6Ii9ibG9nL3Bvc3QiLCJ1c2VzIjozfQ.LUMZ9iN97uTxfm3FaONOfqBTFpNaKux1HMuWzD79tRs\",\"receipt_header\":\"Satsgate-Receipt\",\"uses\":3,\"expires_at\":1700000120,\"expires_at_iso\":\"2023-11-14T22:15:20Z\",\"note\":\"Repeat your request at redeem_url with the Satsgate-Receipt header. Satsgate does not serve this content. The receipt is valid until 2023-11-14T22:15:20Z UTC.\"}",
+    "cache_control": "no-store",
+    "status": 200,
+    "www_authenticate": null
+  },
+  "x402_challenge": {
+    "body": "{\"ok\":true,\"rail\":\"x402\",\"resource\":\"gate:usd-shop:/paid\",\"offer_id\":\"bcfef3ed45680a1132d1895e603ce4fa\",\"expires_at\":1700000060,\"reused\":false,\"payment_required\":\"eyJhY2NlcHRzIjpbeyJhbW91bnQiOiIxMDAwMCIsImFzc2V0IjoiMHgwMzZDYkQ1Mzg0MmM1NDI2NjM0ZTc5Mjk1NDFlQzIzMThmM2RDRjdlIiwiZXh0cmEiOnsiYXNzZXRUcmFuc2Zlck1ldGhvZCI6ImVpcDMwMDkiLCJuYW1lIjoiVVNEQyIsInZlcnNpb24iOiIyIn0sIm1heFRpbWVvdXRTZWNvbmRzIjo1MCwibmV0d29yayI6ImVpcDE1NTo4NDUzMiIsInBheVRvIjoiMHg4MmZkOWE4YTQ0NmQ1ZTRmMTdhYzIyNkRmOWVEN2M1OTgwMkRhNDUzIiwic2NoZW1lIjoiZXhhY3QifV0sInJlc291cmNlIjp7ImRlc2NyaXB0aW9uIjoiVGVzdCBwYXltZW50IG9uIEJhc2UgU2Vwb2xpYS4gTm90IEJhc2UgbWFpbm5ldC4gU2F0c2dhdGUgcmVjZWlwdCBmb3Igb3JpZ2luLmV4YW1wbGUvcGFpZCIsIm1pbWVUeXBlIjoiYXBwbGljYXRpb24vanNvbiIsInVybCI6Imh0dHBzOi8vZ2F0ZS5zYXRzZ2F0ZS5vcmcvdXNkLXNob3AvcGFpZCJ9LCJ4NDAyVmVyc2lvbiI6Mn0=\",\"price_currency\":\"usd\",\"testing\":true,\"x402_mode\":\"test\",\"x402\":{\"scheme\":\"exact\",\"network\":\"eip155:84532\",\"asset\":\"0x036CbD53842c5426634e7929541eC2318f3dCF7e\",\"amount\":\"10000\",\"payTo\":\"0x82fd9a8a446d5e4f17ac226Df9eD7c59802Da453\",\"expires_at\":1700000060,\"testing\":true,\"x402_mode\":\"test\"}}",
+    "cache_control": "no-store",
+    "status": 200,
+    "www_authenticate": null
+  },
+  "x402_config": {
+    "body": "{\"ok\":true,\"slug\":\"usd-shop\",\"client_id\":1,\"origin_url\":\"https://origin.example\",\"payee_lightning_address\":\"merchant@pay.example\",\"rail_lightning\":false,\"rail_x402\":true,\"x402_mode\":\"test\",\"routes\":[{\"path\":\"/paid\",\"price_currency\":\"usd\",\"price_sats\":null,\"price_usd_atomic\":10000,\"max_uses\":1,\"access_seconds\":null}]}",
+    "cache_control": "no-store",
+    "status": 200,
+    "www_authenticate": null
+  },
+  "x402_receipt": {
+    "body": "{\"ok\":true,\"paid\":true,\"rail\":\"x402\",\"payment_hash\":\"abababababababababababababababababababababababababababababababab\",\"receipt\":\"eyJhbGciOiJIUzI1NiIsImtpZCI6ImFhYzBlNzc0ZmNkMDA5M2QiLCJ0eXAiOiJzYXRzZ2F0ZS1yZWNlaXB0K2p3dCJ9.eyJhbXQiOnsibmV0d29yayI6ImVpcDE1NTo4NDUzMiIsInVzZF9hdG9taWMiOjEwMDAwfSwiYXVkIjoidXNkLXNob3AiLCJleHAiOjE3MDAwODY0MDAsImlhdCI6MTcwMDAwMDAwMCwiaXNzIjoiaHR0cHM6Ly9nYXRlLnNhdHNnYXRlLm9yZyIsImp0aSI6InJjcF9JSktMTU5PUFFSU1RVVldYWVowMTIzIiwicGgiOiJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiIiwicmFpbCI6Ing0MDIiLCJyZXMiOiJnYXRlOnVzZC1zaG9wOi9wYWlkIiwic3ViIjoiL3BhaWQiLCJ1c2VzIjoxfQ.sWNoksqX6Qp_TDYQZiLcuD-ODjgr-wGbF3uYGZVpZ5s\",\"receipt_header\":\"Satsgate-Receipt\",\"uses\":1,\"expires_at\":1700086400,\"expires_at_iso\":\"2023-11-15T22:13:20Z\",\"note\":\"Repeat your request at redeem_url with the Satsgate-Receipt header. Satsgate does not serve this content. The receipt is valid until 2023-11-15T22:13:20Z UTC.\",\"payment_response\":\"eyJuZXR3b3JrIjoiZWlwMTU1Ojg0NTMyIiwicGF5ZXIiOiIweDNhZDZCNDM3YUU2MkZiMjM2ZjMwQWU1N0FmMWU4NTc3Q2QxODJEMTIiLCJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6IjB4Y2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZCIsInR4IjoiMHhjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkIn0=\"}",
+    "cache_control": "no-store",
+    "status": 200,
+    "www_authenticate": null
+  }
+}
