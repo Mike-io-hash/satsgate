@@ -63,7 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When USDC is off, the next steps of a successful `init` include: to also accept USDC on Base, run `satsgate init` again with `--want-usdc`. If that run mints a connect link, the next step is to connect the wallet and run `satsgate init --want-usdc` again.
 - `init` saves the LUD-21 result in `.satsgate/last-check.json` for `satsgate status`.
 
-## [0.20.7] - YYYY-MM-DD
+## [0.20.7] - 2026-12-03
 
 Core 0.20.7. No package is released. The hosted gate stays 0.15.3.
 
