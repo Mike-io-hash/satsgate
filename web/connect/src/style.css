@@ -181,6 +181,42 @@ button:disabled {
   margin: 4px 0 8px;
 }
 
+.usdc-card {
+  border: 1px solid #c5ced0;
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin: 12px 0;
+  background: #fff;
+}
+
+.usdc-card .title {
+  margin: 0 0 4px;
+}
+
+.usdc-card .check {
+  min-height: 2.75rem;
+  align-items: center;
+}
+
+.usdc-card .helper {
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.actions button {
+  margin: 0;
+}
+
+.note .line, .warning .line {
+  display: block;
+}
+
 .reminder {
   background: #fff;
   border: 1px solid #e3e7e8;
@@ -215,7 +251,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 }
 
 @media (max-width: 480px) {
-  body { padding: 12px 8px; }
+  body { padding: 12px 8px; overflow-x: clip; }
 
   main {
     padding: 20px 16px;

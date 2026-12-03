@@ -44,8 +44,10 @@ export function getSession(token) {
   return request('/v1/connect/evm', { token })
 }
 
-export function postChallenge(token, address) {
-  return request('/v1/connect/evm/challenge', { method: 'POST', token, body: { address } })
+export function postChallenge(token, address, options = {}) {
+  const body = { address }
+  if (options && options.resumeUsdc === true) body.resume_usdc = true
+  return request('/v1/connect/evm/challenge', { method: 'POST', token, body })
 }
 
 export function postVerify(token, address, signature) {

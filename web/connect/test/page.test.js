@@ -80,7 +80,7 @@ describe('error copy', () => {
       smart_wallet_check_unavailable:
         'We could not reach Base to check this wallet. Nothing changed. Try again in a minute.',
       connect_link_invalid:
-        'This link is missing, expired, or already used. Ask for a new one with POST /v1/client/payee/evm/connect.',
+        'This link is missing, expired, or already used. Ask for a new one with POST /v1/client/payee/evm/connect using your account key.',
       rate_limited: 'Too many attempts. Wait a minute and try again.',
       unreachable: 'Satsgate could not be reached. Try again in a minute.',
       cancelled: 'Cancelled. Nothing changed.',
