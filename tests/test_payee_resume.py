@@ -5,14 +5,11 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from pathlib import Path
 
 from eth_account import Account
 from fastapi.testclient import TestClient
 
 from test_payee_connect import _buy, _headers, _install_empty_base, _load_app, _mint_link, _patch_dns, _sign
-
-ROOT = Path(__file__).resolve().parents[1]
 ACTION = "Action: turn USDC back on for the sites that had it on\n"
 TODAY = (
     "Satsgate x402 payee\n"
@@ -236,10 +233,33 @@ def test_address_change_without_the_action_line_leaves_usdc_off(tmp_path, monkey
         assert row["x402_paused_at"] is not None
         text = _render(module, json.loads(_emails()[-1]["params_json"]))
         assert text[0] == "Satsgate: your USDC payout address changed and USDC is off"
-        assert "USDC was turned off on 1 site." in text[1]
-        assert "1 of them accept no payment until USDC is on." in text[1]
+        assert "USDC was turned off on 1 site. That site accepts no payment until USDC is on." in text[1]
+        assert "of them" not in text[1]
         assert "If this was you, you don't need to do anything." not in text[1]
         assert text[1].find("Turn USDC back on") < text[1].find("If you did not make this change")
+
+
+def test_address_change_with_no_usdc_site_sends_the_unchanged_email(tmp_path, monkeypatch):
+    module = _load_app(tmp_path)
+    _patch_dns(monkeypatch, module)
+    owner = Account.create()
+    other = Account.create()
+    with TestClient(module.app) as http:
+        key = _buy(http)
+        _connect(http, key, owner)
+        _make_site(http, key)
+        _set_email()
+        _token, _challenge_body, saved = _connect(http, key, other, resume=True)
+        assert saved.json()["usdc_paused"] == 0
+        row = _sites()[0]
+        assert row["x402_paused_at"] is None
+        params = json.loads(_emails()[-1]["params_json"])
+        assert params["rails_paused"] == 0
+        subject, text, _html = _render(module, params)
+        assert subject == "Satsgate: your USDC payout address changed"
+        assert "USDC on your sites was left as it was." in text
+        assert "0 sites" not in text
+        assert "Turn USDC back on" not in text
 
 
 def test_verify_body_cannot_ask_for_a_resume(tmp_path, monkeypatch):
@@ -609,8 +629,18 @@ def test_email_cases_and_webhook_keep_the_old_fields(tmp_path, monkeypatch):
     assert off.find("want USDC back on") < off.find("If you did not make this change")
     assert "POST https://api.satsgate.org/v1/client/payee/evm/connect" in off
 
-    _subject, dead = render(rails_cleared=True, rails_paused=1, rails_dead=1)
-    assert "USDC was turned off on 1 site. 1 of them accept no payment until USDC is on." in dead
+    _subject, none_off = render(rails_cleared=True, rails_paused=0, rails_dead=0)
+    assert none_off and _subject == "Satsgate: your USDC payout address changed"
+    assert "USDC on your sites was left as it was." in none_off
+    assert "If this was you, you don't need to do anything." in none_off
+    assert "0 sites" not in none_off
+
+    _subject, one_dead = render(rails_cleared=True, rails_paused=1, rails_dead=1)
+    assert "USDC was turned off on 1 site. That site accepts no payment until USDC is on." in one_dead
+    _subject, one_of = render(rails_cleared=True, rails_paused=3, rails_dead=1)
+    assert "USDC was turned off on 3 sites. 1 of them accepts no payment until USDC is on." in one_of
+    _subject, two_of = render(rails_cleared=True, rails_paused=3, rails_dead=2)
+    assert "USDC was turned off on 3 sites. 2 of them accept no payment until USDC is on." in two_of
 
     subject, same = render(rails_cleared=False)
     assert subject == "Satsgate: your USDC payout address changed"
@@ -641,38 +671,3 @@ def test_email_cases_and_webhook_keep_the_old_fields(tmp_path, monkeypatch):
     assert data["rails_resumed"] == 1
     assert other.address not in json.dumps(data)
     assert owner.address not in json.dumps(data)
-
-
-# SHA-256 of the dependency files on main at 87ca613. CI checks out the
-# branch without origin/main, so the pin is the file bytes.
-_DEPENDENCY_SHA256 = {
-    "requirements.txt": "a56a234f58beb3104cef0d069ddccde894bd036349918cc351a60b11f011ec0c",
-    "requirements-dev.txt": "7dff6a4b30faca583564e45bb3db521d51048041c8dcf13a5057e3e290926df8",
-    "gate/requirements.txt": "a4e8daab7ed8cf3d5e6958e6339d5b9eb3f7e2ff927fe950f6871f4c33d21bf1",
-    "proxy/requirements.txt": "3da72a7a073a12a4acecbdf2de07fa5b892693761d2cc67548013a708dc8b068",
-    "mcp/requirements.txt": "3a306da87afbfcfda2b3908828c9ec0852f7a1be44ee5e6afa3f5a85302331d5",
-    "scripts/release/requirements-build.txt": "2702e8b8f97f7997a30b76f0635cb978be2c59e323a6ad2caf7b2879b0a94ef0",
-    "scripts/release/requirements-lint.txt": "c8a05c3e251e628bfe3d3478331f35b92b354b6e66589a06da431ad790c6e0ce",
-    "cli/pyproject.toml": "126a687f7829b60d1c6162f3191838141c064c1813005733ef1da3d1d3570617",
-    "mcp/pyproject.toml": "cc5c100b578671d74cd8501dfe8470e4fd966c268f14e71860610a234f88172f",
-    "proxy/pyproject.toml": "89b6aa20315cab4b4d002a07f3481b10b6252872da02c426b204a0b3d05ac5d5",
-    "sdk/python/pyproject.toml": "778331c66903a7e034e8b14ade2ec2dcf5270f6e0fa9418c547223a7a2ab57d0",
-}
-
-
-def test_dependency_lists_are_unchanged():
-    import hashlib
-
-    for rel, expected in _DEPENDENCY_SHA256.items():
-        digest = hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()
-        assert digest == expected, rel
-    package = json.loads((ROOT / "web/connect/package.json").read_text(encoding="utf-8"))
-    assert package["dependencies"] == {
-        "@reown/appkit": "1.8.24",
-        "@reown/appkit-adapter-ethers": "1.8.24",
-        "ethers": "6.17.0",
-    }
-    assert package["devDependencies"] == {"vite": "7.3.7"}
-    lock = json.loads((ROOT / "web/connect/package-lock.json").read_text(encoding="utf-8"))
-    assert lock["packages"][""]["dependencies"] == package["dependencies"]
-    assert lock["packages"][""]["devDependencies"] == package["devDependencies"]

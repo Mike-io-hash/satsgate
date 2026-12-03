@@ -550,20 +550,25 @@ def test_templates_shorten_escape_and_name_support(tmp_path):
     )
     assert address not in json.dumps(params)
     subject, text, html = templates.render("payee_evm_changed", client_id=12, params=params)
-    assert subject == "Satsgate: your USDC payout address changed and USDC is off"
+    assert subject == "Satsgate: your USDC payout address changed"
     assert "Account #12" in text
     assert "0x862E…3010" in text
     assert address not in text
     assert "none" in text
     assert "connect page" in text
-    assert "USDC was turned off on 0 sites." in text
-    assert "Turn USDC back on" in text
-    assert text.find("Turn USDC back on") < text.find("If you did not make this change")
+    assert "USDC on your sites was left as it was." in text
+    assert "0 sites" not in text
+    assert "Turn USDC back on" not in text
     assert "satsgateapp@proton.me" in text
     assert "POST /v1/client/api-key/rotate" in text
     assert text.find("POST /v1/client/api-key/rotate") < text.find("satsgateapp@proton.me")
     assert "Never send a key, seed phrase or private key." in text
-    assert "If this was you, you don't need to do anything." not in text
+    assert "If this was you, you don't need to do anything." in text
+    legacy = {key: params[key] for key in ("new", "previous", "at", "via", "rails_cleared")}
+    legacy_subject, legacy_text, _legacy_html = templates.render("payee_evm_changed", client_id=12, params=legacy)
+    assert legacy_subject == "Satsgate: your USDC payout address changed"
+    assert "USDC was turned off on your sites." in legacy_text
+    assert "If this was you, you don't need to do anything." in legacy_text
     ofac_subject, ofac_text, _ofac_html = templates.render(
         "payee_ofac_flagged",
         client_id=12,

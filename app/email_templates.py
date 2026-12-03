@@ -182,8 +182,21 @@ def _usdc_case(params: dict) -> str:
     if live + test > 0:
         return "resumed"
     if params.get("rails_cleared"):
-        return "off"
+        if "rails_paused" not in params:
+            # Queued by core before 0.20.7: keep the text it was queued with.
+            return "unchanged"
+        if int(params.get("rails_paused") or 0) > 0:
+            return "off"
+        return "left"
     return "unchanged"
+
+
+def _dead_sentence(paused: int, dead: int) -> str:
+    if int(dead) == 1 and int(paused) == 1:
+        return "That site accepts no payment until USDC is on."
+    if int(dead) == 1:
+        return "1 of them accepts no payment until USDC is on."
+    return f"{int(dead)} of them accept no payment until USDC is on."
 
 
 def _resumed_sentence(live: int, test: int) -> str:
@@ -232,7 +245,7 @@ def _payout_paragraphs(*, client_id: int, params: dict, rail: str) -> tuple[str,
         dead = int(params.get("rails_dead") or 0)
         turned_off = f"USDC was turned off on {_count_sites(paused)}."
         if dead:
-            turned_off = f"{turned_off} {int(dead)} of them accept no payment until USDC is on."
+            turned_off = f"{turned_off} {_dead_sentence(paused, dead)}"
         how = (
             "If this was you and you want USDC back on:\n"
             f"1. Create a new connect link: POST {CONNECT_API_URL}, with your account key in the X-Api-Key header.\n"
@@ -241,7 +254,7 @@ def _payout_paragraphs(*, client_id: int, params: dict, rail: str) -> tuple[str,
         )
         parts = [turned_off, how, _if_it_wasnt_you()]
         return "Satsgate: your USDC payout address changed and USDC is off", head + parts
-    rails = params.get("rails_cleared")
+    rails = params.get("rails_cleared") and case == "unchanged"
     rails_line = (
         "USDC was turned off on your sites."
         if rails
