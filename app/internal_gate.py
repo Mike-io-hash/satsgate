@@ -100,10 +100,27 @@ def _approved(slug: str) -> dict | None:
 
 
 def _route(site: dict, path: str) -> dict | None:
+    """Stored route for this request. The length cap applies to the stored path."""
+    slug = site["slug"]
+    usable = []
     for route in site.get("routes") or []:
-        if route.get("path") == path and len(gate_resource(site["slug"], path)) <= _RESOURCE_MAX:
-            return route
-    return None
+        stored = route.get("path")
+        if not isinstance(stored, str):
+            continue
+        if len(gate_resource(slug, stored)) > _RESOURCE_MAX:
+            continue
+        usable.append(route)
+    return db_sites.match_route(usable, path)
+
+
+def _receipt_route(route: dict, path: str) -> dict:
+    """Price and policy from the stored route. The receipt path is the request.
+
+    An exact route already has the same path, so the receipt bytes stay the same.
+    """
+    priced = dict(route)
+    priced["path"] = path
+    return priced
 
 
 def _owner(site: dict) -> db.Client | None:
@@ -647,7 +664,7 @@ def internal_receipt(body: GateReceiptIn, request: Request):
             consume=False,
             mode="receipt",
             receipt_site=site,
-            receipt_route=route,
+            receipt_route=_receipt_route(route, path),
         )
     except core.L402Error as exc:
         response = core._paywall_auth_error(exc, expected_resource=gate_resource(slug, path))
@@ -896,7 +913,7 @@ def internal_x402_receipt(body: X402ReceiptIn, request: Request):
                 encoded=body.payment_signature,
                 client_id=client.id,
                 site_id=int(site["id"]),
-                path=route["path"],
+                path=path,
                 aud=slug,
                 now=int(time.time()),
             )
@@ -919,7 +936,7 @@ def internal_x402_receipt(body: X402ReceiptIn, request: Request):
             "payment_hash": payment_key,
             "site_id": int(site["id"]),
             "client_id": client.id,
-            "path": route["path"],
+            "path": path,
             "rail": "x402",
             "amount_sats": None,
             "amount_usd_atomic": int(offer["amount_usd_atomic"]),

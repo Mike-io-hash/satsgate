@@ -54,7 +54,7 @@ services:
       SATSGATE_GEOIP_DB: ${SATSGATE_GEOIP_DB:-/data/geoip/dbip-country-lite.mmdb}
       SATSGATE_OFAC_EVM_FILE: ${SATSGATE_OFAC_EVM_FILE:-/data/ofac/ofac_evm.txt}
       SATSGATE_SITES_MAX_PER_ACCOUNT: ${SATSGATE_SITES_MAX_PER_ACCOUNT:-3}
-      SATSGATE_SITES_MAX_ROUTES: ${SATSGATE_SITES_MAX_ROUTES:-20}
+      SATSGATE_SITES_MAX_ROUTES: ${SATSGATE_SITES_MAX_ROUTES:-200}
       SATSGATE_GATE_PUBLIC_BASE: ${SATSGATE_GATE_PUBLIC_BASE:-https://gate.satsgate.org}
       # Shared with the gate service. Unset hides /internal/gate/*.
       SATSGATE_GATE_TOKEN: ${SATSGATE_GATE_TOKEN:-}

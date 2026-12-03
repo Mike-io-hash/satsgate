@@ -167,6 +167,59 @@ def clean_path(path: str) -> str:
     return text
 
 
+def wildcard_prefix(pattern: str) -> str | None:
+    """Directory prefix of a stored ``/prefix/*`` route.
+
+    The star is a wildcard only when it is the whole final segment.
+    ``/*`` alone is not a prefix wildcard. Any other star is not one either,
+    so a request for that literal path can still match it exactly.
+    ``clean_path`` stays permissive: a buyer may request a literal star.
+    """
+    if not isinstance(pattern, str) or not pattern.endswith("/*") or pattern.count("*") != 1:
+        return None
+    prefix = pattern[:-2]
+    if not prefix.startswith("/"):
+        return None
+    return prefix
+
+
+def require_route_pattern(path: str) -> str:
+    """Accept an exact path, or one prefix wildcard. Reject every other star."""
+    if "*" not in path:
+        return path
+    if wildcard_prefix(path) is None:
+        raise ValueError("invalid_path")
+    return path
+
+
+def match_route(routes: list[dict], path: str) -> dict | None:
+    """Pick the stored route for a request path.
+
+    An exact path wins. Otherwise the matching prefix wildcard with the
+    longest prefix wins. Row order does not matter. No match returns None.
+    """
+    exact = None
+    best = None
+    best_len = -1
+    for route in routes:
+        stored = route.get("path") if isinstance(route, dict) else None
+        if not isinstance(stored, str):
+            continue
+        if stored == path:
+            exact = route
+            continue
+        prefix = wildcard_prefix(stored)
+        if prefix is None:
+            continue
+        if path == prefix or path.startswith(prefix + "/"):
+            if len(prefix) > best_len:
+                best = route
+                best_len = len(prefix)
+    if exact is not None:
+        return exact
+    return best
+
+
 def clean_price(price_sats: int) -> int:
     if isinstance(price_sats, bool) or not isinstance(price_sats, int):
         raise ValueError("invalid_price")
@@ -888,7 +941,7 @@ def add_route(
     price_usd_atomic: int | None = None,
 ) -> dict:
     slug = clean_slug(slug)
-    path = clean_path(path_pattern)
+    path = require_route_pattern(clean_path(path_pattern))
     currency, price, usd = _priced(price_currency, price_sats, price_usd_atomic)
     uses, access = clean_usage(max_uses, access_seconds)
     now = int(time.time())
@@ -973,6 +1026,12 @@ def update_route(
         if row is None:
             conn.execute("ROLLBACK")
             return None
+        if new_path is not None and new_path != row["path_pattern"]:
+            try:
+                require_route_pattern(new_path)
+            except ValueError:
+                conn.execute("ROLLBACK")
+                raise
         currency = row["price_currency"] or "sats"
         sats_price = row["price_sats"] if new_price is None else new_price
         usd_price = row["price_usd_atomic"]
