@@ -22,6 +22,12 @@ function countOf(info, key) {
   return Math.floor(number)
 }
 
+export function deadSentence(paused, dead) {
+  if (dead === 1 && paused === 1) return 'That site accepts no payment until USDC is on.'
+  if (dead === 1) return '1 of them accepts no payment until USDC is on.'
+  return `${dead} of them accept no payment until USDC is on.`
+}
+
 export function sitesPhrase(count) {
   const n = Number(count) || 0
   return n === 1 ? '1 site' : `${n} sites`
@@ -119,11 +125,13 @@ export function successBlocks(result) {
   }
   const paused = countOf(result, 'usdc_paused')
   if (paused > 0) {
-    const lines = ['Buyers cannot pay those sites with USDC.']
+    const lines = [paused === 1 ? 'Buyers cannot pay that site with USDC.' : 'Buyers cannot pay those sites with USDC.']
     const dead = countOf(result, 'usdc_dead_sites')
-    if (dead > 0) lines.push(`${dead} of them accept no payment until USDC is on.`)
-    lines.push('1. Create a new connect link: POST /v1/client/payee/evm/connect, with your account key.')
-    lines.push('2. Open it, connect the same wallet, keep "Turn USDC back on" ticked and sign.')
+    if (dead > 0) lines.push(deadSentence(paused, dead))
+    if (!result.usdc_blocked && paused > skipped) {
+      lines.push('1. Create a new connect link: POST /v1/client/payee/evm/connect, with your account key.')
+      lines.push('2. Open it, connect the same wallet, keep "Turn USDC back on" ticked and sign.')
+    }
     blocks.push({ kind: 'warning', title: `USDC is off on ${sitesPhrase(paused)}`, lines })
   }
   if (result.usdc_blocked === 'payee_flagged') {

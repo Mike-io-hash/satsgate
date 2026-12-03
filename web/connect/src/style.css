@@ -182,10 +182,10 @@ button:disabled {
 }
 
 .usdc-card {
-  border: 1px solid #c5ced0;
-  border-radius: 10px;
-  padding: 12px 14px;
-  margin: 12px 0;
+  border: 2px solid #0b7a5c;
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin: 16px 0;
   background: #fff;
 }
 
@@ -196,10 +196,13 @@ button:disabled {
 .usdc-card .check {
   min-height: 2.75rem;
   align-items: center;
+  font-weight: 700;
 }
 
 .usdc-card .helper {
-  margin: 0;
+  color: #5b6a6c;
+  font-size: 13.5px;
+  margin: 2px 0 0 calc(1.25rem + 0.7rem);
 }
 
 .actions {

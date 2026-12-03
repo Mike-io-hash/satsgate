@@ -6,6 +6,7 @@ import { getAddress } from 'ethers'
 
 import { ApiError, getConfig, getEmailPreview, getSession, postAlertEmail, postChallenge, postEmailConfirm, postVerify } from './api.js'
 import { formatAddressBlocks } from './address.js'
+import { cardView } from './card-view.js'
 import { confirmView, renderConfirmScreen } from './confirm-email.js'
 import {
   BASE_USDC_URL,
@@ -22,12 +23,12 @@ import { continuePlan, emailMode } from './email-step.js'
 import { isUserRejection, phoneSignHint } from './errors.js'
 import { utf8ToHex } from './hex.js'
 import { isProjectId } from './project.js'
+import { successView } from './success-view.js'
 import { isEmailConfirmPath, takeConnectToken, takeEmailToken } from './token.js'
 import {
   challengeBody,
   initialResumeUsdc,
   reviewLine,
-  successBlocks,
   usdcCardModel,
   usdcCardShown,
 } from './usdc.js'
@@ -133,19 +134,14 @@ function currentNote() {
 
 function usdcCard() {
   const address = state.account && state.account.address
-  const model = usdcCardModel(state.info, address)
-  if (!model.shown) return null
-  const box = h('input', { type: 'checkbox', id: 'resume-usdc' })
-  box.checked = state.resumeUsdc
-  box.addEventListener('change', () => {
-    state.resumeUsdc = box.checked
+  return cardView({
+    h,
+    model: usdcCardModel(state.info, address),
+    checked: state.resumeUsdc,
+    onChange: (value) => {
+      state.resumeUsdc = value
+    },
   })
-  return h('div', { class: 'usdc-card', id: 'usdc-card' }, [
-    h('p', { class: 'title' }, [COPY.usdcCardTitle]),
-    h('p', {}, [model.text]),
-    h('label', { class: 'check' }, [box, h('span', {}, [model.label])]),
-    h('p', { class: 'helper' }, [COPY.usdcHelp]),
-  ])
 }
 
 function footer() {
@@ -353,31 +349,8 @@ function renderReview() {
   )
 }
 
-function successNode(block) {
-  if (block.kind === 'line') return h('p', {}, [block.text])
-  const nodes = []
-  if (block.title) nodes.push(h('span', { class: 'title' }, [block.title]))
-  for (const line of block.lines || []) nodes.push(h('span', { class: 'line' }, [line]))
-  return h('div', { class: block.kind === 'warning' ? 'warning' : 'note' }, nodes)
-}
-
 function renderSuccess() {
-  const address = state.result && state.result.payee_evm_address
-  const blocks = successBlocks(state.result).map((block) => {
-    if (block.lines && block.lines[0] === COPY.railsCleared) {
-      return h('p', { class: 'warning' }, [COPY.railsCleared])
-    }
-    return successNode(block)
-  })
-  shell(
-    h('section', {}, [
-      h('h2', {}, [COPY.verified]),
-      h('p', { class: 'addr verified' }, [blocks(address)]),
-      state.result && state.result.payee_evm_kind === 'contract' ? h('p', { class: 'hint' }, [COPY.contractWallet]) : null,
-      ...blocks,
-      h('p', {}, [COPY.closePage]),
-    ]),
-  )
+  shell(successView({ h, formatAddress: blocks, result: state.result }))
 }
 
 function renderMismatch() {

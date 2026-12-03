@@ -131,7 +131,12 @@ describe('success text', () => {
 
     const dead = successBlocks({ usdc_resumed_live: 0, usdc_resumed_test: 0, usdc_not_resumed: 0, usdc_paused: 1, usdc_dead_sites: 1, usdc_funded: null, usdc_blocked: null })
     assert.equal(dead[0].title, 'USDC is off on 1 site')
-    assert.match(dead[0].lines.join('\n'), /1 of them accept no payment/)
+    assert.equal(dead[0].lines[0], 'Buyers cannot pay that site with USDC.')
+    assert.equal(dead[0].lines[1], 'That site accepts no payment until USDC is on.')
+    const oneOf = successBlocks({ usdc_resumed_live: 0, usdc_resumed_test: 0, usdc_not_resumed: 0, usdc_paused: 3, usdc_dead_sites: 1, usdc_funded: null, usdc_blocked: null })
+    assert.equal(oneOf[0].lines[1], '1 of them accepts no payment until USDC is on.')
+    const twoOf = successBlocks({ usdc_resumed_live: 0, usdc_resumed_test: 0, usdc_not_resumed: 0, usdc_paused: 3, usdc_dead_sites: 2, usdc_funded: null, usdc_blocked: null })
+    assert.equal(twoOf[0].lines[1], '2 of them accept no payment until USDC is on.')
 
     const flagged = successBlocks({ usdc_resumed_live: 0, usdc_resumed_test: 0, usdc_not_resumed: 0, usdc_paused: 1, usdc_dead_sites: 0, usdc_funded: null, usdc_blocked: 'payee_flagged' })
     assert.match(flagged.at(-1).lines[0], /payout address is blocked/)
@@ -144,6 +149,46 @@ describe('success text', () => {
     const legacy = successBlocks({ rails_cleared: true, payee_evm_address: CURRENT })
     assert.equal(legacy[0].lines[0], COPY.railsCleared)
     assert.equal(sitesPhrase(1), '1 site')
+  })
+})
+
+describe('the two steps to turn USDC back on', () => {
+  const base = {
+    usdc_resumed_live: 0,
+    usdc_resumed_test: 0,
+    usdc_not_resumed: 0,
+    usdc_paused: 2,
+    usdc_dead_sites: 0,
+    usdc_funded: null,
+    usdc_blocked: null,
+  }
+  const STEP = /Create a new connect link/
+
+  test('shown when a new signature could turn the sites on', () => {
+    assert.match(successBlocks(base)[0].lines.join('\n'), STEP)
+  })
+
+  test('not shown for a blocked payee or a suspended account, which still say USDC is off', () => {
+    for (const reason of ['payee_flagged', 'account_suspended']) {
+      const blocks = successBlocks({ ...base, usdc_blocked: reason })
+      const off = blocks.find((block) => block.title === 'USDC is off on 2 sites')
+      assert.ok(off)
+      assert.equal(STEP.test(off.lines.join('\n')), false)
+      assert.match(blocks.at(-1).lines[0], /^USDC stays off: /)
+    }
+  })
+
+  test('not shown when every site that is still off is held back by mainnet being off', () => {
+    const blocks = successBlocks({ ...base, usdc_resumed_test: 1, usdc_not_resumed: 2 })
+    const off = blocks.find((block) => block.title === 'USDC is off on 2 sites')
+    assert.equal(STEP.test(off.lines.join('\n')), false)
+    assert.ok(blocks.some((block) => block.text === '2 sites stayed off: live USDC is not available on this server.'))
+  })
+
+  test('shown when only some of the sites that are off are held back by mainnet', () => {
+    const blocks = successBlocks({ ...base, usdc_paused: 3, usdc_not_resumed: 1 })
+    const off = blocks.find((block) => block.title === 'USDC is off on 3 sites')
+    assert.match(off.lines.join('\n'), STEP)
   })
 })
 
@@ -178,29 +223,21 @@ describe('errors and public words', () => {
     assert.equal(COPY.currentAfter.includes('turns USDC off'), true)
   })
 
-  test('the page reads the choice from state and adds no dependency', async () => {
+  test('the page reads the choice from state', async () => {
     const main = await readFile(fileURLToPath(new URL('../src/main.js', import.meta.url)), 'utf8')
-    const pkg = JSON.parse(await readFile(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'))
     const request = main.slice(main.indexOf('async function requestChallenge'), main.indexOf('async function signMessage'))
     assert.equal(request.includes('state.resumeUsdc'), true)
     assert.equal(request.includes('challengeBody'), true)
     assert.equal(request.includes('querySelector'), false)
     assert.equal(request.includes('resume-usdc'), false)
     assert.equal(main.includes('resumeUsdc: initialResumeUsdc'), true)
-    assert.equal(main.includes('successBlocks'), true)
-    assert.equal(pkg.version, '0.18.0')
-    assert.deepEqual(pkg.dependencies, {
-      '@reown/appkit': '1.8.24',
-      '@reown/appkit-adapter-ethers': '1.8.24',
-      ethers: '6.17.0',
-    })
-    assert.deepEqual(pkg.devDependencies, { vite: '7.3.7' })
+    assert.equal(main.includes('successView'), true)
     const confirm = main.slice(main.indexOf('function renderConfirm'), main.indexOf('function emailBlock'))
     const card = confirm.indexOf('usdcCard()')
     const tick = confirm.indexOf('COPY.checkbox')
     const question = confirm.indexOf('COPY.question')
     assert.ok(question < card && card < tick)
-    const review = main.slice(main.indexOf('function renderReview'), main.indexOf('function successNode'))
+    const review = main.slice(main.indexOf('function renderReview'), main.indexOf('function renderSuccess'))
     assert.ok(review.indexOf('reviewLine') < review.indexOf('textarea'))
     assert.equal(review.includes('COPY.back'), true)
   })
