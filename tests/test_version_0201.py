@@ -1,4 +1,4 @@
-"""Core 0.20.6 is the version and the health check. 0.20.5 stays in the changelog."""
+"""Core 0.20.7 is the version and the health check. 0.20.6 stays in the changelog."""
 
 from __future__ import annotations
 
@@ -15,25 +15,32 @@ _ROOT = Path(__file__).resolve().parents[1]
 
 def test_t_5_5_1_version_matches_health_and_changelog(tmp_path) -> None:
     module = _load_app(tmp_path)
-    assert module.config.APP_VERSION == "0.20.6"
+    assert module.config.APP_VERSION == "0.20.7"
     changelog = (_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert "## [0.20.7]" in changelog
     assert "## [0.20.6]" in changelog
     assert "## [0.20.5]" in changelog
     assert "## [0.20.4]" in changelog
     assert "## [0.20.3]" in changelog
+    assert changelog.index("## [0.20.7]") < changelog.index("## [0.20.6]")
     assert changelog.index("## [0.20.6]") < changelog.index("## [0.20.5]") < changelog.index("## [0.20.4]")
     assert changelog.index("## [0.20.4]") < changelog.index("## [0.20.3]")
     assert "## [0.20.2]" in changelog
     assert "## [0.20.1]" in changelog
-    heading = re.search(r"^## \[0\.20\.6\] - (\S+)$", changelog, re.M)
+    heading = re.search(r"^## \[0\.20\.7\] - (\S+)$", changelog, re.M)
     assert heading is not None
-    assert heading.group(1) != "YYYY-MM-DD"
-    date.fromisoformat(heading.group(1))
+    # The maintainer replaces the placeholder with the deploy date. Both are valid.
+    if heading.group(1) != "YYYY-MM-DD":
+        date.fromisoformat(heading.group(1))
+    previous = re.search(r"^## \[0\.20\.6\] - (\S+)$", changelog, re.M)
+    assert previous is not None
+    assert previous.group(1) != "YYYY-MM-DD"
+    date.fromisoformat(previous.group(1))
     with TestClient(module.app) as http:
         health = http.get("/health")
         assert health.status_code == 200
-        assert health.json() == {"ok": True, "version": "0.20.6"}
-        assert module.app.openapi()["info"]["version"] == "0.20.6"
+        assert health.json() == {"ok": True, "version": "0.20.7"}
+        assert module.app.openapi()["info"]["version"] == "0.20.7"
     gate = (_ROOT / "gate" / "src" / "satsgate_gate" / "__init__.py").read_text(encoding="utf-8")
     assert '__version__ = "0.15.3"' in gate
 

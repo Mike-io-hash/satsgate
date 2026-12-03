@@ -6,6 +6,7 @@ import { getAddress } from 'ethers'
 
 import { ApiError, getConfig, getEmailPreview, getSession, postAlertEmail, postChallenge, postEmailConfirm, postVerify } from './api.js'
 import { formatAddressBlocks } from './address.js'
+import { cardView } from './card-view.js'
 import { confirmView, renderConfirmScreen } from './confirm-email.js'
 import {
   BASE_USDC_URL,
@@ -22,7 +23,15 @@ import { continuePlan, emailMode } from './email-step.js'
 import { isUserRejection, phoneSignHint } from './errors.js'
 import { utf8ToHex } from './hex.js'
 import { isProjectId } from './project.js'
+import { successView } from './success-view.js'
 import { isEmailConfirmPath, takeConnectToken, takeEmailToken } from './token.js'
+import {
+  challengeBody,
+  initialResumeUsdc,
+  reviewLine,
+  usdcCardModel,
+  usdcCardShown,
+} from './usdc.js'
 
 const root = document.querySelector('#app')
 const state = {
@@ -34,6 +43,7 @@ const state = {
   providerType: '',
   challenge: null,
   checked: false,
+  resumeUsdc: initialResumeUsdc,
   error: '',
   result: null,
   busy: false,
@@ -113,13 +123,25 @@ function exchangeNote() {
 function currentNote() {
   const address = state.info && state.info.current_payee_evm_address
   if (!state.info || !state.info.current_payee_evm_verified || !address) return null
+  const connected = state.account && state.account.address
+  const withCard = Boolean(connected) && usdcCardShown(state.info, connected)
   return h('p', { class: 'current' }, [
     COPY.currentBefore,
     h('code', { class: 'addr' }, [blocks(address)]),
-    '. Connecting a ',
-    h('strong', {}, [COPY.different]),
-    ' address replaces it and turns USDC off on your sites until you turn it on again. Connecting the same address again changes nothing.',
+    withCard ? COPY.currentWithCardAfter : COPY.currentAfter,
   ])
+}
+
+function usdcCard() {
+  const address = state.account && state.account.address
+  return cardView({
+    h,
+    model: usdcCardModel(state.info, address),
+    checked: state.resumeUsdc,
+    onChange: (value) => {
+      state.resumeUsdc = value
+    },
+  })
 }
 
 function footer() {
@@ -226,6 +248,7 @@ function renderConfirm() {
       h('p', {}, [COPY.question]),
       h('p', { class: 'addr' }, [blocks(address)]),
       copy,
+      usdcCard(),
       h('label', { class: 'check' }, [box, h('span', {}, [COPY.checkbox])]),
       emailBlock(),
       errorLine(),
@@ -276,6 +299,9 @@ function emailBlock() {
 
 function renderReview() {
   const hint = phoneSignHint(navigator.userAgent, state.providerType)
+  const address = state.account && state.account.address
+  const model = usdcCardModel(state.info, address)
+  const extra = reviewLine(model, state.resumeUsdc)
   const message = h('textarea', { readonly: '', rows: '8' })
   message.value = state.challenge ? state.challenge.message : ''
   const sign = h(
@@ -284,6 +310,20 @@ function renderReview() {
     [COPY.sign],
   )
   sign.disabled = state.busy
+  const back = h(
+    'button',
+    {
+      type: 'button',
+      class: 'ghost',
+      click: () => {
+        state.view = 'confirm'
+        state.error = ''
+        render()
+      },
+    },
+    [COPY.back],
+  )
+  back.disabled = state.busy
   const again = h(
     'button',
     { type: 'button', class: 'ghost', click: () => requestChallenge() },
@@ -293,6 +333,7 @@ function renderReview() {
   shell(
     h('section', {}, [
       h('p', {}, [COPY.signing]),
+      extra ? h('p', { class: 'hint' }, [extra]) : null,
       message,
       hint ? h('p', { class: 'hint' }, [hint]) : null,
       state.checkingBase && state.busy ? h('p', { class: 'hint' }, [COPY.checking]) : null,
@@ -303,22 +344,13 @@ function renderReview() {
       state.error === ERROR_MESSAGES.smart_wallet_not_on_base
         ? h('button', { type: 'button', class: 'ghost', click: () => state.modal && state.modal.open() }, [COPY.otherWallet])
         : null,
-      sign,
+      h('div', { class: 'actions' }, [back, sign]),
     ]),
   )
 }
 
 function renderSuccess() {
-  const address = state.result && state.result.payee_evm_address
-  shell(
-    h('section', {}, [
-      h('h2', {}, [COPY.verified]),
-      h('p', { class: 'addr verified' }, [blocks(address)]),
-      state.result && state.result.payee_evm_kind === 'contract' ? h('p', { class: 'hint' }, [COPY.contractWallet]) : null,
-      state.result && state.result.rails_cleared ? h('p', { class: 'warning' }, [COPY.railsCleared]) : null,
-      h('p', {}, [COPY.closePage]),
-    ]),
-  )
+  shell(successView({ h, formatAddress: blocks, result: state.result }))
 }
 
 function renderMismatch() {
@@ -386,7 +418,11 @@ async function requestChallenge() {
   render()
   try {
     const address = checksum(state.account.address)
-    state.challenge = await postChallenge(state.token, address)
+    const choice = challengeBody({
+      shown: usdcCardShown(state.info, address),
+      resumeUsdc: state.resumeUsdc,
+    })
+    state.challenge = await postChallenge(state.token, address, choice)
     state.view = 'review'
     state.providerType = state.modal ? state.modal.getProviderType('eip155') || '' : ''
   } catch (error) {

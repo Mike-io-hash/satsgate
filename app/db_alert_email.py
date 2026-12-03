@@ -315,6 +315,11 @@ def queue_payout(
     via: str,
     rails_cleared: bool,
     now: int,
+    rails_resumed_live: int = 0,
+    rails_resumed_test: int = 0,
+    rails_paused: int = 0,
+    rails_dead: int = 0,
+    funded: bool | None = None,
 ):
     """Queue a payout alert inside the caller's transaction.
 
@@ -335,6 +340,11 @@ def queue_payout(
             at=now,
             via=via,
             rails_cleared=rails_cleared,
+            rails_resumed_live=rails_resumed_live,
+            rails_resumed_test=rails_resumed_test,
+            rails_paused=rails_paused,
+            rails_dead=rails_dead,
+            funded=funded,
         ),
         now,
         to_email=to_email or None,

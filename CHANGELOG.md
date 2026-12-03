@@ -63,6 +63,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When USDC is off, the next steps of a successful `init` include: to also accept USDC on Base, run `satsgate init` again with `--want-usdc`. If that run mints a connect link, the next step is to connect the wallet and run `satsgate init --want-usdc` again.
 - `init` saves the LUD-21 result in `.satsgate/last-check.json` for `satsgate status`.
 
+## [0.20.7] - 2026-12-03
+
+Core 0.20.7. No package is released. The hosted gate stays 0.15.3.
+
+### Added
+- On `/connect`, a merchant can turn USDC back on in the same signature that sets a payout address. Core resumes USDC only when the signed text contains the action line, and only for sites an address change switched off (`sites.x402_paused_at`).
+- `GET /v1/connect/evm` adds `usdc_sites_on` and `usdc_sites_paused`. Both are counts. The response has no site names.
+- Owner site views (`GET /v1/sites/mine`, `GET /v1/sites/{slug}`) add `x402_paused`. The public directory does not.
+- `POST /v1/connect/evm/verify` adds `usdc_resumed_live`, `usdc_resumed_test`, `usdc_not_resumed`, `usdc_paused`, `usdc_dead_sites`, `usdc_funded` and `usdc_blocked`. The request body has no new field.
+- The `payee_evm_changed` webhook and email data add `rails_resumed`, `rails_resumed_live`, `rails_resumed_test`, `rails_paused`, `rails_dead` and `funded`. Every earlier field is unchanged.
+- Sites that an address change turned off before 0.20.7 carry no mark and are not turned back on by this. Turn them on with `PATCH /v1/sites/{slug}`.
+
+### Changed
+- The USDC payout alert says when USDC was turned back on, or that USDC is off and how to turn it back on from a new connect link. A change that leaves USDC as it was keeps the previous subject and text.
+- The connect page shows that choice on the confirm step, before the merchant signs. Signing is free and moves no funds.
+
 ## [0.20.6] - 2026-11-30
 
 Core 0.20.6. Gate 0.15.3, `satsgate-proxy`, `satsgate-mcp`, `satsgate-sdk`, and `satsgate` are unchanged.

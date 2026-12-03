@@ -1,6 +1,6 @@
 # Connect wallet
 
-This page is how a merchant proves an EVM address for USDC on Base. It connects a browser extension (EIP-6963 / injected) or a mobile wallet (WalletConnect QR on a computer, deep links on a phone) and asks for one `personal_sign`. It does not send a transaction, ask for a seed phrase, or see the account API key.
+This page is how a merchant proves an EVM address for USDC on Base. It connects a browser extension (EIP-6963 / injected) or a mobile wallet (WalletConnect QR on a computer, deep links on a phone) and asks for one `personal_sign`. It does not send a transaction, ask for a seed phrase, or see the account API key. When USDC would be turned off, or is already off from an earlier address change, the confirm step shows a ticked box; the signed text then includes one extra line that asks Satsgate to turn USDC back on. Signing is free and moves no funds.
 
 The link is created with the account key:
 
