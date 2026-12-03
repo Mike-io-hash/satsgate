@@ -51,6 +51,8 @@ A hosted site that takes USDC starts in test mode. Try on Base Sepolia with your
 
 To set the USDC address, create a one-time link with `POST /v1/client/payee/evm/connect` (the account key) and open it in a browser. The page connects a wallet you already use and asks for one signature. It does not ask for the account key, a seed phrase, or a private key. USDC is on Base only. A Safe on Base and a Coinbase Smart Wallet work on that page. The manual challenge and verify calls still work, including a smart-wallet signature.
 
+A different address turns USDC off on the sites that had it on. On the confirm step, "Turn USDC back on" is ticked when there is something to turn on. Leave it ticked and the same signature turns those sites back on. Untick it and USDC stays off. The alert email says which of those happened: turned back on, turned off with the two steps to open a new link, or left as it was. Signing is free and moves no funds.
+
 Add an alert email (recommended) on the connect page or with `PUT /v1/client/alert-email`, and confirm it from your inbox. You'll get an email whenever a payout address changes. Remove it with `DELETE /v1/client/alert-email`. The address is optional. Satsgate does not use it for marketing.
 
 ## Rotate the account key

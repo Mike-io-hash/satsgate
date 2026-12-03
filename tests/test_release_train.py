@@ -77,11 +77,15 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     assert "`satsgate` 0.2.1" in previous
     assert "`satsgate` 0.2.0" not in previous
     assert "## [" not in previous
-    package = older.split("## [0.20.6] - ", 1)
+    package = older.split("## [0.20.7] - ", 1)
     assert len(package) == 2
     assert "`satsgate` 0.2.0" in package[0]
     assert "## [" not in package[0]
-    core = "## [0.20.6] - " + package[1]
+    pending = "## [0.20.7] - " + package[1]
+    assert pending.split("\n", 1)[0] == "## [0.20.7] - YYYY-MM-DD"
+    body, after_pending = pending.split("## [0.20.6] - ", 1)
+    assert "## [" not in body.split("\n", 1)[1]
+    core = "## [0.20.6] - " + after_pending
     core_heading = core.split("\n", 1)[0]
     dated = re.fullmatch(r"## \[0\.20\.6\] - (\d{4}-\d{2}-\d{2})", core_heading)
     assert dated is not None

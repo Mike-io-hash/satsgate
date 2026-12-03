@@ -1,8 +1,9 @@
 """Public text guard: style, placeholders, internal names.
 
 T-DM.1 through T-DM.9. ``tests/fixtures/openapi-0.20.3.json`` is the historical
-production snapshot of core 0.20.3. The OpenAPI test pins the exact 0.20.6
-delta against that snapshot: ``info.version`` and the two route descriptions.
+production snapshot of core 0.20.3. The OpenAPI test pins the exact 0.20.7
+delta against that snapshot: ``info.version``, the two route descriptions, and
+the connect challenge body.
 An unknown core version fails instead of skipping.
 """
 
@@ -783,7 +784,7 @@ def _app_version() -> str:
     return re.search(r'^APP_VERSION = "([^"]+)"', text, re.M).group(1)
 
 
-_CORE_VERSION = "0.20.6"
+_CORE_VERSION = "0.20.7"
 _VERSION_REFRESH = "core version changed: refresh the OpenAPI snapshot and its expected delta"
 _OPENAPI_SHA256 = "f93c71e3b43da7f9fe3acaabefeaa3ce559c09e7cb998713518f84fdc1f4ff8b"
 _FORECAST_OLD = "Pace of recent paid unlocks, in milisatoshis. Never names a pack."
@@ -799,7 +800,7 @@ _TOPUP_NEW = (
     "key cannot top up. The credited millisatoshis include the per-top-up bonus."
 )
 _OPENAPI_DELTA = (
-    (("info", "version"), "0.20.3", "0.20.6"),
+    (("info", "version"), "0.20.3", "0.20.7"),
     (("paths", "/v1/usage/forecast", "get", "description"), _FORECAST_OLD, _FORECAST_NEW),
     (("paths", "/v1/topup/lightning", "post", "description"), _TOPUP_OLD, _TOPUP_NEW),
 )
@@ -841,8 +842,36 @@ def test_t_m1_2_openapi_delta_is_exact(tmp_path: Path) -> None:
     for path, old, new in _OPENAPI_DELTA:
         assert _at(fixture, path) == old, path
         _put(expected, path, new)
+    _apply_connect_resume_schema(expected)
     live = _load_production_openapi(tmp_path / "openapi.sqlite3")
     assert _canonical(live) == _canonical(expected)
+
+
+def _apply_connect_resume_schema(document: dict) -> None:
+    """0.20.7 adds one optional boolean on the connect challenge only."""
+    schemas = document["components"]["schemas"]
+    schemas["EvmConnectChallengeIn"] = {
+        "properties": {
+            "address": {
+                "maxLength": 42,
+                "minLength": 42,
+                "title": "Address",
+                "type": "string",
+            },
+            "resume_usdc": {
+                "default": False,
+                "title": "Resume Usdc",
+                "type": "boolean",
+            },
+        },
+        "required": ["address"],
+        "title": "EvmConnectChallengeIn",
+        "type": "object",
+    }
+    path = document["paths"]["/v1/connect/evm/challenge"]["post"]
+    path["requestBody"]["content"]["application/json"]["schema"] = {
+        "$ref": "#/components/schemas/EvmConnectChallengeIn",
+    }
 
 
 def test_t_m1_4_spelling_scan() -> None:
