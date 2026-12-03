@@ -29,7 +29,9 @@ def test_t_5_5_1_version_matches_health_and_changelog(tmp_path) -> None:
     assert "## [0.20.1]" in changelog
     heading = re.search(r"^## \[0\.20\.7\] - (\S+)$", changelog, re.M)
     assert heading is not None
-    assert heading.group(1) == "YYYY-MM-DD"
+    # The maintainer replaces the placeholder with the deploy date. Both are valid.
+    if heading.group(1) != "YYYY-MM-DD":
+        date.fromisoformat(heading.group(1))
     previous = re.search(r"^## \[0\.20\.6\] - (\S+)$", changelog, re.M)
     assert previous is not None
     assert previous.group(1) != "YYYY-MM-DD"

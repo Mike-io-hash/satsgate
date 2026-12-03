@@ -82,7 +82,10 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     assert "`satsgate` 0.2.0" in package[0]
     assert "## [" not in package[0]
     pending = "## [0.20.7] - " + package[1]
-    assert pending.split("\n", 1)[0] == "## [0.20.7] - YYYY-MM-DD"
+    pending_date = re.fullmatch(r"## \[0\.20\.7\] - (YYYY-MM-DD|\d{4}-\d{2}-\d{2})", pending.split("\n", 1)[0])
+    assert pending_date is not None
+    if pending_date.group(1) != "YYYY-MM-DD":
+        date.fromisoformat(pending_date.group(1))
     body, after_pending = pending.split("## [0.20.6] - ", 1)
     assert "## [" not in body.split("\n", 1)[1]
     core = "## [0.20.6] - " + after_pending
