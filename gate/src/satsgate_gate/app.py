@@ -173,6 +173,14 @@ def _with_abuse_contact(body: dict[str, object], status: int, settings: Settings
     return body
 
 
+BUYER_REGION_MESSAGE = "Not available in your region."
+
+
+def _region_refused() -> JSONResponse:
+    """Neutral answer when the core refuses the buyer's region (or a Tor exit)."""
+    return _json(451, "region_unavailable", detail=BUYER_REGION_MESSAGE)
+
+
 def _failure(result: CoreResult, settings: Settings) -> JSONResponse:
     if result.action == "missing":
         return _json(404, "not_found")
@@ -354,6 +362,7 @@ async def handle(request: Request) -> Response:
             method=method,
             payment_signature=payment_signature,
             requested_path=route_path,
+            buyer_ip=buyer_ip,
         )
     elif authorization is not None:
         paid = await request_lightning_receipt(
@@ -364,10 +373,13 @@ async def handle(request: Request) -> Response:
             method=method,
             authorization=authorization,
             requested_path=route_path,
+            buyer_ip=buyer_ip,
         )
     if paid is not None:
         if paid.action == "receipt":
             return _receipt_response(paid, site, route_path, head=method == "HEAD")
+        if paid.action == "region":
+            return _head_if_402(_region_refused(), head=method == "HEAD")
         if paid.action == "missing":
             request.app.state.cache.drop(slug)
         return _head_if_402(_failure(paid, settings), head=method == "HEAD")
@@ -378,6 +390,8 @@ async def handle(request: Request) -> Response:
         return _json(404, "not_found")
     if challenge.action == "limited":
         return _failure(challenge, settings)
+    if challenge.action == "region":
+        return _region_refused()
     if challenge.action != "challenge":
         return _json(502, "paywall_unavailable")
     response = _challenge_response(challenge, None, site, route_path, settings)

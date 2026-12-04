@@ -97,6 +97,8 @@ print(sg.ledger(limit=50))
 
 `paywall_challenge(..., buyer_ip="203.0.113.10")` sends `X-Satsgate-Buyer-Ip`. The server applies per-buyer challenge limits and may reuse a pending invoice only when the TCP peer is a trusted proxy. `buyer_ip_accepted` on the result says whether it did. `reused` is true when the response is an invoice that buyer already has.
 
+Pass the end buyer's address on every call: `paywall_challenge`, `paywall_verify` and `poll_paywall` all take `buyer_ip=`. When the server sets a country list (api.satsgate.org does), that address is also screened against it and against known Tor exits, only to refuse. A refusal is HTTP 451 `buyer_region_unavailable`; show the buyer only "Not available in your region." HTTP 451 `region_unavailable` means your own server's address was refused; `str(error)` carries the next step. No address means nothing is screened.
+
 ## Usage policy
 
 `paywall_challenge(..., max_uses=1)` or `access_seconds=3600` records what that payment buys. Pass `consume=True` to `paywall_verify` or `poll_paywall` on every buyer request. Each call takes one use, including a retry. The server returns `uses_remaining` and `access_until`. HTTP 401 `token_used_up` or `token_expired` means create a new challenge. The SDK does not cache a challenge that has a policy.

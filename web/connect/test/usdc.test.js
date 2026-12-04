@@ -250,3 +250,11 @@ describe('errors and public words', () => {
     assert.equal(review.includes('COPY.back'), true)
   })
 })
+
+test('a refused region shows the next step, not a generic error', () => {
+  assert.equal(
+    ERROR_MESSAGES.region_unavailable,
+    "Requests from this region or from Tor aren't accepted. Nothing changed. See https://satsgate.org/terms",
+  )
+  assert.equal(/sanction|cuba|iran|korea/i.test(ERROR_MESSAGES.region_unavailable), false)
+})

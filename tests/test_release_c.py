@@ -94,12 +94,12 @@ def test_t_c_1_4_versions_match() -> None:
     projects = {path: project for path, project in _projects()}
     assert projects[ROOT / "cli" / "pyproject.toml"]["version"] == "0.5.1"
     assert '__version__ = "0.5.1"' in _text(ROOT / "cli" / "src" / "satsgate" / "__init__.py")
-    assert projects[ROOT / "sdk" / "python" / "pyproject.toml"]["version"] == "0.10.1"
-    assert '__version__ = "0.10.1"' in _text(ROOT / "sdk" / "python" / "src" / "satsgate_sdk" / "__init__.py")
-    assert projects[ROOT / "proxy" / "pyproject.toml"]["version"] == "0.17.0"
-    assert '__version__ = "0.17.0"' in _text(ROOT / "proxy" / "src" / "satsgate_proxy" / "__init__.py")
-    assert 'APP_VERSION = "0.20.9"' in _text(ROOT / "app" / "config.py")
-    assert '__version__ = "0.15.4"' in _text(ROOT / "gate" / "src" / "satsgate_gate" / "__init__.py")
+    assert projects[ROOT / "sdk" / "python" / "pyproject.toml"]["version"] == "0.10.2"
+    assert '__version__ = "0.10.2"' in _text(ROOT / "sdk" / "python" / "src" / "satsgate_sdk" / "__init__.py")
+    assert projects[ROOT / "proxy" / "pyproject.toml"]["version"] == "0.17.1"
+    assert '__version__ = "0.17.1"' in _text(ROOT / "proxy" / "src" / "satsgate_proxy" / "__init__.py")
+    assert 'APP_VERSION = "0.20.10"' in _text(ROOT / "app" / "config.py")
+    assert '__version__ = "0.15.5"' in _text(ROOT / "gate" / "src" / "satsgate_gate" / "__init__.py")
     assert projects[ROOT / "mcp" / "pyproject.toml"]["version"] == "0.15.0"
     assert '__version__ = "0.15.0"' in _text(ROOT / "mcp" / "src" / "satsgate_mcp" / "__init__.py")
 
@@ -135,8 +135,8 @@ def test_t_c_1_6_installed_script_and_module_print_the_version(tmp_path: Path) -
     from satsgate_sdk import __version__ as sdk_version
 
     assert satsgate.__version__ == "0.5.1"
-    assert sdk_version == "0.10.1"
-    assert proxy_version == "0.17.0"
+    assert sdk_version == "0.10.2"
+    assert proxy_version == "0.17.1"
     if shutil.which("python3") is None:
         pytest.skip("cannot create a venv: python3 is not on PATH")
     wheels = tmp_path / "wheels"
@@ -171,8 +171,8 @@ def test_t_c_1_6_installed_script_and_module_print_the_version(tmp_path: Path) -
     assert command.returncode == 0, command.stderr
     assert module.stdout == command.stdout
     assert module.stdout.startswith("satsgate 0.5.1\n")
-    assert "satsgate-sdk 0.10.1\n" in module.stdout
-    assert "satsgate-proxy 0.17.0\n" in module.stdout
+    assert "satsgate-sdk 0.10.2\n" in module.stdout
+    assert "satsgate-proxy 0.17.1\n" in module.stdout
 
 
 def test_t_d_7_1_pip_install_failure_is_a_failure(tmp_path: Path) -> None:

@@ -50,11 +50,16 @@
 	# Hosted api.satsgate.org ignores X-Satsgate-Buyer-Ip unless the proxy's
 	# egress IP is in SATSGATE_TRUSTED_PROXIES. The gate container is a
 	# trusted peer on the docker network only. It is not this public host.
+	# A self-hosted proxy, protect() or the SDK reports the end buyer in
+	# X-Satsgate-Buyer-Ip. Copy it to X-Satsgate-Reported-Buyer-Ip before the
+	# original is dropped. Core uses the reported address only to refuse a
+	# blocked region or a Tor exit; it never sets buyer limits from it.
 	handle {
 		reverse_proxy satsgate:8000 {
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Forwarded-Proto {scheme}
 			header_up X-Real-IP {remote_host}
+			header_up X-Satsgate-Reported-Buyer-Ip {http.request.header.X-Satsgate-Buyer-Ip}
 			header_up -X-Satsgate-Buyer-Ip
 		}
 	}
@@ -98,6 +103,7 @@ gate.satsgate.org {
 			header_up X-Forwarded-Proto {scheme}
 			header_up X-Real-IP {remote_host}
 			header_up -X-Satsgate-Buyer-Ip
+			header_up -X-Satsgate-Reported-Buyer-Ip
 		}
 	}
 

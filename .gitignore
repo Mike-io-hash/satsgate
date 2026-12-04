@@ -10,3 +10,4 @@ __pycache__/
 *.egg-info/
 data/geoip/*.mmdb
 data/ofac/*.txt
+data/tor/*.txt

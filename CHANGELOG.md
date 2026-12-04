@@ -9,6 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-04
 
+`satsgate-sdk` 0.10.2, `satsgate-proxy` 0.17.1, and the connect page 0.18.2. Core 0.20.10 and the hosted gate 0.15.5 go with them. `satsgate` 0.5.1 and `satsgate-mcp` 0.15.0 are unchanged; a fresh `satsgate init` picks up the new proxy and SDK within its existing ranges.
+
+### Changed
+- `satsgate-proxy` sends the buyer address (`X-Satsgate-Buyer-Ip`) on every core paywall call: challenge, verify, status, charge, and x402 verify and settle. A buyer the core refuses by region gets HTTP 451 `region_unavailable` with "Not available in your region." A refusal aimed at the seller is logged with its next step and the buyer gets 502 `paywall_unavailable`.
+- `satsgate-sdk`: `paywall_verify` and `poll_paywall` take `buyer_ip`. A 451 `region_unavailable` keeps the core's next step in the error message.
+- The connect page shows "Requests from this region or from Tor aren't accepted. Nothing changed. See https://satsgate.org/terms" for `region_unavailable`.
+
+## [0.20.10] - 2026-12-04
+
+Core 0.20.10 and the hosted gate 0.15.5. No package is released with this entry; see the package release above.
+
+### Added
+- Region block. When `SATSGATE_GEOBLOCK_COUNTRIES` is set, requests from those countries or from a Tor exit are refused. Sellers get HTTP 451 `region_unavailable` with "Requests from this region or from Tor aren't accepted. See https://satsgate.org/terms" (or `SATSGATE_TERMS_URL` when set) on signup, top-ups, payout address changes (Lightning and USDC, connect page included), site and route changes, origin checks, and paywall calls. Buyers get HTTP 451 `buyer_region_unavailable` with "Not available in your region." on 402 challenges and payment checks, Lightning and USDC, in test mode too. The hosted gate answers 451 `region_unavailable` with the same text.
+- Tor exits come from the Tor Project bulk exit list. `scripts/tor_exit_update.py` downloads it, checks it, and replaces the file atomically; it keeps the old file on any error. VPNs are not blocked.
+- A refusal stops only that action. It never pauses or marks the account. Reads, deletions, key and secret rotation, and webhook and alert settings stay open so a seller can wind down.
+- `region_block_events` records each refusal with a keyed hash of the shortened address, never the address. Repeats within 10 minutes are recorded once. Rows older than 90 days are removed.
+- `GET /v1/admin/compliance` adds `geoip_built_at`, `geoip_age_days`, `geoip_stale`, `tor_exits` (`ok`, `stale`, `missing`, or `off`), `tor_exits_count`, `tor_exits_age_hours`, `region_blocks_24h`, and `region_blocked_accounts_24h`.
+- New settings: `SATSGATE_TOR_EXITS_FILE`, `SATSGATE_TOR_BLOCK`, `SATSGATE_TOR_EXITS_MAX_AGE_HOURS`, `SATSGATE_GEOIP_MAX_AGE_DAYS`.
+
+### Changed
+- With the country list set, an unreadable GeoIP database answers 503 `geoblock_unavailable` at every screened call, 402s included. A missing Tor list lets requests through and shows in compliance. A stale list is still used.
+- The credit quote refusal now uses the seller text above instead of "Credit purchases are not available from this region." The error code is unchanged.
+- The core reads a buyer address sent by an untrusted peer, and the new `X-Satsgate-Reported-Buyer-Ip` header, only to refuse. Buyer limits and `buyer_ip_accepted` are unchanged. The bundled Caddyfile copies a self-hosted `X-Satsgate-Buyer-Ip` into that header and still strips the original.
+- The hosted gate sends the buyer address on receipt requests as well as on challenges.
+
+## [Package release] - 2026-12-04
+
 `satsgate` 0.5.1 and the connect page 0.18.1. Core 0.20.9 goes with them. `satsgate-sdk` 0.10.1, `satsgate-proxy` 0.17.0, `satsgate-mcp` 0.15.0, and the hosted gate 0.15.4 are unchanged.
 
 ### Changed

@@ -172,9 +172,16 @@ def _json_body(response: httpx.Response) -> dict:
     return data
 
 
+_REGION_CODES = frozenset({"region_unavailable", "buyer_region_unavailable"})
+
+
 def _fail(response: httpx.Response, data: dict) -> None:
     code = data.get("error")
     detail = code if isinstance(code, str) else "error"
+    text = data.get("detail")
+    if code in _REGION_CODES and isinstance(text, str) and text and len(text) <= 300:
+        # The region block says why and what to do; keep that in the message.
+        detail = f"{code}: {text}"
     raise SatsgateError(
         f"request failed ({response.status_code}): {detail}",
         status_code=response.status_code,
@@ -486,6 +493,7 @@ class SatsgateClient:
         cost_credits: int = 1,
         use_cache: bool = True,
         consume: bool = False,
+        buyer_ip: str | None = None,
     ) -> VerifyResult:
         """Verify payment and spend credits.
 
@@ -498,6 +506,9 @@ class SatsgateClient:
         take one use. consume=True also skips the cache.
         The server, not this client, decides whether a macaroon whose `exp` has passed
         can still be unlocked inside the invoice claim window.
+        Pass `buyer_ip` (the end buyer's address) like on `paywall_challenge`. With a
+        country list set on the server, a refused region or Tor exit is HTTP 451
+        `buyer_region_unavailable`. Show the buyer only "Not available in your region."
         """
 
         if not expected_resource or not str(expected_resource).strip():
@@ -533,13 +544,16 @@ class SatsgateClient:
                     valid_until=cached_until,
                 )
 
+        headers = {
+            **self._headers(),
+            "Content-Type": "application/json",
+            "Authorization": authorization_header,
+        }
+        if buyer_ip is not None:
+            headers["X-Satsgate-Buyer-Ip"] = str(buyer_ip)
         r = self._http.post(
             f"{self.base_url}/v1/paywall/verify",
-            headers={
-                **self._headers(),
-                "Content-Type": "application/json",
-                "Authorization": authorization_header,
-            },
+            headers=headers,
             json={
                 "expected_resource": expected_resource,
                 "cost_credits": int(cost_credits),
@@ -634,6 +648,7 @@ class SatsgateClient:
         consume: bool = False,
         interval_seconds: float = 2.0,
         timeout_seconds: float = 180.0,
+        buyer_ip: str | None = None,
     ) -> VerifyResult:
         """Poll a paywall challenge until the stored LUD-21 URL reports it settled.
 
@@ -648,7 +663,11 @@ class SatsgateClient:
         def _send():
             return self._http.get(
                 f"{self.base_url}/v1/paywall/status/{payment_hash}",
-                headers={**self._headers(), "Authorization": f"L402 {macaroon}"},
+                headers={
+                    **self._headers(),
+                    "Authorization": f"L402 {macaroon}",
+                    **({"X-Satsgate-Buyer-Ip": str(buyer_ip)} if buyer_ip is not None else {}),
+                },
                 params={
                     "expected_resource": expected_resource,
                     "cost_credits": int(cost_credits),
