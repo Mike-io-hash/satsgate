@@ -498,16 +498,29 @@ def test_t_b_1_6_live_caddy_serves_terms(tmp_path: Path) -> None:
         assert '<link rel="canonical" href="https://satsgate.org/terms/2026-11-13">' in dated_text
         assert "https://satsgate.org/terms" in dated_text
 
-        fresh_status, fresh_headers, fresh_body = _get(port, "/terms/2026-11-27")
-        fresh_slash_status, _, fresh_slash_body = _get(port, "/terms/2026-11-27/")
+        fresh_status, fresh_headers, fresh_body = _get(port, f"/terms/{CURRENT_DATE}")
+        fresh_slash_status, _, fresh_slash_body = _get(port, f"/terms/{CURRENT_DATE}/")
         assert fresh_status == 200
         assert fresh_slash_status == 200
         assert fresh_body == fresh_slash_body
         fresh_text = fresh_body.decode("utf-8")
         _assert_current(fresh_text)
         _assert_security_headers(fresh_headers, cache="public, max-age=31536000")
-        assert '<link rel="canonical" href="https://satsgate.org/terms/2026-11-27">' in fresh_text
+        assert f'<link rel="canonical" href="https://satsgate.org/terms/{CURRENT_DATE}">' in fresh_text
         assert _current_body(fresh_text) == current_text
+
+        # The previous version stays frozen and reachable at its own date.
+        prev_status, prev_headers, prev_body = _get(port, "/terms/2026-11-27")
+        prev_slash_status, _, prev_slash_body = _get(port, "/terms/2026-11-27/")
+        assert prev_status == 200
+        assert prev_slash_status == 200
+        assert prev_body == prev_slash_body
+        prev_text = prev_body.decode("utf-8")
+        assert "Effective date: 2026-11-27." in prev_text
+        assert f"Effective date: {CURRENT_DATE}." not in prev_text
+        _assert_security_headers(prev_headers, cache="public, max-age=31536000")
+        assert '<link rel="canonical" href="https://satsgate.org/terms/2026-11-27">' in prev_text
+        assert prev_body != current_body
 
         # T-C.9.1: a dated 404 must not keep the year-long cache.
         future_status, future_headers, _future_body = _get(port, "/terms/2099-01-01")
