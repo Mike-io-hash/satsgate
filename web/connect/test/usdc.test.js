@@ -174,7 +174,7 @@ describe('the two steps to turn USDC back on', () => {
       const off = blocks.find((block) => block.title === 'USDC is off on 2 sites')
       assert.ok(off)
       assert.equal(STEP.test(off.lines.join('\n')), false)
-      assert.match(blocks.at(-1).lines[0], /^USDC stays off: /)
+      assert.match(blocks.at(-1).lines[0], /^(USDC stays off: |Paid service is paused for this account)/)
     }
   })
 
@@ -199,6 +199,13 @@ describe('errors and public words', () => {
     assert.match(ERROR_MESSAGES.connect_link_invalid, /using your account key\.$/)
   })
 
+  test('a listed address at connect uses the paused seller message', () => {
+    assert.equal(ERROR_MESSAGES.paid_service_paused, COPY.blockedBefore)
+    assert.match(ERROR_MESSAGES.paid_service_paused, /Paid service is paused/)
+    assert.match(ERROR_MESSAGES.paid_service_paused, /SUPPORT\.md/)
+    assert.equal(/sanction/i.test(ERROR_MESSAGES.paid_service_paused), false)
+  })
+
   test('new strings are present and free of banned words', () => {
     const blob = [
       COPY.currentWithCardAfter,
@@ -206,6 +213,7 @@ describe('errors and public words', () => {
       COPY.usdcHelp,
       COPY.back,
       ERROR_MESSAGES.payee_not_allowed,
+      ERROR_MESSAGES.paid_service_paused,
       ERROR_MESSAGES.connect_link_invalid,
       JSON.stringify(successBlocks({
         usdc_resumed_live: 1,

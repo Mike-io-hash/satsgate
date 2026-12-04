@@ -253,9 +253,16 @@ def internal_challenge(
         return _not_found()
     from . import db_x402
     from . import main as core
+    from . import payee_flags
     from . import x402
     from . import x402_service
 
+    if payee_flags.paid_service_paused(client.id):
+        return JSONResponse(
+            status_code=503,
+            content={"ok": False, "error": payee_flags.BUYER_PAUSED_ERROR},
+            headers=_NO_STORE,
+        )
     plan = x402_service.quote_plan(site, route)
     test_mode = str(site.get("x402_mode") or "") == "test"
     if not test_mode and plan.get("price_currency") == "usd":
@@ -659,6 +666,14 @@ def internal_receipt(body: GateReceiptIn, request: Request):
 
     if core_db.client_is_suspended(config.DB_PATH, client_id=client.id):
         return JSONResponse(status_code=403, content={"ok": False, "error": "account_suspended"}, headers=_NO_STORE)
+    from . import payee_flags
+
+    if payee_flags.paid_service_paused(client.id):
+        return JSONResponse(
+            status_code=503,
+            content={"ok": False, "error": payee_flags.BUYER_PAUSED_ERROR},
+            headers=_NO_STORE,
+        )
     if not bool(int(site.get("rail_lightning", 1))):
         return JSONResponse(status_code=400, content={"ok": False, "error": "rail_unavailable"}, headers=_NO_STORE)
     try:
@@ -891,7 +906,6 @@ def internal_x402_receipt(body: X402ReceiptIn, request: Request):
         return _not_found()
     from . import db as core_db
     from . import db_receipts
-    from . import db_x402
     from . import x402
     from . import x402_service
     from .gate_receipts import ReceiptIssueError, public_body
@@ -899,8 +913,14 @@ def internal_x402_receipt(body: X402ReceiptIn, request: Request):
 
     if core_db.client_is_suspended(config.DB_PATH, client_id=client.id):
         return JSONResponse(status_code=403, content={"ok": False, "error": "account_suspended"}, headers=_NO_STORE)
-    if db_x402.payee_is_flagged(config.DB_PATH, client_id=client.id):
-        return JSONResponse(status_code=403, content={"ok": False, "error": "payee_not_allowed"}, headers=_NO_STORE)
+    from . import payee_flags
+
+    if payee_flags.paid_service_paused(client.id):
+        return JSONResponse(
+            status_code=503,
+            content={"ok": False, "error": payee_flags.BUYER_PAUSED_ERROR},
+            headers=_NO_STORE,
+        )
     if not bool(int(site.get("rail_x402", 0))):
         return JSONResponse(status_code=400, content={"ok": False, "error": "rail_unavailable"}, headers=_NO_STORE)
     resource = gate_resource(slug, path)

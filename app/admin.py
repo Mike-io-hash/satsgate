@@ -127,6 +127,10 @@ def v1_admin_compliance(x_admin_token: str | None = Header(default=None, alias="
     body = {"ok": True, "version": config.APP_VERSION}
     body.update(ofac_status())
     body.update(geoblock_status())
+    from . import payee_flags
+
+    # For monitoring: accounts whose paid service is paused by the payout-address mark.
+    body["payee_flagged_accounts"] = payee_flags.flagged_count()
     return body
 
 
@@ -205,3 +209,93 @@ def v1_admin_unsuspend(
     if not db.unsuspend_client(config.DB_PATH, client_id=int(client_id)):
         return JSONResponse(status_code=404, content={"ok": False, "error": "client_not_found"})
     return {"ok": True, "client_id": int(client_id), "suspended": False}
+
+
+_STILL_LISTED_HINT = (
+    "A recorded flagging address of this account is on the local OFAC list. Nothing changed. "
+    "It can be cleared after every recorded flagging address has left the list."
+)
+_ORIGIN_UNKNOWN_HINT = (
+    "No flagging address is recorded for this account, so it cannot be checked against the local "
+    "OFAC list. Nothing changed."
+)
+_LIST_UNAVAILABLE_HINT = (
+    "The local OFAC list is missing or unreadable, so this address cannot be checked. Nothing changed. "
+    "Restore the list file (GET /v1/admin/compliance shows ofac_list) and try again."
+)
+
+
+class PayeeFlagReasonIn(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=200)
+
+
+@router.get("/v1/admin/payee-flags")
+def v1_admin_payee_flags(x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+    """Flagged accounts, blocked payout addresses, and the last 100 audit events.
+
+    Addresses are shortened. No full address is returned.
+    """
+    err = _require_admin(x_admin_token)
+    if err:
+        return err
+    from . import payee_flags
+
+    return payee_flags.admin_list()
+
+
+@router.post("/v1/admin/clients/{client_id}/payee-flag/clear")
+def v1_admin_payee_flag_clear(
+    client_id: int,
+    body: PayeeFlagReasonIn,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+):
+    """Lift the account mark. Does not turn USDC on. A reason is required and audited."""
+    err = _require_admin(x_admin_token)
+    if err:
+        return err
+    from . import payee_flags
+
+    reason = body.reason.strip()
+    if not reason:
+        return JSONResponse(status_code=400, content={"ok": False, "error": "reason_required"})
+    result = payee_flags.admin_unflag(int(client_id), reason=reason)
+    if result == "not_found":
+        return JSONResponse(status_code=404, content={"ok": False, "error": "client_not_found"})
+    if result == "not_flagged":
+        return JSONResponse(status_code=409, content={"ok": False, "error": "not_flagged"})
+    if result == "address_still_listed":
+        return JSONResponse(status_code=409, content={"ok": False, "error": "address_still_listed", "hint": _STILL_LISTED_HINT})
+    if result == "list_unavailable":
+        return JSONResponse(status_code=503, content={"ok": False, "error": "ofac_list_unavailable", "hint": _LIST_UNAVAILABLE_HINT})
+    if result == "origin_unknown":
+        return JSONResponse(status_code=409, content={"ok": False, "error": "origin_address_unknown", "hint": _ORIGIN_UNKNOWN_HINT})
+    return {"ok": True, "client_id": int(client_id), "payee_flagged": False}
+
+
+@router.post("/v1/admin/payee-blocked-addresses/{blocked_id}/unblock")
+def v1_admin_payee_blocked_unblock(
+    blocked_id: int,
+    body: PayeeFlagReasonIn,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+):
+    """Let one blocked address be connected again for its account. Audited."""
+    err = _require_admin(x_admin_token)
+    if err:
+        return err
+    from . import payee_flags
+
+    reason = body.reason.strip()
+    if not reason:
+        return JSONResponse(status_code=400, content={"ok": False, "error": "reason_required"})
+    result = payee_flags.admin_unblock(int(blocked_id), reason=reason)
+    if result == "not_found":
+        return JSONResponse(status_code=404, content={"ok": False, "error": "blocked_address_not_found"})
+    if result == "already_unblocked":
+        return JSONResponse(status_code=409, content={"ok": False, "error": "already_unblocked"})
+    if result == "address_still_listed":
+        return JSONResponse(status_code=409, content={"ok": False, "error": "address_still_listed", "hint": _STILL_LISTED_HINT})
+    if result == "list_unavailable":
+        return JSONResponse(status_code=503, content={"ok": False, "error": "ofac_list_unavailable", "hint": _LIST_UNAVAILABLE_HINT})
+    if result == "origin_unknown":
+        return JSONResponse(status_code=409, content={"ok": False, "error": "origin_address_unknown", "hint": _ORIGIN_UNKNOWN_HINT})
+    return {"ok": True, "id": int(blocked_id), "unblocked": True}

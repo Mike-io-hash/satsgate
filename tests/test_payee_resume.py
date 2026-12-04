@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sqlite3
@@ -346,7 +347,9 @@ def test_live_site_waits_for_mainnet_and_a_later_connect_resumes_it(tmp_path, mo
 
 
 def test_flagged_suspended_and_unverified_resume_nothing_and_a_flag_sets_no_mark(tmp_path, monkeypatch):
-    module = _load_app(tmp_path)
+    ofac_file = tmp_path / "ofac.txt"
+    ofac_file.write_text("# empty\n", encoding="utf-8")
+    module = _load_app(tmp_path, SATSGATE_OFAC_EVM_FILE=str(ofac_file))
     _patch_dns(monkeypatch, module)
     owner = Account.create()
     other = Account.create()
@@ -370,8 +373,17 @@ def test_flagged_suspended_and_unverified_resume_nothing_and_a_flag_sets_no_mark
         kept = _rows("SELECT x402_paused_at, rail_x402 FROM sites WHERE slug = 'flagged'")[0]
         assert kept["x402_paused_at"] == marked
         assert kept["rail_x402"] == 0
+        # Keep a recorded flagging address on the list so the consult during
+        # verify does not lift the mark. Use the previous address, not the one
+        # being signed: a listed address is refused at challenge.
+        ofac_file.write_text(owner.address.lower() + "\n", encoding="utf-8")
+        os.utime(ofac_file, None)
+        importlib.import_module("app.ofac").refresh()
         _token, _challenge_body, blocked = _connect(http, key, other, resume=True)
         assert blocked.json()["usdc_blocked"] == "payee_flagged"
+        ofac_file.write_text("# empty\n", encoding="utf-8")
+        os.utime(ofac_file, None)
+        importlib.import_module("app.ofac").refresh()
         assert blocked.json()["usdc_resumed_test"] == 0
         assert _rows("SELECT rail_x402 FROM sites")[0]["rail_x402"] == 0
 

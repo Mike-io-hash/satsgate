@@ -26,6 +26,7 @@ from . import db_reports
 from . import db_sites
 from . import db_verify
 from . import db_x402
+from . import payee_flags
 from . import rates
 from . import x402 as x402_mod
 from . import ssrf
@@ -146,6 +147,17 @@ try:
     db.init_db(config.DB_PATH)
 except Exception as e:  # noqa: BLE001
     raise RuntimeError(f"Failed to initialize DB at {config.DB_PATH}: {e}") from e
+
+# One-time pass over accounts already flagged. Deferred (and retried on the
+# next start) while the local OFAC list is missing.
+try:
+    from . import payee_flags
+
+    _startup_pass = payee_flags.startup_pass()
+    if _startup_pass == "deferred":
+        logging.getLogger("satsgate.payee_flags").warning("payee_flag_startup_pass: deferred, ofac list missing")
+except Exception:  # noqa: BLE001
+    logging.getLogger("satsgate.payee_flags").warning("payee_flag_startup_pass: failed")
 
 # Rate limiters. Auth buckets are only for keys that exist. Unknown keys share the IP bucket.
 RL_ANON = RateLimiter(
@@ -610,6 +622,8 @@ def v1_client(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
         "payee_evm_address": evm["address"] if evm else None,
         "payee_evm_verified": bool(evm and evm["verified_at"]),
         "payee_evm_kind": evm["kind"] if evm else "eoa",
+        "payee_flagged": bool(evm and evm["flagged_at"]),
+        "payee_flag_next_step": payee_flags.SELLER_PAUSED_MESSAGE if evm and evm["flagged_at"] else None,
         "alert_email": alerts["alert_email"],
         "alert_email_status": alerts["alert_email_status"],
         "alert_email_pending": alerts["alert_email_pending"],
@@ -770,6 +784,18 @@ class EvmConnectChallengeIn(BaseModel):
 
 
 def _x402_error(exc: x402_mod.X402Error) -> JSONResponse:
+    if exc.code == "paid_service_paused":
+        from . import payee_flags
+
+        return JSONResponse(
+            status_code=exc.status,
+            content={
+                "ok": False,
+                "error": exc.code,
+                "hint": payee_flags.SELLER_PAUSED_MESSAGE,
+                "payee_flagged": True,
+            },
+        )
     if exc.retry_after:
         return JSONResponse(
             status_code=exc.status,
@@ -794,6 +820,7 @@ def _payee_verified_body(client_id: int, saved: dict) -> dict:
         "usdc_dead_sites": int(saved.get("usdc_dead_sites") or 0),
         "usdc_funded": saved.get("usdc_funded", None),
         "usdc_blocked": saved.get("usdc_blocked", None),
+        "payee_flagged": bool(saved.get("payee_flagged")),
         "note": "USDC stays off unless the signed message asked to turn it back on.",
     }
 
@@ -824,7 +851,7 @@ def v1_client_evm_challenge(
     try:
         challenge = db_x402.begin_payee_challenge(config.DB_PATH, client_id=client.id, address=body.address)
     except x402_mod.X402Error as exc:
-        return JSONResponse(status_code=exc.status, content={"ok": False, "error": exc.code})
+        return _x402_error(exc)
     except ValueError as exc:
         return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
     return {
@@ -912,6 +939,7 @@ def v1_connect_evm(x_connect_token: str | None = Header(default=None, alias="X-C
         "email_alerts_available": db_alert_email.alerts_available(),
         "usdc_sites_on": int(session.get("usdc_sites_on") or 0),
         "usdc_sites_paused": int(session.get("usdc_sites_paused") or 0),
+        "payee_flagged": bool(session.get("payee_flagged")),
     }
 
 
@@ -932,7 +960,7 @@ def v1_connect_evm_challenge(
             resume_usdc=bool(body.resume_usdc),
         )
     except x402_mod.X402Error as exc:
-        return JSONResponse(status_code=exc.status, content={"ok": False, "error": exc.code})
+        return _x402_error(exc)
     except ValueError:
         return JSONResponse(status_code=400, content={"ok": False, "error": "unavailable"})
     return {
@@ -1390,10 +1418,17 @@ def _sites_error(exc: Exception) -> JSONResponse:
         return _terms_not_accepted()
     if code in {"slug_taken", "route_exists", "site_limit", "route_limit"}:
         status = 409
+    elif code == "payee_flagged":
+        status = 403
     elif code == "site_secret_key_unconfigured":
         status = 503
     else:
         status = 400
+    if code == "payee_flagged":
+        return JSONResponse(
+            status_code=status,
+            content={"ok": False, "error": code, "hint": payee_flags.SELLER_PAUSED_MESSAGE},
+        )
     return JSONResponse(status_code=status, content={"ok": False, "error": code})
 
 
@@ -2176,6 +2211,8 @@ def v1_topup_usdc(
         return JSONResponse(status_code=401, content={"ok": False, "error": "api_key_required"})
     if db.client_is_suspended(config.DB_PATH, client_id=client.id):
         return JSONResponse(status_code=403, content={"ok": False, "error": "account_suspended"})
+    if payee_flags.paid_service_paused(client.id):
+        return _topup_paused_response()
     atomic = _usd_to_atomic(body)
     if isinstance(atomic, JSONResponse):
         return atomic
@@ -2249,6 +2286,8 @@ def v1_topup_lightning(
             return JSONResponse(status_code=401, content={"ok": False, "error": str(exc)})
         except ValueError as exc:
             return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+    if client is not None and payee_flags.paid_service_paused(client.id):
+        return _topup_paused_response()
     blocked = _geoblock_quote(request)
     if blocked is not None:
         return blocked
@@ -2811,6 +2850,27 @@ def v1_paywall_challenge(
     return _attach_x402_quote(issued, body, request, auth, x_satsgate_buyer_ip)
 
 
+def _topup_paused_response() -> JSONResponse:
+    """Seller-facing: credit top-ups are paused while the account mark is set."""
+    return JSONResponse(
+        status_code=403,
+        content={
+            "ok": False,
+            "error": "paid_service_paused",
+            "hint": payee_flags.SELLER_PAUSED_MESSAGE,
+        },
+    )
+
+
+def _paid_service_paused_response() -> JSONResponse:
+    """Buyer-facing, neutral. The account's paid service is paused."""
+    return JSONResponse(
+        status_code=503,
+        content={"ok": False, "error": payee_flags.BUYER_PAUSED_ERROR},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def _issue_paywall_challenge(
     body: PaywallChallengeIn,
     request: Request,
@@ -2834,6 +2894,8 @@ def _issue_paywall_challenge(
             },
         )
     client = auth.client
+    if payee_flags.paid_service_paused(client.id):
+        return _paid_service_paused_response()
 
     # Minimum payable lifetime. The macaroon follows the invoice claim window,
     # the same way a top-up does, so a 24h invoice is not trapped behind a 10-minute token.
@@ -3138,6 +3200,8 @@ def _unlock_paywall(
     receipt_site: dict | None = None,
     receipt_route: dict | None = None,
 ) -> JSONResponse | dict:
+    if payee_flags.paid_service_paused(client.id):
+        return _paid_service_paused_response()
     macaroon_b64, preimage_hex = parse_authorization_header(authorization)
     peeked = peek_bindings(macaroon_b64)
     token_resource = peeked.get("res") if isinstance(peeked, dict) else None
@@ -3487,6 +3551,8 @@ def _paywall_x402(body: PaywallX402In, x_api_key: str | None, *, settle: bool):
     auth = _paywall_principal(x_api_key, body.resource)
     if isinstance(auth, JSONResponse):
         return auth
+    if payee_flags.paid_service_paused(auth.client.id):
+        return _paid_service_paused_response()
     resource_url = _http_resource_url(body.resource_url)
     if resource_url is None:
         return JSONResponse(

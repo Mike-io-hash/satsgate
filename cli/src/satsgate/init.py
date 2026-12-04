@@ -122,6 +122,7 @@ class _Run:
     replacing_account: bool = False
     terms_url: str | None = None
     evm_verified: bool = False
+    payee_flagged: bool = False
     x402: bool = False
     kept_usdc: bool = False
     connect_url: str = ""
@@ -310,6 +311,7 @@ def _payload(run: _Run) -> dict[str, Any]:
             "status": run.usdc_status,
             "mode": run.usdc_mode,
             "wallet_verified": run.evm_verified,
+            "payee_flagged": run.payee_flagged,
         },
         "files": run.files,
         "route": run.route,
@@ -1066,11 +1068,14 @@ def _probe(
     if response.status_code == 502:
         code = _diagnose(run, settings, sdk_transport, resource, price_sats)
         run.test_402 = {"ok": False, "rail_lightning": False, "rail_x402": False, "debited": False}
+        message = _PROBE_FIX.get(code, "The test 402 failed. No payment was sent. Run satsgate status to check the account.")
+        if run.payee_flagged:
+            message = "The test 402 failed. No payment was sent. " + _BLOCKED_NEXT_STEP
         _fail(
             run,
             code=code,
             step="test_402",
-            message=_PROBE_FIX.get(code, "The test 402 failed. No payment was sent. Run satsgate status to check the account."),
+            message=message,
             exit_code=1,
             status="failed",
         )
@@ -1085,6 +1090,10 @@ def _probe(
     )
     return False
 
+
+_BLOCKED_NEXT_STEP = (
+    "Paid service is paused for this account: its payout address is blocked. Buyers cannot pay your sites, and credit top-ups are paused. Your credit balance is kept. Next step: contact Satsgate support (see SUPPORT.md in the repository)."
+)
 
 _PROBE_FIX = {
     "x402_mainnet_disabled": (
@@ -1393,7 +1402,7 @@ def _usdc_request(run: _Run, options: InitOptions) -> tuple[bool, str | None]:
     return True, usdc
 
 
-def _wait_for_wallet(console: _Console, client: SatsgateClient, expires: int) -> bool:
+def _wait_for_wallet(console: _Console, client: SatsgateClient, expires: int, run: _Run | None = None) -> bool:
     """Poll the wallet check while the person connects. Enter continues without USDC."""
     seconds = max(0.0, min(float(_CONNECT_WAIT_SECONDS), float(expires) - time.time()))
     limit = time.monotonic() + seconds
@@ -1408,6 +1417,13 @@ def _wait_for_wallet(console: _Console, client: SatsgateClient, expires: int) ->
             body = client.get_client()
         except SatsgateError:
             continue
+        if body.get("payee_flagged"):
+            if run is not None:
+                run.payee_flagged = True
+            console.say(_BLOCKED_NEXT_STEP)
+            # A listed address is not saved. The wait ends so the next-steps
+            # block can say paid service is paused; USDC is not connected.
+            return False
         if body.get("payee_evm_verified"):
             console.say("Wallet connected. USDC is on.")
             return True
@@ -1481,7 +1497,7 @@ def _decide_usdc(
     if console.human:
         if run.connect_file:
             console.say(f"The connect link is in {run.connect_file}. Open it in a browser.")
-        if _wait_for_wallet(console, client, int(link["expires_at"])):
+        if _wait_for_wallet(console, client, int(link["expires_at"]), run=run):
             run.evm_verified = True
             return desired
     run.usdc_status = "pending"
@@ -1567,6 +1583,8 @@ def _price_summary(table: price_table.Catalog, options: InitOptions) -> str:
 
 
 def _usdc_steps(run: _Run, options: InitOptions) -> list[str]:
+    if run.payee_flagged:
+        return [_BLOCKED_NEXT_STEP]
     if run.x402:
         steps: list[str] = []
         if run.kept_usdc and run.config_state == "kept":
@@ -1940,6 +1958,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         if isinstance(terms, str) and terms:
             run.terms_url = terms
         run.evm_verified = bool(peeked.get("payee_evm_verified"))
+        run.payee_flagged = bool(peeked.get("payee_flagged"))
         stored = (peeked.get("payee_lightning_address") or "").strip()
         if stored and stored != address and not replace_payee and console.human:
             answer = console.ask("Replace the saved Lightning Address? [y/N] ")

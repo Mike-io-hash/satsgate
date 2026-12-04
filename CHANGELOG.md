@@ -9,6 +9,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-04
 
+`satsgate` 0.5.1 and the connect page 0.18.1. Core 0.20.9 goes with them. `satsgate-sdk` 0.10.1, `satsgate-proxy` 0.17.0, `satsgate-mcp` 0.15.0, and the hosted gate 0.15.4 are unchanged.
+
+### Changed
+- While an account's payout-address mark is set, `satsgate status` and `satsgate init` say that paid service is paused for this account, with the next step: contact Satsgate support. They never say USDC is on for that account. The test 402 diagnosis says the same. JSON adds `usdc.payee_flagged`.
+- The connect page shows the paused state before and after signing. After signing, the heading is "Address saved" instead of "Verified ✓" while the account is marked. A listed address refused at connect uses the same paused copy (`paid_service_paused`), not a prompt to try a different wallet.
+- `satsgate init` ends the wallet wait when the account becomes flagged during connect, even if no address was saved, and prints the paused next step.
+
+## [0.20.9] - 2026-12-04
+
+Core 0.20.9. No package is released with this entry; see the package release above.
+
+### Added
+- `payee_blocked_addresses` records, per account, the addresses that triggered the account mark (`clients.payee_flagged_at`). `payee_flag_events` is the audit trail. Both are additive. The audit trail stores the shortened address only.
+- Admin, with the admin token and outside the public OpenAPI: `GET /v1/admin/payee-flags` lists flagged accounts, recorded addresses, and the last 100 audit events, with shortened addresses. `POST /v1/admin/clients/{client_id}/payee-flag/clear` and `POST /v1/admin/payee-blocked-addresses/{blocked_id}/unblock` need a reason. They refuse with `address_still_listed`, `origin_address_unknown`, or `ofac_list_unavailable` unless the OFAC list is available and every recorded flagging address of the account is off it.
+- `GET /v1/admin/compliance` adds `payee_flagged_accounts`, a count for monitoring.
+- `GET /v1/client` adds `payee_flagged` and `payee_flag_next_step`.
+- One-time startup pass: for an account already marked whose current address is on the OFAC list, it records that address. It never lifts a mark. It waits for the next start while the OFAC list is missing.
+
+### Changed
+- The account mark lifts automatically, with an audit row, only when every recorded flagging address is off the OFAC list, checked when the list is reloaded or consulted. Connecting a different address never lifts it.
+- While the mark is set, paid service is paused for the whole account: the gate and the core issue no 402 challenges or receipts on any rail for its sites. Buyers get HTTP 503 `service_unavailable`. Credit top-ups are refused with `paid_service_paused`, and admin credit refunds stay refused. The credit balance is kept. A Lightning top-up invoice issued before the mark and paid later is still credited.
+- Connecting or verifying a USDC payout address that is already on the OFAC list flags the account the same way a later listing does: the address is recorded as the flagging address, paid service is paused, and the mark lifts only when that address leaves the list. The call returns 403 `paid_service_paused` with the seller hint. The address is not saved.
+- A blocked address cannot be connected again for the same account (403 `payee_not_allowed`).
+- `PATCH /v1/sites/{slug}` refuses to turn USDC on while the account is marked: 403 `payee_flagged`, with a hint.
+- The seller email sent when an account is marked says that paid service is paused, Lightning included, and gives the next step: contact Satsgate support.
+- Lifting the mark restores Lightning by itself. USDC stays off until the seller turns it back on under the step 6 resume rules.
+
+## [Package release] - 2026-12-04
+
 `satsgate` 0.5.0. `satsgate-sdk` 0.10.1, `satsgate-proxy` 0.17.0, and `satsgate-mcp` 0.15.0 are unchanged. Core stays 0.20.8 and the hosted gate 0.15.4. No production change.
 
 ### Added

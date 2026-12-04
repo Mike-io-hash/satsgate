@@ -123,6 +123,9 @@ export function successBlocks(result) {
       ],
     })
   }
+  if (result.payee_flagged === true) {
+    blocks.push({ kind: 'warning', lines: [COPY.blockedBefore] })
+  }
   const paused = countOf(result, 'usdc_paused')
   if (paused > 0) {
     const lines = [paused === 1 ? 'Buyers cannot pay that site with USDC.' : 'Buyers cannot pay those sites with USDC.']
@@ -137,9 +140,7 @@ export function successBlocks(result) {
   if (result.usdc_blocked === 'payee_flagged') {
     blocks.push({
       kind: 'warning',
-      lines: [
-        "USDC stays off: this account's payout address is blocked. Write to Satsgate support (see SUPPORT.md in the repository).",
-      ],
+      lines: [COPY.blockedBefore],
     })
   } else if (result.usdc_blocked === 'account_suspended') {
     blocks.push({

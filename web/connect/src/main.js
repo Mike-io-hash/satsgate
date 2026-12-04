@@ -144,6 +144,11 @@ function usdcCard() {
   })
 }
 
+function blockedNote() {
+  if (state.view === 'success' || !state.info || state.info.payee_flagged !== true) return null
+  return h('p', { class: 'warning', role: 'status' }, [COPY.blockedBefore])
+}
+
 function footer() {
   return h('footer', {}, [h('p', {}, [COPY.footer])])
 }
@@ -161,6 +166,7 @@ function shell(panel) {
       baseNote(),
       exchangeNote(),
       currentNote(),
+      blockedNote(),
       state.info
         ? h('p', { class: 'expiry' }, [expirySentence(localExpiry(state.info.expires_at))])
         : null,

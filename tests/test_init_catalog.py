@@ -292,7 +292,7 @@ def test_6b_7_verified_wallet_turns_usdc_on_live(core, work: Path, monkeypatch: 
     code, body, _out, _err = invoke(fresh, transport)
     assert code == 0, body
     assert body["usdc"] == {
-        "enabled": True, "connect_link_file": None, "expires_at": None, "status": "on", "mode": "live", "wallet_verified": True
+        "enabled": True, "connect_link_file": None, "expires_at": None, "status": "on", "mode": "live", "wallet_verified": True, "payee_flagged": False
     }
     assert _yaml(fresh)["routes"][0]["x402_mode"] == "live"
     assert body["test_402"]["rail_x402"] is True
