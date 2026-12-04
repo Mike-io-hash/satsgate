@@ -102,7 +102,8 @@ The tables below are the same settings the API reference describes.
 | `SATSGATE_SITE_SECRET_KEY` | unset | 64 hex characters. Required to create or rotate a site secret. Unset does not stop the process. |
 | `SATSGATE_SITES_AUTO_APPROVE` | off | `1` approves a new site only after a successful origin check, acceptance of the current `SATSGATE_TERMS_VERSION`, and an account that is not suspended. Empty terms with this switch on refuses to boot. The default is off. |
 | `SATSGATE_RECEIPT_SECONDS` | 86400 | Receipt lifetime when the route sets no `access_seconds`. Clamped to 60–86400 and to the paywall access cap. |
-| `SATSGATE_TERMS_VERSION` | empty | Effective date of the terms you serve. |
+| `SATSGATE_TERMS_VERSION` | empty | Effective date of the terms you serve (YYYY-MM-DD). |
+| `SATSGATE_TERMS_GRACE_UNTIL` | empty | Last day (YYYY-MM-DD, UTC) an account opened before the effective date may keep charging without accepting. Setting it turns on account-level acceptance; it must be at least 14 days after `SATSGATE_TERMS_VERSION`, which must then be a YYYY-MM-DD date, or the core refuses to start. Empty leaves acceptance off. |
 | `SATSGATE_TERMS_URL` | empty | https page linked from the API and the gate 402 when set. Empty means the key is present and null. |
 | `SATSGATE_ABUSE_CONTACT` | empty | Bare email. Shown on `GET /` of the gate when set. |
 | `SATSGATE_GEOBLOCK_COUNTRIES` | empty | ISO codes refused for sellers (signup, top-ups, payout addresses, sites, routes, paywall calls) and for buyers (402s and payment checks, Lightning and USDC, test mode included). Empty turns the region block off. |

@@ -83,7 +83,13 @@ satsgate status --json
 satsgate status --check-address
 ```
 
-`status` shows the account (`key_preview` and fingerprint, never the key), the Lightning Address, the last LUD-21 check from `.satsgate/last-check.json`, the free unlocks left and when they reset, the prepaid balance, paid unlocks in the last 24 hours, the routes from `satsgate-proxy.yaml` with USDC on or off, and whether the proxy answers `GET /healthz` on its local address. `--check-address` checks the address again with one unpaid invoice; nothing is paid or debited. `--config` reads another YAML. Exit codes: 0 fine, 1 the API or the network failed, 2 usage (for example no account here), 3 something needs a decision (no address, an address without LUD-21 verify, a suspended account, USDC on a route without a verified EVM payee, or a rejected key).
+`status` shows the account (`key_preview` and fingerprint, never the key), the Lightning Address, the last LUD-21 check from `.satsgate/last-check.json`, the free unlocks left and when they reset, the prepaid balance, paid unlocks in the last 24 hours, the routes from `satsgate-proxy.yaml` with USDC on or off, and whether the proxy answers `GET /healthz` on its local address. `--check-address` checks the address again with one unpaid invoice; nothing is paid or debited. `--config` reads another YAML. Exit codes: 0 fine, 1 the API or the network failed, 2 usage (for example no account here), 3 something needs a decision (no address, an address without LUD-21 verify, a suspended account, terms not accepted, USDC on a route without a verified EVM payee, or a rejected key).
+
+## Terms
+
+On a server that asks for terms acceptance, `init`, `try`, and `status` take `--accept-terms`. A person running `satsgate init` or `satsgate try` is asked once, after the account is ready and before the test 402 or the invoice, with the vendor declaration and a link to the terms. An agent is never asked, and nothing is recorded without `--accept-terms`. JSON output adds `terms`: `version`, `accepted`, `can_charge`, `grace_until`, and `next_step` (null on a server that does not ask).
+
+When the account cannot charge yet, `init` and `try` keep the setup, skip the test 402 or the invoice, and end with exit 0, `status: "terms_required"`, and the next step. `status` lists `terms_not_accepted` under warnings and exits 3. An existing account inside the grace period keeps working and sees the date. `satsgate status --accept-terms` accepts for the account in this folder.
 
 ## Human and agent
 
@@ -157,7 +163,7 @@ Lightning has no test network. A paid Lightning request moves real sats to the m
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-`satsgate` 0.5.1. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.17.1`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`.
+`satsgate` 0.5.2. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.17.1`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`.
 
 ## Inside a Python app
 

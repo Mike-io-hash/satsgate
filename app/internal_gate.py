@@ -270,6 +270,11 @@ def internal_challenge(
             content={"ok": False, "error": payee_flags.BUYER_PAUSED_ERROR},
             headers=_NO_STORE,
         )
+    from . import terms as terms_mod
+
+    refused = terms_mod.gate_refusal(client.id)
+    if refused is not None:
+        return refused
     blocked = _buyer_region(request, x_satsgate_buyer_ip, "gate_challenge", client.id)
     if blocked is not None:
         return blocked
@@ -945,6 +950,11 @@ def internal_x402_receipt(
             content={"ok": False, "error": payee_flags.BUYER_PAUSED_ERROR},
             headers=_NO_STORE,
         )
+    from . import terms as terms_mod
+
+    refused = terms_mod.gate_refusal(client.id)
+    if refused is not None:
+        return refused
     blocked = _buyer_region(request, x_satsgate_buyer_ip, "gate_x402_receipt", client.id)
     if blocked is not None:
         return blocked

@@ -24,6 +24,7 @@ import { isUserRejection, phoneSignHint } from './errors.js'
 import { utf8ToHex } from './hex.js'
 import { isProjectId } from './project.js'
 import { successView } from './success-view.js'
+import { TERMS_COPY, acceptedLine, canContinue, termsView } from './terms.js'
 import { isEmailConfirmPath, takeConnectToken, takeEmailToken } from './token.js'
 import {
   challengeBody,
@@ -43,6 +44,8 @@ const state = {
   providerType: '',
   challenge: null,
   checked: false,
+  termsChecked: false,
+  termsSent: null,
   resumeUsdc: initialResumeUsdc,
   error: '',
   result: null,
@@ -231,11 +234,30 @@ function renderConfirm() {
   const address = state.account && state.account.address
   const box = h('input', { type: 'checkbox', id: 'own-wallet' })
   box.checked = state.checked
+  const terms = termsView(state.info)
+  const ready = () => canContinue({ walletChecked: state.checked, termsChecked: state.termsChecked, view: terms, busy: state.busy })
+  const refresh = () => {
+    const next = root.querySelector('#continue')
+    if (next) next.disabled = !ready()
+  }
   box.addEventListener('change', () => {
     state.checked = box.checked
-    const next = root.querySelector('#continue')
-    if (next) next.disabled = !state.checked || state.busy
+    refresh()
   })
+  let termsBlock = null
+  if (terms) {
+    const termsBox = h('input', { type: 'checkbox', id: 'accept-terms' })
+    termsBox.checked = state.termsChecked
+    termsBox.addEventListener('change', () => {
+      state.termsChecked = termsBox.checked
+      refresh()
+    })
+    const link = h('a', { href: terms.url, target: '_blank', rel: 'noopener noreferrer' }, [TERMS_COPY.link])
+    termsBlock = h('div', {}, [
+      h('p', { class: 'hint' }, [terms.line]),
+      h('label', { class: 'check' }, [termsBox, h('span', {}, [TERMS_COPY.acceptBefore, link, TERMS_COPY.acceptAfter])]),
+    ])
+  }
   const copy = h('button', { type: 'button', class: 'ghost' }, [COPY.copy])
   copy.addEventListener('click', () => copyAddress(address, copy))
   const go = h(
@@ -248,7 +270,7 @@ function renderConfirm() {
     },
     [COPY.continue],
   )
-  go.disabled = !state.checked || state.busy
+  go.disabled = !ready()
   shell(
     h('section', {}, [
       h('p', {}, [COPY.question]),
@@ -256,6 +278,7 @@ function renderConfirm() {
       copy,
       usdcCard(),
       h('label', { class: 'check' }, [box, h('span', {}, [COPY.checkbox])]),
+      termsBlock,
       emailBlock(),
       errorLine(),
       go,
@@ -356,7 +379,10 @@ function renderReview() {
 }
 
 function renderSuccess() {
-  shell(successView({ h, formatAddress: blocks, result: state.result }))
+  const view = successView({ h, formatAddress: blocks, result: state.result })
+  const accepted = acceptedLine(state.result, state.termsSent)
+  if (accepted) view.insertBefore(h('p', {}, [accepted]), view.lastChild)
+  shell(view)
 }
 
 function renderMismatch() {
@@ -419,6 +445,8 @@ async function onContinue() {
 
 async function requestChallenge() {
   if (!state.token || !state.account || !state.account.address) return
+  const terms = termsView(state.info)
+  if (!canContinue({ walletChecked: state.checked, termsChecked: state.termsChecked, view: terms, busy: false })) return
   state.busy = true
   state.error = ''
   render()
@@ -459,7 +487,10 @@ async function signMessage() {
     })
     state.checkingBase = typeof signature === 'string' && signature.length !== 132
     if (state.checkingBase) render()
-    const result = await postVerify(state.token, address, signature)
+    const terms = termsView(state.info)
+    const acceptVersion = terms && state.termsChecked ? terms.version : null
+    const result = await postVerify(state.token, address, signature, acceptVersion)
+    state.termsSent = acceptVersion
     let server = ''
     try {
       server = checksum(result.payee_evm_address)
@@ -528,6 +559,7 @@ function setupModal(projectId) {
     if (!connected && state.view === 'confirm') {
       state.view = 'ready'
       state.checked = false
+      state.termsChecked = false
     }
     if (state.view === 'ready' || state.view === 'confirm') render()
   })

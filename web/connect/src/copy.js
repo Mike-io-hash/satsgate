@@ -69,6 +69,7 @@ export function confirmEmailSentence(masked, clientId) {
 
 export const ERROR_MESSAGES = {
   stale_challenge: 'The signing window expired. Tap Continue to get a new message.',
+  terms_version_mismatch: 'The terms changed while this page was open. Ask for a new connect link and accept the current version.',
   bad_signature: 'The signature does not match this address. Make sure you sign with the same wallet and account you connected.',
   smart_wallet_not_supported: 'Smart-contract wallets are turned off on this server. Use a regular wallet address you control.',
   smart_wallet_not_on_base: 'This smart wallet is not on Base. Deploy it on Base, or use another wallet.',

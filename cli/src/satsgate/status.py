@@ -19,6 +19,7 @@ from satsgate_proxy.config import key_fingerprint
 from satsgate_sdk import SatsgateError
 
 from satsgate import files, guide
+from satsgate import terms as terms_flow
 from satsgate.init import (
     _LAST_CHECK,
     DEFAULT_API,
@@ -47,6 +48,7 @@ class StatusOptions:
     config: str = "satsgate-proxy.yaml"
     check_address: bool = False
     cwd: Path | None = None
+    accept_terms: bool = False
 
 
 def _read_last_check(root: Path) -> dict[str, Any] | None:
@@ -220,6 +222,7 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
         "routes": None,
         "free_paths": None,
         "sites": None,
+        "terms": None,
         "address_options": None,
         "next_steps": [],
         "warnings": [],
@@ -262,6 +265,9 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
     }
     payee = (info.get("payee_lightning_address") or "").strip() or None
     body["payee_lightning_address"] = payee
+    body["terms"] = terms_flow.settle(
+        info, api_url=api_url, key=key, transport=sdk_transport, accept=options.accept_terms, warnings=body["warnings"]
+    )
     body["quota"] = {"free_unlocks_left": info.get("quota_remaining"), "resets_at": info.get("quota_resets_at")}
     body["balance_sats"] = info.get("balance_sats")
     summary = usage.get("summary") if isinstance(usage, dict) else None
@@ -293,6 +299,11 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
         body["address_options"] = guide.address_options()
     if body["account"]["suspended"]:
         attention.append("account_suspended")
+    terms = body["terms"]
+    if terms is not None and terms.get("next_step"):
+        body["next_steps"].insert(0, str(terms["next_step"]))
+    if terms is not None and not terms["can_charge"]:
+        attention.append("terms_not_accepted")
     summary_yaml = _yaml_summary(root, options.config)
     if summary_yaml is not None and summary_yaml.get("readable"):
         body["routes"] = summary_yaml["routes"]
@@ -333,6 +344,14 @@ def _human_lines(body: dict[str, Any]) -> list[str]:
     if account.get("suspended"):
         lines.append("The account is suspended.")
     lines.append(f"Lightning Address: {body['payee_lightning_address'] or 'not set'}")
+    terms = body.get("terms")
+    if terms is not None:
+        if terms["accepted"]:
+            lines.append(f"Terms: accepted (version {terms['version']})")
+        elif terms["can_charge"]:
+            lines.append(f"Terms: not accepted yet (version {terms['version']}). Charging continues through {terms['grace_until']} UTC.")
+        else:
+            lines.append(f"Terms: not accepted (version {terms['version']}). Buyers cannot pay until you accept.")
     if (body.get("usdc") or {}).get("payee_flagged"):
         lines.append("Paid service: paused for this account (Lightning and USDC).")
     lud21 = body["lud21"]

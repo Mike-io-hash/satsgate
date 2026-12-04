@@ -55,6 +55,7 @@ Endpoints:
 - `GET /v1/topup/status/{payment_hash}` with `Authorization: L402 <macaroon>` → poll until the invoice settles, then add the settled amount to `balance_msat`.
 - `GET /v1/balance` with `X-Api-Key: ...` → `balance_msat`, `balance_sats`, and the unlock estimate. An `sgr_` key can read this.
 - `GET /v1/client` with `X-Api-Key: ...` → client info (Lightning payee, and `payee_evm_address` / `payee_evm_verified` when set)
+- `POST /v1/client/terms` with `X-Api-Key: ...` and `{"accept_terms": "<terms_version>"}` → accept the current terms for the account (see Terms acceptance below)
 - `POST /v1/client/payee` with `X-Api-Key: ...` → register client payee (Lightning Address)
 - `POST /v1/client/payee/evm/challenge` then `POST /v1/client/payee/evm` with the account key → prove an EVM address with an EIP-191 signature (x402 `payTo`; nothing is written on chain)
 
@@ -217,6 +218,16 @@ A restricted key is still the same client. It spends that client's prepaid servi
 
 Set the payee with the account key before the proxy creates challenges. There is nothing new to configure. Restarting on 0.5.0 applies the migration.
 
+### Terms acceptance
+
+When `SATSGATE_TERMS_GRACE_UNTIL` is set, each account accepts the current terms once. `GET /v1/client` returns `terms_version`, `terms_accepted`, `terms_accepted_at`, `terms_grace_until`, `terms_can_charge`, and `terms_next_step`. All are null, and `terms_can_charge` is true, on a server that does not ask.
+
+- `POST /v1/client/terms` with the account key and `{"accept_terms": "<terms_version>"}` records acceptance. The same version again is a no-op. Another version is 400 `terms_version_mismatch` with the current one. This call is not region-blocked. `satsgate status --accept-terms` does the same.
+- An account opened on or after the effective date cannot charge until it accepts, in live or test mode. An account opened before it may keep charging through the end of `terms_grace_until` (UTC); after that, charging pauses until it accepts, and acceptance turns it back on at once.
+- Only new charges stop: `POST /v1/paywall/challenge` and x402 verify and settle answer 403 `terms_not_accepted` with `detail`, `hint`, `terms_version`, and `terms_url`. A Lightning invoice already issued still unlocks when it is paid. The proxy and the hosted gate show their buyer the usual 502 `paywall_unavailable`.
+- One acceptance covers the account and its sites. `accept_terms` on `POST /v1/sites` or `PATCH /v1/sites/{slug}` with the current version also records it for the account, and a site can be created without `accept_terms` once the account accepted.
+- `GET /v1/admin/compliance` adds `terms_version`, `terms_grace_until`, `terms_grace_days_left`, and `terms_accounts_pending` (a count).
+
 ## Hosted sites
 
 Core stores the site. `satsgate-gate` (version 0.15.5, in [`gate/`](../gate/README.md)) charges at `https://gate.satsgate.org/<slug>/<path>` and returns a signed receipt. It does not call, relay, or serve the origin. The buyer repeats the request at `redeem_url` with the header `Satsgate-Receipt`. Works with core 0.20.3 or later. The self-hosted proxy is 0.17.1. satsgate-mcp is 0.15.0 and follows that receipt when the host is allowed. The connect page is 0.18.2. Lightning goes to the merchant's Lightning Address. USDC goes to the merchant's verified address on the one network that site is in: Base Sepolia in test mode, Base when the site is live (on by default on api.satsgate.org). On this gate, the prepaid balance is debited when the receipt is issued. Test mode stores the receipt and does not debit. Self-hosted `/v1/paywall/*` still debits on settle and still forwards from the proxy. Satsgate does not hold the sats or the USDC and does not refund buyers.
@@ -290,7 +301,8 @@ On the gate, a registered site that is not approved answers HTTP 404 with `error
 | `SATSGATE_SITE_SECRET_KEY` | unset | 64 hex characters. Required to create or rotate a site secret. Unset does not stop the process. |
 | `SATSGATE_SITES_AUTO_APPROVE` | off | `1` approves a new site only after a successful origin check, acceptance of the current `SATSGATE_TERMS_VERSION`, and an account that is not suspended. Empty terms with this switch on refuses to boot. The default is off. |
 | `SATSGATE_RECEIPT_SECONDS` | 86400 | Receipt lifetime when the route sets no `access_seconds`. Clamped to 60–86400 and to the paywall access cap. |
-| `SATSGATE_TERMS_VERSION` | empty | Effective date of the terms you serve. |
+| `SATSGATE_TERMS_VERSION` | empty | Effective date of the terms you serve (YYYY-MM-DD). |
+| `SATSGATE_TERMS_GRACE_UNTIL` | empty | Last day (YYYY-MM-DD, UTC) an account opened before the effective date may keep charging without accepting. Setting it turns on account-level acceptance; it must be at least 14 days after `SATSGATE_TERMS_VERSION`, which must then be a YYYY-MM-DD date, or the core refuses to start. Empty leaves acceptance off. |
 | `SATSGATE_TERMS_URL` | empty | https page linked from the API and the gate 402 when set. Empty means the key is present and null. |
 | `SATSGATE_ABUSE_CONTACT` | empty | Bare email. Shown on `GET /` of the gate when set. |
 | `SATSGATE_GEOBLOCK_COUNTRIES` | empty | ISO codes refused for sellers (signup, top-ups, payout addresses, sites, routes, paywall calls) and for buyers (402s and payment checks, Lightning and USDC, test mode included). Empty turns the region block off. |
@@ -363,7 +375,7 @@ Enable it with the account key, not a restricted `sgr_` key. Set `payTo` to an a
 1. `POST /v1/client/payee/evm/challenge` with `{"address":"0x..."}`. The response is an EIP-191 message. Nothing is written on chain.
 2. Sign that exact text with `personal_sign` and `POST /v1/client/payee/evm` with `{"address","signature"}`. A bad signature does not replace a stored address.
 
-Or create a one-time connect link with `POST /v1/client/payee/evm/connect` and open it in a browser. `GET /v1/connect/evm` also returns `usdc_sites_on` and `usdc_sites_paused`, counts only. `POST /v1/connect/evm/challenge` takes an optional `resume_usdc`. When that is true and a resume would turn USDC on, the signed text gains one final line, `Action: turn USDC back on for the sites that had it on`. The account-key challenge does not take that field. Signing is free and moves no funds. `POST /v1/connect/evm/verify` reads the line from the stored challenge. It takes no extra body field. A matching signature can set `rail_x402` back on for sites core switched off when the address changed (`x402_paused_at`). The result adds `usdc_resumed_live`, `usdc_resumed_test`, `usdc_not_resumed`, `usdc_paused`, `usdc_dead_sites`, `usdc_funded`, and `usdc_blocked`. `usdc_funded` is present only after a live site was turned back on. It is false when this month's free unlocks are used and the prepaid balance is empty, which is when a live USDC payment is refused with `insufficient balance`. Test-mode sites do not need that credit.
+Or create a one-time connect link with `POST /v1/client/payee/evm/connect` and open it in a browser. `GET /v1/connect/evm` also returns `usdc_sites_on` and `usdc_sites_paused`, counts only. `POST /v1/connect/evm/challenge` takes an optional `resume_usdc`. When that is true and a resume would turn USDC on, the signed text gains one final line, `Action: turn USDC back on for the sites that had it on`. The account-key challenge does not take that field. Signing is free and moves no funds. `POST /v1/connect/evm/verify` reads the line from the stored challenge. Its only optional body field is `accept_terms`: the current version records terms acceptance after a matching signature, and another version is 400 `terms_version_mismatch` before the signature is checked, so the link stays usable. `GET /v1/connect/evm` also returns the account's terms fields and `terms_url`. A matching signature can set `rail_x402` back on for sites core switched off when the address changed (`x402_paused_at`). The result adds `usdc_resumed_live`, `usdc_resumed_test`, `usdc_not_resumed`, `usdc_paused`, `usdc_dead_sites`, `usdc_funded`, and `usdc_blocked`. `usdc_funded` is present only after a live site was turned back on. It is false when this month's free unlocks are used and the prepaid balance is empty, which is when a live USDC payment is refused with `insufficient balance`. Test-mode sites do not need that credit.
 
 3. `PATCH /v1/sites/{slug}` with `{"rail_x402": true}`. Lightning can stay true. Both false is rejected.
 4. Price the route in sats or in USD (`price_usd_atomic`, 6 decimals, 1 to 100000000). One main price per route.

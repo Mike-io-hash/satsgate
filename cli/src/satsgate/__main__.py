@@ -84,6 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     init.add_argument("--yaml-out", default=None, help="Config path. Default: satsgate-proxy.yaml.")
     init.add_argument("--new-account", action="store_true", help="Open another account even if one is saved.")
+    init.add_argument("--accept-terms", action="store_true", help="Accept the current Satsgate terms for this account. Needed before it can charge, on servers that ask.")
     init.add_argument(
         "--replace-api-key",
         action="store_true",
@@ -110,6 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
     trial.add_argument("--preimage", default=None, help="With --check, the payment preimage from the payer's wallet.")
     trial.add_argument("--timeout", type=int, default=600, help="Seconds to wait for the payment. Default: 600.")
     trial.add_argument("--no-qr", action="store_true", help="Print the invoice without the QR.")
+    trial.add_argument("--accept-terms", action="store_true", help="Accept the current Satsgate terms for this account. Needed before it can charge, on servers that ask.")
     trial.add_argument(
         "--replace-lightning-address",
         action="store_true",
@@ -118,6 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     status = sub.add_parser("status", help="Show the account, the Lightning Address check, the quota, and the proxy.")
     status.add_argument("--json", action="store_true", help="Print one JSON object.")
+    status.add_argument("--accept-terms", action="store_true", help="Accept the current Satsgate terms for this account. Needed before it can charge, on servers that ask.")
     status.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
     status.add_argument("--config", default="satsgate-proxy.yaml", help="Proxy config to read. Default: satsgate-proxy.yaml.")
     status.add_argument(
@@ -149,6 +152,7 @@ def options_from(args: argparse.Namespace) -> InitOptions:
         kind=args.kind,
         mcp_path=args.mcp_path,
         paid_tools=list(args.parsed_tools),
+        accept_terms=bool(args.accept_terms),
     )
 
 
@@ -164,6 +168,7 @@ def try_options_from(args: argparse.Namespace) -> TryOptions:
         timeout=int(args.timeout),
         no_qr=bool(args.no_qr),
         replace_lightning_address=bool(args.replace_lightning_address),
+        accept_terms=bool(args.accept_terms),
     )
 
 
@@ -173,6 +178,7 @@ def status_options_from(args: argparse.Namespace) -> StatusOptions:
         json_mode=bool(args.json),
         config=args.config,
         check_address=bool(args.check_address),
+        accept_terms=bool(args.accept_terms),
     )
 
 

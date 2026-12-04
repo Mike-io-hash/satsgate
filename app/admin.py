@@ -120,7 +120,7 @@ def v1_admin_x402(x_admin_token: str | None = Header(default=None, alias="X-Admi
 
 @router.get("/v1/admin/compliance")
 def v1_admin_compliance(x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
-    """OFAC list, geoblock database and Tor list status, and region-block counts. No addresses and no secrets."""
+    """OFAC list, geoblock database and Tor list status, region-block counts, and terms acceptance. No addresses and no secrets."""
     err = _require_admin(x_admin_token)
     if err:
         return err
@@ -136,6 +136,10 @@ def v1_admin_compliance(x_admin_token: str | None = Header(default=None, alias="
     # For monitoring: Tor list freshness and region-block refusals in the last 24 hours.
     body.update(tor_exits.status())
     body.update(region_block.counts())
+    from . import terms
+
+    # For monitoring: accounts that have not accepted the current terms, and days left of the grace period.
+    body.update(terms.compliance())
     return body
 
 

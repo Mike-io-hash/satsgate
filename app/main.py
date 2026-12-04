@@ -28,6 +28,7 @@ from . import db_verify
 from . import db_x402
 from . import payee_flags
 from . import rates
+from . import terms as terms_mod
 from . import x402 as x402_mod
 from . import ssrf
 from . import wallet_lnaddr
@@ -630,7 +631,26 @@ def v1_client(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
         "email_alerts_available": db_alert_email.alerts_available(),
         "suspended": db.client_is_suspended(config.DB_PATH, client_id=client.id),
         "terms_url": config.TERMS_URL or None,
+        **terms_mod.standing(client.id),
     }
+
+
+class TermsAcceptIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    accept_terms: str = Field(..., min_length=1, max_length=64)
+
+
+@app.post("/v1/client/terms")
+def v1_client_terms(body: TermsAcceptIn, x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
+    """Accept the current terms for this account. Same version again is a no-op. Not region-blocked."""
+    client = _account_client(x_api_key)
+    if isinstance(client, JSONResponse):
+        return client
+    try:
+        terms_mod.record(client.id, body.accept_terms, via="api")
+    except terms_mod.TermsError:
+        return terms_mod.mismatch_response()
+    return {"ok": True, "client_id": client.id, "terms_url": config.TERMS_URL or None, **terms_mod.standing(client.id)}
 
 
 @app.get("/v1/ledger")
@@ -843,6 +863,16 @@ async def _read_payee_body(request: Request) -> tuple[object, object] | JSONResp
     return payload.get("address"), payload.get("signature")
 
 
+async def _read_accept_terms(request: Request) -> str | None:
+    """Optional `accept_terms` next to the signature. The body is already size-checked and cached."""
+    try:
+        payload = json.loads(await request.body())
+    except json.JSONDecodeError:
+        return None
+    value = payload.get("accept_terms") if isinstance(payload, dict) else None
+    return value if isinstance(value, str) and 0 < len(value) <= 64 else None
+
+
 @app.post("/v1/client/payee/evm/challenge")
 def v1_client_evm_challenge(
     body: EvmPayeeChallengeIn,
@@ -954,6 +984,8 @@ def v1_connect_evm(x_connect_token: str | None = Header(default=None, alias="X-C
         "usdc_sites_on": int(session.get("usdc_sites_on") or 0),
         "usdc_sites_paused": int(session.get("usdc_sites_paused") or 0),
         "payee_flagged": bool(session.get("payee_flagged")),
+        "terms_url": terms_mod.terms_url() if terms_mod.enabled() else None,
+        **terms_mod.standing(session["client_id"]),
     }
 
 
@@ -1010,6 +1042,9 @@ async def v1_connect_evm_verify(
     if isinstance(parsed, JSONResponse):
         return parsed
     address, signature = parsed
+    accept_terms = await _read_accept_terms(request)
+    if accept_terms is not None and accept_terms != config.TERMS_VERSION:
+        return terms_mod.mismatch_response()
 
     def _verify():
         return db_x402.verify_payee_signature(
@@ -1028,7 +1063,9 @@ async def v1_connect_evm_verify(
         return _x402_error(exc)
     except ValueError:
         return JSONResponse(status_code=400, content={"ok": False, "error": "unavailable"})
-    return _payee_verified_body(session["client_id"], saved)
+    if accept_terms is not None:
+        terms_mod.record(session["client_id"], accept_terms, via="connect")
+    return {**_payee_verified_body(session["client_id"], saved), **terms_mod.standing(session["client_id"])}
 
 
 def _alert_body(result: dict) -> dict:
@@ -1582,8 +1619,12 @@ def v1_sites_create(
         return blocked
     if db.client_is_suspended(config.DB_PATH, client_id=auth.client.id):
         return JSONResponse(status_code=403, content={"ok": False, "error": "account_suspended"})
+    site_terms = body.accept_terms
     if config.TERMS_VERSION and body.accept_terms != config.TERMS_VERSION:
-        return _terms_not_accepted()
+        # One acceptance covers the account and its sites: no second ask when the account already accepted.
+        if body.accept_terms is not None or terms_mod.accepted_at(auth.client.id) is None:
+            return _terms_not_accepted()
+        site_terms = config.TERMS_VERSION
     try:
         created = db_sites.create_site(
             config.DB_PATH,
@@ -1594,10 +1635,12 @@ def v1_sites_create(
             origin_url=body.origin_url,
             listed=body.listed,
             max_sites=config.SITES_MAX_PER_ACCOUNT,
-            terms_version=body.accept_terms,
+            terms_version=site_terms,
         )
     except (ValueError, db_sites.OriginError) as exc:
         return _sites_error(exc)
+    if config.TERMS_VERSION and body.accept_terms == config.TERMS_VERSION:
+        terms_mod.record(auth.client.id, body.accept_terms, via="site")
     secret = created.pop("origin_secret")
     if config.SITES_AUTO_APPROVE:
         next_step = (
@@ -1670,6 +1713,8 @@ def v1_sites_update(
         return _sites_error(exc)
     if updated is None:
         return JSONResponse(status_code=404, content={"ok": False, "error": "site_not_found"})
+    if "accept_terms" in fields and config.TERMS_VERSION and body.accept_terms == config.TERMS_VERSION:
+        terms_mod.record(auth.client.id, body.accept_terms, via="site")
     return {"ok": True, "site": _owner_view(updated, auth.client.id)}
 
 
@@ -2918,6 +2963,9 @@ def _issue_paywall_challenge(
     client = auth.client
     if payee_flags.paid_service_paused(client.id):
         return _paid_service_paused_response()
+    refused = terms_mod.seller_refusal(client.id)
+    if refused is not None:
+        return refused
 
     # Minimum payable lifetime. The macaroon follows the invoice claim window,
     # the same way a top-up does, so a 24h invoice is not trapped behind a 10-minute token.
@@ -3606,6 +3654,9 @@ def _paywall_x402(
             return blocked
     if payee_flags.paid_service_paused(auth.client.id):
         return _paid_service_paused_response()
+    refused = terms_mod.seller_refusal(auth.client.id)
+    if refused is not None:
+        return refused
     resource_url = _http_resource_url(body.resource_url)
     if resource_url is None:
         return JSONResponse(
