@@ -732,6 +732,22 @@ def _migrate_pricing(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_region_block_events_created ON region_block_events(created_at)"
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS terms_acceptances (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          client_id INTEGER NOT NULL,
+          terms_version TEXT NOT NULL,
+          accepted_at INTEGER NOT NULL,
+          via TEXT NOT NULL,
+          FOREIGN KEY(client_id) REFERENCES clients(id)
+        )
+        """
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_terms_acceptances_client_version "
+        "ON terms_acceptances(client_id, terms_version)"
+    )
 
 
 def hash_api_key(api_key: str) -> str:

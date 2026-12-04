@@ -9,6 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-04
 
+`satsgate` 0.5.2 and the connect page 0.18.3. Core 0.20.11 goes with them. `satsgate-sdk` 0.10.2, `satsgate-proxy` 0.17.1, `satsgate-mcp` 0.15.0, and the hosted gate 0.15.5 are unchanged.
+
+### Added
+- `satsgate init`, `satsgate try`, and `satsgate status` take `--accept-terms`. On a server that asks for terms acceptance, a person running `satsgate init` or `satsgate try` is asked once, with the vendor declaration and a link to the terms. An agent is never asked and nothing is recorded without `--accept-terms`.
+- JSON output of `init`, `try`, and `status` adds `terms`: `version`, `accepted`, `can_charge`, `grace_until`, and `next_step`. When the account cannot charge yet, `init` and `try` end with `status: "terms_required"` and exit 0. The setup is saved. `init` skips the test 402 and `try` shows no invoice.
+- `satsgate status` shows a `Terms:` line. When the account cannot charge yet, it lists `terms_not_accepted` under warnings and exits 3.
+- The connect page shows a second box under the wallet box when the account has not accepted the current terms: "I accept the Satsgate terms" with a link to the terms and the vendor declaration. Continue stays disabled until every box on the screen is checked. One line says whether the account cannot charge yet, can keep charging through the grace date, or is paused. The answer is sent with the signature to `POST /v1/connect/evm/verify`.
+
+## [0.20.11] - 2026-12-04
+
+Core 0.20.11. The terms page is version 2026-12-04; the 2026-11-27 version stays at `/terms/2026-11-27`. See the package release above.
+
+### Added
+- Account-level terms acceptance. It is enforced only when `SATSGATE_TERMS_VERSION` is the effective date (YYYY-MM-DD) and `SATSGATE_TERMS_GRACE_UNTIL` is set. `SATSGATE_TERMS_GRACE_UNTIL` must be at least 14 days after the effective date, or the core refuses to start.
+- An account opened on or after the effective date cannot charge buyers, in live or test mode, until it accepts. An account opened before the effective date may keep charging through the end of the grace date (UTC). After that, charging pauses until it accepts. Acceptance turns charging back on at once.
+- Only new charges stop: issuing a 402 challenge, and x402 verify and settle. A buyer who already paid a Lightning invoice still gets the unlock. The seller's own server (proxy, SDK, protect) gets HTTP 403 `terms_not_accepted` with the next step, and shows its buyer 502 `paywall_unavailable`. The hosted gate gets the neutral HTTP 503 `service_unavailable` from the core and shows its buyer the usual 502 `paywall_unavailable`.
+- New table `terms_acceptances`, one row per account and version. Rows are only added. `POST /v1/client/terms` with `{"accept_terms": "<version>"}` records acceptance with the account key. The same version again is a no-op. A different version is 400 `terms_version_mismatch`. This call is not region-blocked.
+- `GET /v1/client` and `GET /v1/connect/evm` add `terms_version`, `terms_accepted`, `terms_accepted_at`, `terms_grace_until`, `terms_can_charge`, and `terms_next_step`. `GET /v1/connect/evm` also adds `terms_url` when acceptance is enforced. `POST /v1/connect/evm/verify` takes an optional `accept_terms`.
+- One acceptance covers the account and its sites. Accepting stamps the account's sites with the version, and `POST /v1/sites` no longer needs `accept_terms` when the account already accepted the current version.
+- `GET /v1/admin/compliance` adds `terms_version`, `terms_grace_until`, `terms_grace_days_left`, and `terms_accounts_pending`.
+
+### Changed
+- The terms page (version 2026-12-04) explains how a vendor accepts, the grace period for existing accounts, the blocked countries and regions including the Crimea, Donetsk, and Luhansk regions of Ukraine, the vendor declaration, and no circumvention with a VPN, a proxy, or Tor.
+
+## [Package release] - 2026-12-04
+
 `satsgate-sdk` 0.10.2, `satsgate-proxy` 0.17.1, and the connect page 0.18.2. Core 0.20.10 and the hosted gate 0.15.5 go with them. `satsgate` 0.5.1 and `satsgate-mcp` 0.15.0 are unchanged; a fresh `satsgate init` picks up the new proxy and SDK within its existing ranges.
 
 ### Changed

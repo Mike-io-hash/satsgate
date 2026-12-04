@@ -30,6 +30,7 @@ from satsgate_sdk import SatsgateClient, SatsgateError, create_account
 
 from satsgate import catalog as price_table
 from satsgate import files, guide
+from satsgate import terms as terms_flow
 
 DEFAULT_API = "https://api.satsgate.org"
 _LOCAL_HTTP = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -101,6 +102,7 @@ class InitOptions:
     paid_tools: list[tuple[str, int]] = field(default_factory=list)
     usdc: str | None = None
     prices: list[tuple[str, int | str]] = field(default_factory=list)
+    accept_terms: bool = False
 
 
 @dataclass
@@ -142,6 +144,7 @@ class _Run:
     catalog: list[dict[str, Any]] | None = None
     detection: dict[str, Any] | None = None
     config_state: str = "new"
+    terms: dict[str, Any] | None = None
 
 
 class _Console:
@@ -320,6 +323,7 @@ def _payload(run: _Run) -> dict[str, Any]:
         "detection": run.detection,
         "test_402": run.test_402,
         "lud21": run.lud21,
+        "terms": run.terms,
         "address_options": run.address_options,
         "start_command": run.start_command,
         "next_steps": list(run.next_steps),
@@ -333,7 +337,9 @@ def _payload(run: _Run) -> dict[str, Any]:
 
 def _emit(console: _Console, run: _Run) -> None:
     if console.human:
-        if run.exit_code == 0:
+        if run.exit_code == 0 and run.status == "terms_required" and run.terms:
+            console.say(str(run.terms["next_step"]))
+        elif run.exit_code == 0:
             console.say("Ready.")
         elif run.error:
             console.say(run.error["message"])
@@ -1099,6 +1105,10 @@ _PROBE_FIX = {
     "x402_mainnet_disabled": (
         "The test 402 failed: this Satsgate API does not take real USDC. No payment was sent. "
         "Run satsgate init --usdc=test for Base Sepolia, or satsgate init --usdc=off for Lightning only."
+    ),
+    "terms_not_accepted": (
+        "The test 402 failed: this account cannot charge buyers until you accept the Satsgate terms. "
+        "No payment was sent. Run satsgate status --accept-terms."
     ),
     "payee_evm_not_verified": (
         "The test 402 failed: the USDC wallet is not verified. No payment was sent. "
@@ -2051,7 +2061,20 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             )
             return
         target = _probe_target(options, settings, table)
-        console.step("Check: one unpaid request through the proxy, to see the 402 a buyer gets. Nothing is paid.")
+        run.terms = terms_flow.settle(
+            peeked,
+            api_url=raw_url,
+            key=run.account_key,
+            transport=sdk_transport,
+            accept=options.accept_terms,
+            ask=console.ask if console.human else None,
+            say=console.say if console.human else None,
+            warnings=run.warnings,
+        )
+        # Without accepted terms a new account cannot charge: the setup is saved, the 402 check is skipped.
+        charge_ok = run.terms is None or bool(run.terms["can_charge"])
+        if charge_ok:
+            console.step("Check: one unpaid request through the proxy, to see the 402 a buyer gets. Nothing is paid.")
 
         def probe_and_check() -> bool:
             if not _probe(
@@ -2069,7 +2092,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             save_last_check(run, root, run.payee or address, (run.lud21 or {}).get("supported"))
             return True
 
-        if not probe_and_check():
+        if charge_ok and not probe_and_check():
             if not (
                 run.error
                 and run.error.get("code") == "x402_mainnet_disabled"
@@ -2091,7 +2114,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             target = _probe_target(options, settings, table)
             if not probe_and_check():
                 return
-        if not _offer_other_address(run, console, client, probe_and_check):
+        if charge_ok and not _offer_other_address(run, console, client, probe_and_check):
             return
         if run.lud21 and run.lud21.get("supported") is False and not console.human:
             run.address_options = guide.address_options()
@@ -2113,6 +2136,10 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             run.catalog = price_table.to_json(table)
             run.detection = dict(table.detection)
         _fill_next_steps(run, options, table, existing)
+        if run.terms and run.terms.get("next_step"):
+            run.next_steps.insert(0, str(run.terms["next_step"]))
+        if not charge_ok:
+            run.status = "terms_required"
         _finish_success(run, console)
     finally:
         client.close()

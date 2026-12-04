@@ -1,4 +1,5 @@
 import { ApiError } from './api-error.js'
+import { verifyBody } from './terms.js'
 
 export { ApiError }
 
@@ -50,8 +51,8 @@ export function postChallenge(token, address, options = {}) {
   return request('/v1/connect/evm/challenge', { method: 'POST', token, body })
 }
 
-export function postVerify(token, address, signature) {
-  return request('/v1/connect/evm/verify', { method: 'POST', token, body: { address, signature } })
+export function postVerify(token, address, signature, acceptTerms) {
+  return request('/v1/connect/evm/verify', { method: 'POST', token, body: verifyBody(address, signature, acceptTerms) })
 }
 
 export function postAlertEmail(token, email) {

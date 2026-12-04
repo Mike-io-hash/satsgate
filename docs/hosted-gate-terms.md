@@ -1,8 +1,20 @@
 # Satsgate hosted gate: terms of use
 
-Effective date: 2026-11-27.
+Effective date: 2026-12-04.
 
 These terms cover the hosted gate at `https://gate.satsgate.org` and the prepaid balance a vendor holds with Satsgate. They are the agreement for that service as of the effective date above. If you do not accept a new version, stop using the service.
+
+They also apply when you use the Satsgate API, `satsgate init`, the self-hosted proxy, `protect`, `@paid_tool`, or the connect page at `https://satsgate.org/connect` with the Satsgate service.
+
+## Accepting these terms
+
+A vendor accepts these terms by an affirmative act: ticking the terms box on the connect page, answering yes in `satsgate init` or `satsgate try`, passing `--accept-terms` to `satsgate init`, `satsgate try`, or `satsgate status`, or sending the current version in `accept_terms` to the API. Satsgate records the version accepted and the time of acceptance. Creating an account, connecting a wallet, or continuing to use the service does not by itself record acceptance.
+
+A vendor who opens an account on or after the effective date cannot charge buyers, in live or test mode, until they accept these terms.
+
+A vendor who already had an account before the effective date may keep charging buyers through the end of a grace date that is at least 14 days after the effective date. The exact grace date is shown in `satsgate init`, `satsgate status`, and on the connect page. After that date, Satsgate pauses charging for that account until the vendor accepts these terms. Acceptance turns charging back on at once.
+
+When a new version takes effect, Satsgate asks vendors to accept it the next time they use `satsgate init`, `satsgate status`, or the connect page. A vendor who does not accept a new version must stop using the service.
 
 ## What Satsgate is
 
@@ -42,9 +54,17 @@ A refund, when one is given, is a credit to the prepaid balance only. Satsgate d
 
 ## Access, sanctions, and receipts
 
-Quotes and signups from Cuba, Iran, and North Korea are refused when that country list is configured. EVM payout addresses are checked against a sanctions list. A receipt lasts up to 24 hours. After it expires, or after its uses are spent, the buyer needs a new payment.
+Satsgate does not provide its service to vendors or buyers located in, resident in, or ordinarily based in Cuba, Iran, North Korea, or the Crimea, Donetsk, or Luhansk regions of Ukraine (together, the **blocked countries and regions**), or to anyone on a sanctions list maintained by the United States, the United Nations, the European Union, or the United Kingdom. When the country list is configured, Satsgate refuses requests from IP addresses in Cuba, Iran, or North Korea, and from Tor exit nodes. An IP address check cannot reliably detect the Crimea, Donetsk, or Luhansk regions, so those regions are covered by these terms and by the vendor declaration below.
+
+**Vendor declaration.** By accepting these terms, a vendor declares that: (a) the vendor is not located in, resident in, or ordinarily based in a blocked country or region; (b) the vendor is not on a sanctions list maintained by the United States, the United Nations, the European Union, or the United Kingdom, and is not owned or controlled by anyone who is; and (c) the vendor does not use Satsgate on behalf of, or to collect payments for, anyone described in (a) or (b). The vendor must tell Satsgate promptly if any of this stops being true.
+
+**No circumvention.** No one may use a VPN, a proxy, Tor, or any other tool to hide or misrepresent their location in order to get around the region block, or help anyone else do so.
+
+EVM payout addresses are checked against a sanctions list. A receipt lasts up to 24 hours. After it expires, or after its uses are spent, the buyer needs a new payment.
 
 Satsgate has no duty to monitor vendor content or activity. It may disable a site or account used for illegal or sanctioned activity.
+
+These checks are reasonable efforts. They are not a guarantee that every request from a blocked country or region is detected. Nothing in this section limits the vendor's own responsibility to comply with sanctions laws that apply to the vendor.
 
 ## Contact
 
@@ -57,3 +77,5 @@ Buyers do not get Satsgate accounts. Satsgate does not collect buyer personal da
 ## Changes
 
 A new version is identified by its effective date. If you do not accept it, stop using the service.
+
+The version of 2026-11-27 remains available at `https://satsgate.org/terms/2026-11-27`.

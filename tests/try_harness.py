@@ -59,8 +59,8 @@ class Answers:
 
 
 class Core:
-    def __init__(self, tmp_path: Path) -> None:
-        self.module = _load_app(tmp_path, SATSGATE_FREE_QUOTA="500")
+    def __init__(self, tmp_path: Path, terms_env: dict[str, str] | None = None) -> None:
+        self.module = _load_app(tmp_path, SATSGATE_FREE_QUOTA="500", **(terms_env or {}))
         self.http = TestClient(self.module.app)
         self.http.__enter__()
         self.transport = RecordingSync(self.http)

@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 # Load env vars from .env if present. Existing process env wins.
 load_dotenv()
 
-APP_VERSION = "0.20.10"
+APP_VERSION = "0.20.11"
 
 # production is the safe default. Local mock/dev only runs when this is explicit.
 SATSGATE_ENV = os.environ.get("SATSGATE_ENV", "production").strip().lower() or "production"
@@ -223,6 +223,35 @@ def _terms_url() -> str:
 
 TERMS_VERSION = _terms_version()
 TERMS_URL = _terms_url()
+
+
+_TERMS_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# Account-level acceptance is enforced only when this date is set (see app/terms.py).
+TERMS_GRACE_UNTIL = os.environ.get("SATSGATE_TERMS_GRACE_UNTIL", "").strip()
+TERMS_GRACE_MIN_DAYS = 14
+
+
+def _terms_day(value: str):
+    import datetime as _dt
+
+    if not _TERMS_DATE.match(value or ""):
+        return None
+    try:
+        return _dt.date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _check_terms_grace() -> None:
+    if not TERMS_GRACE_UNTIL:
+        return
+    effective = _terms_day(TERMS_VERSION)
+    grace = _terms_day(TERMS_GRACE_UNTIL)
+    if effective is None or grace is None or (grace - effective).days < TERMS_GRACE_MIN_DAYS:
+        raise RuntimeError(
+            "Refusing to start: SATSGATE_TERMS_GRACE_UNTIL needs SATSGATE_TERMS_VERSION set to the effective date "
+            f"(YYYY-MM-DD), and must be a YYYY-MM-DD date at least {TERMS_GRACE_MIN_DAYS} days after it."
+        )
 
 
 def _gate_public_base() -> str:
@@ -685,6 +714,7 @@ def validate_startup() -> None:
             "Refusing to start: SATSGATE_SITES_AUTO_APPROVE is on and SATSGATE_TERMS_VERSION is empty. "
             "Set the terms version or turn auto-approve off."
         )
+    _check_terms_grace()
     # A malformed key fails boot. An unset key does not: current clients keep working.
     site_secret_key()
     if GATE_TOKEN and not is_local_env():

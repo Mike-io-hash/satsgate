@@ -28,6 +28,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from satsgate import files, guide
+from satsgate import terms as terms_flow
 from satsgate.init import (
     DEFAULT_API,
     _account_path,
@@ -82,6 +83,7 @@ class TryOptions:
     replace_lightning_address: bool = False
     cwd: Path | None = None
     poll_seconds: float = 2.0
+    accept_terms: bool = False
 
 
 @dataclass
@@ -96,6 +98,8 @@ class _TryState:
     key_id: int | None = None
     api_key: str = ""
     extra_steps: list[str] = field(default_factory=list)
+    terms: dict[str, Any] | None = None
+    terms_notice: str | None = None
 
 
 def demo_app() -> Starlette:
@@ -166,6 +170,7 @@ def _payload(run: _Run, state: _TryState) -> dict[str, Any]:
         "lud21": state.lud21,
         "check_command": state.check_command,
         "paid": state.paid,
+        "terms": state.terms,
         "files": run.files,
         "address_options": state.address_options,
         "next_steps": list(run.next_steps),
@@ -589,6 +594,30 @@ def _execute(
         if console.human:
             console.say(f"Account {run.account['key_preview']} fp {run.account['fingerprint']}")
         try:
+            info = client.get_client()
+        except SatsgateError:
+            info = {}
+        state.terms = terms_flow.settle(
+            info,
+            api_url=run.api_url,
+            key=run.account_key,
+            transport=sdk_transport,
+            accept=options.accept_terms,
+            ask=console.ask if console.human else None,
+            say=console.say if console.human else None,
+            warnings=run.warnings,
+        )
+        # An existing account still in grace goes on to the test payment; its notice is shown at the end.
+        if state.terms and state.terms.get("next_step"):
+            if state.terms["can_charge"]:
+                state.terms_notice = str(state.terms["next_step"])
+            else:
+                run.next_steps.append(str(state.terms["next_step"]))
+        if state.terms and not state.terms["can_charge"]:
+            # No invoice is shown: this account cannot charge yet. Nothing was paid.
+            run.status = "terms_required"
+            return
+        try:
             created_key = client.create_api_key(label=KEY_LABEL, resource_prefix=RESOURCE)
         except SatsgateError as exc:
             _fail(run, code=_error_code(exc), step="create_api_key", message=str(exc), exit_code=1, status="failed")
@@ -921,5 +950,7 @@ def run_try(
             _fail(run, code="failed", step="try", message=exc.__class__.__name__, exit_code=1, status="failed")
     finally:
         _restore_http(previous)
+    if state.terms_notice:
+        run.next_steps.append(state.terms_notice)
     _emit(console, run, state)
     return run.exit_code

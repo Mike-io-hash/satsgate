@@ -1,7 +1,7 @@
 """Public text guard: style, placeholders, internal names.
 
 T-DM.1 through T-DM.9. ``tests/fixtures/openapi-0.20.3.json`` is the historical
-production snapshot of core 0.20.3. The OpenAPI test pins the exact 0.20.10
+production snapshot of core 0.20.3. The OpenAPI test pins the exact 0.20.11
 delta against that snapshot: ``info.version``, the two route descriptions, and
 the connect challenge body.
 An unknown core version fails instead of skipping.
@@ -784,7 +784,7 @@ def _app_version() -> str:
     return re.search(r'^APP_VERSION = "([^"]+)"', text, re.M).group(1)
 
 
-_CORE_VERSION = "0.20.10"
+_CORE_VERSION = "0.20.11"
 _VERSION_REFRESH = "core version changed: refresh the OpenAPI snapshot and its expected delta"
 _OPENAPI_SHA256 = "f93c71e3b43da7f9fe3acaabefeaa3ce559c09e7cb998713518f84fdc1f4ff8b"
 _FORECAST_OLD = "Pace of recent paid unlocks, in milisatoshis. Never names a pack."
@@ -800,7 +800,7 @@ _TOPUP_NEW = (
     "key cannot top up. The credited millisatoshis include the per-top-up bonus."
 )
 _OPENAPI_DELTA = (
-    (("info", "version"), "0.20.3", "0.20.10"),
+    (("info", "version"), "0.20.3", "0.20.11"),
     (("paths", "/v1/usage/forecast", "get", "description"), _FORECAST_OLD, _FORECAST_NEW),
     (("paths", "/v1/topup/lightning", "post", "description"), _TOPUP_OLD, _TOPUP_NEW),
 )
@@ -843,6 +843,7 @@ def test_t_m1_2_openapi_delta_is_exact(tmp_path: Path) -> None:
         assert _at(fixture, path) == old, path
         _put(expected, path, new)
     _apply_connect_resume_schema(expected)
+    _apply_terms_acceptance_schema(expected)
     live = _load_production_openapi(tmp_path / "openapi.sqlite3")
     assert _canonical(live) == _canonical(expected)
 
@@ -872,6 +873,68 @@ def _apply_connect_resume_schema(document: dict) -> None:
     path["requestBody"]["content"]["application/json"]["schema"] = {
         "$ref": "#/components/schemas/EvmConnectChallengeIn",
     }
+
+
+TERMS_ACCEPT_IN = {
+    "properties": {
+        "accept_terms": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Accept Terms",
+        }
+    },
+    "additionalProperties": False,
+    "type": "object",
+    "required": ["accept_terms"],
+    "title": "TermsAcceptIn",
+}
+TERMS_ACCEPT_PATH = {
+    "post": {
+        "summary": "V1 Client Terms",
+        "description": "Accept the current terms for this account. Same version again is a no-op. Not region-blocked.",
+        "operationId": "v1_client_terms_v1_client_terms_post",
+        "parameters": [
+            {
+                "name": "X-Api-Key",
+                "in": "header",
+                "required": False,
+                "schema": {
+                    "anyOf": [{"type": "string"}, {"type": "null"}],
+                    "title": "X-Api-Key",
+                },
+            }
+        ],
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/TermsAcceptIn"},
+                }
+            },
+        },
+        "responses": {
+            "200": {
+                "description": "Successful Response",
+                "content": {"application/json": {"schema": {}}},
+            },
+            "422": {
+                "description": "Validation Error",
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": "#/components/schemas/HTTPValidationError"},
+                    }
+                },
+            },
+        },
+    }
+}
+
+
+def _apply_terms_acceptance_schema(document: dict) -> None:
+    """0.20.11 adds POST /v1/client/terms and its request body."""
+    document["components"]["schemas"]["TermsAcceptIn"] = TERMS_ACCEPT_IN
+    document["paths"]["/v1/client/terms"] = TERMS_ACCEPT_PATH
 
 
 def test_t_m1_4_spelling_scan() -> None:
