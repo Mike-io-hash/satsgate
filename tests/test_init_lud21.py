@@ -77,7 +77,7 @@ def test_la_1_1_address_without_verify_warns_and_finishes(tmp_path: Path) -> Non
     calls = _status_calls(transport)
     assert len(calls) == 1
     assert calls[0].method == "GET"
-    assert dict(calls[0].url.params) == {"expected_resource": "route:first", "consume": "false", "charge": "false"}
+    assert dict(calls[0].url.params) == {"expected_resource": "route:default", "consume": "false", "charge": "false"}
     assert calls[0].headers["x-api-key"].startswith("sgr_")
     macaroon = calls[0].headers["authorization"].removeprefix("L402 ")
     assert ":" not in macaroon
@@ -146,7 +146,7 @@ def test_la_1_5_human_mode_prints_the_result(tmp_path: Path) -> None:
             tmp_path,
             transport,
             json_mode=False,
-            stdin=Scripted(["\n", "n\n"], tty=True),
+            stdin=Scripted(["\n", "n\n", "\n", "n\n"], tty=True),
         )
     finally:
         http.__exit__(None, None, None)

@@ -68,7 +68,7 @@ def test_init_1_1_mcp_with_paid_tools_writes_the_route_and_probes_tools_call(cor
     assert mcp_route["methods"] == ["POST", "DELETE"]
     assert mcp_route["mcp"] == {
         "signal": "in_band",
-        "default": "free",
+        "default": {"price_sats": 10, "access": "per_request"},
         "tools": {
             "deep_search": {"price_sats": 21, "access": "per_request"},
             "summarize": {"price_sats": 5, "access": "per_request"},
@@ -83,16 +83,19 @@ def test_init_1_1_mcp_with_paid_tools_writes_the_route_and_probes_tools_call(cor
     status_calls = [item for item in transport.requests if item.url.path.startswith("/v1/paywall/status/")]
     assert dict(status_calls[0].url.params)["expected_resource"] == "route:mcp:deep_search"
     assert "example_tool_placeholder" not in body["warnings"]
-    assert any("http://127.0.0.1:8080/mcp" in step and "deep_search (21 sats)" in step for step in body["next_steps"])
+    assert any("http://127.0.0.1:8080/mcp" in step and "Every other tool: 10 sats." in step for step in body["next_steps"])
 
 
-def test_init_1_2_mcp_without_tools_writes_the_placeholder_and_warns(core, work: Path) -> None:
+def test_init_1_2_mcp_without_tools_charges_every_tool_10_sats(core, work: Path) -> None:
+    """No placeholder any more: the default price covers every tool, and the check calls an unlisted name."""
     _module, _http, transport = core
     code, body, _out, _err = invoke(work, transport, kind="mcp")
     assert code == 0, body
-    assert body["route"]["tools"] == {"example_tool": 10}
-    assert "example_tool_placeholder" in body["warnings"]
-    assert any("example_tool is a placeholder" in step and "--paid-tool NAME=SATS" in step for step in body["next_steps"])
+    assert body["route"]["tools"] == {}
+    assert body["route"]["default"] == 10
+    assert body["route"]["resource"] == "route:mcp:satsgate_check"
+    assert "example_tool_placeholder" not in body["warnings"]
+    assert "catalog_not_detected" in body["warnings"]
 
 
 def test_init_1_3_mcp_rerun_is_idempotent(core, work: Path) -> None:
@@ -109,15 +112,16 @@ def test_init_1_4_api_is_the_agent_default_and_keeps_the_route(core, work: Path)
     code, body, _out, _err = invoke(work, transport)
     assert code == 0, body
     assert body["kind"] == "api"
-    assert body["route"]["name"] == "first"
+    assert body["route"]["name"] == "default"
     assert body["route"]["kind"] == "api"
-    assert body["route"]["resource"] == "route:first"
+    assert body["route"]["path"] == "/**"
+    assert body["route"]["resource"] == "route:default"
     assert body["test_402"] == {"ok": True, "rail_lightning": True, "rail_x402": False, "debited": False}
 
 
 def test_init_1_5_human_mcp_asks_kind_tool_and_price(core, work: Path) -> None:
     _module, _http, transport = core
-    stdin = Scripted(["mcp\n", "deep_search\n", "21\n", "merchant@pay.example\n", "n\n"], tty=True)
+    stdin = Scripted(["mcp\n", "merchant@pay.example\n", "n\n", "deep_search 21\n", "\n", "n\n"], tty=True)
     code, body, out, _err = invoke(
         work, transport, stdin=stdin, json_mode=False, lightning_address=None, want_usdc=None, framework=None
     )
@@ -128,15 +132,16 @@ def test_init_1_5_human_mcp_asks_kind_tool_and_price(core, work: Path) -> None:
     assert document["routes"][0]["mcp"]["tools"] == {"deep_search": {"price_sats": 21, "access": "per_request"}}
 
 
-def test_init_1_6_human_no_longer_asks_usdc_or_snippet(core, work: Path) -> None:
+def test_init_1_6_human_asks_usdc_once_with_its_cost_and_not_the_snippet(core, work: Path) -> None:
+    """The one USDC question says what it takes (a wallet, about 2 minutes). The snippet stays a flag."""
     _module, _http, transport = core
-    stdin = Scripted(["\n", "merchant@pay.example\n", "n\n"], tty=True)
+    stdin = Scripted(["\n", "merchant@pay.example\n", "n\n", "\n", "n\n"], tty=True)
     code, _body, out, err = invoke(
         work, transport, stdin=stdin, json_mode=False, lightning_address=None, want_usdc=None, framework=None
     )
     assert code == 0, out
     assert stdin.lines == []
-    assert "USDC" not in err
+    assert err.count("Also accept USDC on Base? You need to connect a wallet (about 2 minutes). [y/N] ") == 1
     assert "Origin snippet" not in err
     assert not (work / "satsgate_fastapi_verify.py").exists()
 
@@ -194,7 +199,7 @@ def test_init_1_9_human_tries_another_address_and_rechecks(core, work: Path, mon
             item = self.lines.pop(0)
             return item() if callable(item) else item
 
-    stdin = _Answers(["\n", "merchant@pay.example\n", "y\n", other], tty=True)
+    stdin = _Answers(["\n", "merchant@pay.example\n", "n\n", "\n", "y\n", other], tty=True)
     code, _body, out, _err = invoke(
         work, transport, stdin=stdin, json_mode=False, lightning_address=None, want_usdc=None, framework=None
     )
@@ -253,8 +258,8 @@ def test_init_1_12_render_yaml_mcp_is_valid_for_the_proxy(tmp_path: Path, monkey
     assert settings.routes[0].resource == "route:mcp"
 
 def test_init_1_13_usdc_off_names_base_in_next_steps(core, work: Path) -> None:
-    """T-INIT.1.13: when USDC is off, next steps name USDC on Base and --want-usdc."""
-    usdc_off = "To also accept USDC on Base, run satsgate init again with --want-usdc."
+    """T-INIT.1.13: when USDC is off, next steps name USDC on Base and --usdc."""
+    usdc_off = "To also accept USDC on Base, run satsgate init --usdc. It gives you a link to connect a wallet."
     _module, _http, transport = core
     code, body, _out, _err = invoke(work, transport)
     assert code == 0, body
@@ -263,7 +268,7 @@ def test_init_1_13_usdc_off_names_base_in_next_steps(core, work: Path) -> None:
 
     human = work.parent / "human"
     human.mkdir()
-    stdin = Scripted(["\n", "merchant@pay.example\n", "n\n"], tty=True)
+    stdin = Scripted(["\n", "merchant@pay.example\n", "n\n", "\n", "n\n"], tty=True)
     human_code, _b, out, _e = invoke(
         human, transport, stdin=stdin, json_mode=False, lightning_address=None, want_usdc=None, framework=None
     )
@@ -276,6 +281,6 @@ def test_init_1_13_usdc_off_names_base_in_next_steps(core, work: Path) -> None:
     assert linked_code == 0, linked_body
     assert usdc_off not in linked_body["next_steps"]
     assert any(
-        "Open the connect link" in step and "satsgate init again with --want-usdc" in step
+        "Open the link in .satsgate/connect-link.txt" in step and "--usdc=test" in step
         for step in linked_body["next_steps"]
     )

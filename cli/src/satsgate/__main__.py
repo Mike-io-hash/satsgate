@@ -6,6 +6,7 @@ import argparse
 import sys
 
 from satsgate import __version__
+from satsgate.catalog import CatalogError, parse_flag
 from satsgate.init import InitOptions, parse_paid_tool, run_init
 from satsgate.status import StatusOptions, run_status
 from satsgate.trial import TryOptions, run_try
@@ -25,13 +26,22 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
     init.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
     init.add_argument("--lightning-address", default=None, help="Lightning Address that receives payments.")
-    init.add_argument("--want-usdc", action="store_true", help="Offer USDC test mode when the EVM payee is verified.")
+    init.add_argument(
+        "--usdc",
+        nargs="?",
+        const="live",
+        default=None,
+        choices=("live", "test", "off"),
+        help="Also accept USDC on Base: --usdc (real USDC), --usdc=test (Base Sepolia), or --usdc=off. "
+        "Default: on when your wallet is already verified. Without a wallet, init gives you a connect link.",
+    )
+    init.add_argument("--want-usdc", action="store_true", help="Old name of --usdc=test. Still works.")
     init.add_argument("--docker", action="store_true", help="Also write docker-compose.satsgate.yml.")
     init.add_argument(
         "--framework",
         choices=("fastapi", "express", "nginx", "none"),
         default=None,
-        help="Origin check to copy next to the config.",
+        help="Proxy signature check to copy next to the config (it refuses requests that skip the proxy).",
     )
     init.add_argument(
         "--kind",
@@ -39,14 +49,28 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="What you charge for: an HTTP API or a remote MCP server. Human mode asks. Agent default: api.",
     )
-    init.add_argument("--path", default="/paid/**", help="API route path. Default: /paid/**.")
+    init.add_argument(
+        "--price",
+        action="append",
+        default=[],
+        metavar="TARGET=SATS",
+        help="Price of a route (starts with /) or an MCP tool, in sats or free. Repeat for more. "
+        "Examples: --price /weather=15 --price /stats=free --price deep_search=25. "
+        "Everything else costs 10 sats; /health, /docs, /openapi.json, /robots.txt, and /favicon.ico are free.",
+    )
+    init.add_argument(
+        "--path",
+        default=None,
+        help="Write the single-route config of satsgate 0.4: one route at 10 sats on this path. "
+        "Leave it out for the price table.",
+    )
     init.add_argument("--mcp-path", default="/mcp", help="MCP endpoint path with --kind mcp. Default: /mcp.")
     init.add_argument(
         "--paid-tool",
         action="append",
         default=[],
         metavar="NAME=SATS",
-        help="With --kind mcp, a tool to charge for and its price in sats. Repeat for more tools.",
+        help="Same as --price NAME=SATS for an MCP tool (needs --kind mcp). Still works.",
     )
     init.add_argument(
         "--upstream",
@@ -55,8 +79,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     init.add_argument(
         "--public-url",
-        default="http://127.0.0.1:8080",
-        help="Buyer-facing proxy URL used when USDC test mode is on. Buyers need a public URL.",
+        default=None,
+        help="Buyer-facing proxy URL used for USDC offers. Default: http://127.0.0.1:8080. Buyers need a public URL.",
     )
     init.add_argument("--yaml-out", default=None, help="Config path. Default: satsgate-proxy.yaml.")
     init.add_argument("--new-account", action="store_true", help="Open another account even if one is saved.")
@@ -116,6 +140,8 @@ def options_from(args: argparse.Namespace) -> InitOptions:
         path=args.path,
         upstream=args.upstream,
         public_url=args.public_url,
+        usdc=args.usdc,
+        prices=list(args.parsed_prices),
         yaml_out=args.yaml_out,
         new_account=bool(args.new_account),
         replace_lightning_address=bool(args.replace_lightning_address),
@@ -172,6 +198,13 @@ def run(argv: list[str] | None = None) -> int:
     if parsed and args.kind != "mcp":
         parser.error("--paid-tool needs --kind mcp")
     args.parsed_tools = parsed
+    prices = []
+    for value in args.price:
+        try:
+            prices.append(parse_flag(value))
+        except CatalogError as exc:
+            parser.error(str(exc))
+    args.parsed_prices = prices
     return run_init(options_from(args))
 
 

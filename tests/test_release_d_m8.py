@@ -101,7 +101,7 @@ def test_t_d_7_2c_a_challenge_amount_other_than_10_fails_the_probe(tmp_path: Pat
     assert code == 1
     assert body["error"]["step"] == "test_402"
     assert body["error"]["code"] == "paywall_unavailable"
-    assert body["error"]["message"] == "The test 402 failed. No payment was sent."
+    assert body["error"]["message"] == "The test 402 failed. No payment was sent. Run satsgate status to check the account."
     assert body["test_402"]["debited"] is False
 
 

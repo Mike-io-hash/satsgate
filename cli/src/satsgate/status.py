@@ -80,17 +80,23 @@ def _yaml_summary(root: Path, config: str) -> dict[str, Any] | None:
         if not isinstance(item, dict):
             continue
         entry: dict[str, Any] = {"name": item.get("name"), "path": item.get("path"), "usdc": bool(item.get("x402"))}
+        if item.get("x402"):
+            entry["usdc_mode"] = str(item.get("x402_mode") or "test")
         if isinstance(item.get("mcp"), dict):
             tools = item["mcp"].get("tools") if isinstance(item["mcp"].get("tools"), dict) else {}
             entry["kind"] = "mcp"
             entry["tools"] = {
                 str(name): value.get("price_sats") for name, value in tools.items() if isinstance(value, dict)
             }
+            default = item["mcp"].get("default")
+            entry["default"] = default.get("price_sats") if isinstance(default, dict) else "free"
+            entry["free_tools"] = [str(name) for name, value in tools.items() if value == "free"]
         else:
             entry["kind"] = "api"
             entry["price_sats"] = item.get("price_sats")
         routes.append(entry)
-    return {"config": config, "readable": True, "host": host, "port": port, "routes": routes}
+    free = [str(item) for item in data.get("free_paths") or []]
+    return {"config": config, "readable": True, "host": host, "port": port, "routes": routes, "free_paths": free}
 
 
 def _local_target(host: str) -> str | None:
@@ -212,6 +218,7 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
         "usdc": None,
         "proxy": None,
         "routes": None,
+        "free_paths": None,
         "sites": None,
         "address_options": None,
         "next_steps": [],
@@ -289,6 +296,7 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
     summary_yaml = _yaml_summary(root, options.config)
     if summary_yaml is not None and summary_yaml.get("readable"):
         body["routes"] = summary_yaml["routes"]
+        body["free_paths"] = summary_yaml.get("free_paths")
     elif summary_yaml is not None:
         body["warnings"].append("config_not_readable")
     body["proxy"] = _proxy_health(summary_yaml, health_transport)
@@ -338,11 +346,17 @@ def _human_lines(body: dict[str, Any]) -> list[str]:
     for route in body["routes"] or []:
         if route.get("kind") == "mcp":
             tools = ", ".join(f"{name} {price} sats" for name, price in (route.get("tools") or {}).items())
-            lines.append(f"Route {route['name']} {route['path']}: MCP, {tools}, USDC {'on' if route['usdc'] else 'off'}")
+            default = route.get("default")
+            other = "other tools free" if default == "free" else f"other tools {default} sats"
+            free = route.get("free_tools") or []
+            listed = ", ".join(part for part in (tools, other, ("free: " + ", ".join(free)) if free else "") if part)
+            lines.append(f"Route {route['name']} {route['path']}: MCP, {listed}, USDC {'on' if route['usdc'] else 'off'}")
         else:
             lines.append(
                 f"Route {route['name']} {route['path']}: {route.get('price_sats')} sats, USDC {'on' if route['usdc'] else 'off'}"
             )
+    if body.get("free_paths"):
+        lines.append("Free paths: " + ", ".join(body["free_paths"]))
     sites = body["sites"]
     if sites and sites["count"]:
         lines.append(f"Hosted gate sites: {sites['count']}, live {sites['live']}")
