@@ -1,4 +1,6 @@
 fastapi>=0.111.0
+# OpenTelemetry API 1.46.0 made get_logger() keyword-only. FastAPI 0.165.1 still passes positional arguments.
+opentelemetry-api>=1.44.0,<1.46
 uvicorn[standard]>=0.30.0
 python-dotenv>=1.0.1
 httpx>=0.27.0
