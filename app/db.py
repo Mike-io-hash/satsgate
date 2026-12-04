@@ -687,6 +687,34 @@ def _migrate_pricing(conn: sqlite3.Connection) -> None:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS payee_blocked_addresses (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          client_id INTEGER NOT NULL,
+          address TEXT NOT NULL,
+          blocked_at INTEGER NOT NULL,
+          source TEXT NOT NULL,
+          unblocked_at INTEGER,
+          UNIQUE (client_id, address),
+          FOREIGN KEY(client_id) REFERENCES clients(id)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS payee_flag_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          client_id INTEGER NOT NULL,
+          address_short TEXT,
+          action TEXT NOT NULL,
+          source TEXT NOT NULL,
+          reason TEXT,
+          created_at INTEGER NOT NULL,
+          FOREIGN KEY(client_id) REFERENCES clients(id)
+        )
+        """
+    )
 
 
 def hash_api_key(api_key: str) -> str:

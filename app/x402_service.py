@@ -265,8 +265,10 @@ def peek_authorization(
 
 
 def _refuse_flagged(client_id: int) -> None:
-    if db_x402.payee_is_flagged(config.DB_PATH, client_id=client_id):
-        raise x402.X402Error("payee_not_allowed", status=403)
+    from . import payee_flags
+
+    if payee_flags.paid_service_paused(client_id):
+        raise x402.X402Error(payee_flags.BUYER_PAUSED_ERROR, status=503)
 
 
 def _require_model_b(client_id: int, offer: dict) -> None:

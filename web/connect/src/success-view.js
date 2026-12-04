@@ -18,7 +18,7 @@ export function successView({ h, formatAddress, result }) {
     return successNode(h, block)
   })
   return h('section', {}, [
-    h('h2', {}, [COPY.verified]),
+    h('h2', {}, [result && result.payee_flagged === true ? COPY.savedTitle : COPY.verified]),
     h('p', { class: 'addr verified' }, [formatAddress(address)]),
     result && result.payee_evm_kind === 'contract' ? h('p', { class: 'hint' }, [COPY.contractWallet]) : null,
     ...items,

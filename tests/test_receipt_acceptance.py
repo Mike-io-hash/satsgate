@@ -1635,8 +1635,8 @@ def test_geoblock_and_ofac_screens(tmp_path, monkeypatch):
             "/internal/gate/x402/receipt",
             json={"slug": "my-shop", "path": "/paid", "payment_signature": "not-a-signature"},
         )
-        assert refused.status_code == 403, refused.text
-        assert refused.json()["error"] == "payee_not_allowed"
+        assert refused.status_code == 503, refused.text
+        assert refused.json()["error"] == "service_unavailable"
 
 
 def test_ofac_update_rejects_non_xml_and_tiny_files(tmp_path, monkeypatch):

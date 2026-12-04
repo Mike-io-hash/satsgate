@@ -98,7 +98,9 @@ def render(kind: str, *, client_id: int, params: dict) -> tuple[str, str, str]:
                 f"Account #{int(client_id)}",
                 f"USDC payouts to {shown} were turned off because that address is on a sanctions list.",
                 "USDC was turned off on your sites.",
-                "If you think this is a mistake, write to the support address. Do not send a private key.",
+                "Paid service is paused for this account, Lightning included: buyers cannot pay your sites, "
+                "and credit top-ups are paused. Your credit balance is kept.",
+                "Next step: contact Satsgate support. Do not send a private key.",
             ]
         )
         return "Satsgate: a payout address was blocked", text, _html_of(text)

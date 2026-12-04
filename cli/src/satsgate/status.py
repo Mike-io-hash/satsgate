@@ -303,8 +303,17 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
     if body["proxy"] is not None and body["proxy"]["running"] is False:
         body["next_steps"].append("The proxy is not answering. Start it: uvx --env-file .env satsgate-proxy --config " + options.config)
     usdc_routes = [r["name"] for r in body["routes"] or [] if r.get("usdc")]
-    body["usdc"] = {"payee_verified": bool(info.get("payee_evm_verified")), "routes": usdc_routes}
-    if usdc_routes and not body["usdc"]["payee_verified"]:
+    body["usdc"] = {
+        "payee_verified": bool(info.get("payee_evm_verified")),
+        "payee_flagged": bool(info.get("payee_flagged")),
+        "routes": usdc_routes,
+    }
+    if body["usdc"]["payee_flagged"]:
+        attention.append("usdc_payee_flagged")
+        body["next_steps"].append(
+            "Paid service is paused for this account: its payout address is blocked. Buyers cannot pay your sites, and credit top-ups are paused. Your credit balance is kept. Next step: contact Satsgate support (see SUPPORT.md in the repository)."
+        )
+    elif usdc_routes and not body["usdc"]["payee_verified"]:
         attention.append("usdc_payee_not_verified")
     body["sites"] = _sites(api_url, key, sdk_transport)
     body["warnings"].extend(attention)
@@ -324,6 +333,8 @@ def _human_lines(body: dict[str, Any]) -> list[str]:
     if account.get("suspended"):
         lines.append("The account is suspended.")
     lines.append(f"Lightning Address: {body['payee_lightning_address'] or 'not set'}")
+    if (body.get("usdc") or {}).get("payee_flagged"):
+        lines.append("Paid service: paused for this account (Lightning and USDC).")
     lud21 = body["lud21"]
     if lud21 is not None:
         state = {True: "advertises LUD-21 verify", False: "does not advertise LUD-21 verify", None: "not checked"}[
@@ -343,17 +354,19 @@ def _human_lines(body: dict[str, Any]) -> list[str]:
     else:
         running = {True: "running", False: "not running", None: "not checked"}[proxy["running"]]
         lines.append(f"Proxy {proxy['listen']}: {running}")
+    usdc_word = "paused" if (body.get("usdc") or {}).get("payee_flagged") else None
     for route in body["routes"] or []:
+        route_usdc = usdc_word or ("on" if route["usdc"] else "off")
         if route.get("kind") == "mcp":
             tools = ", ".join(f"{name} {price} sats" for name, price in (route.get("tools") or {}).items())
             default = route.get("default")
             other = "other tools free" if default == "free" else f"other tools {default} sats"
             free = route.get("free_tools") or []
             listed = ", ".join(part for part in (tools, other, ("free: " + ", ".join(free)) if free else "") if part)
-            lines.append(f"Route {route['name']} {route['path']}: MCP, {listed}, USDC {'on' if route['usdc'] else 'off'}")
+            lines.append(f"Route {route['name']} {route['path']}: MCP, {listed}, USDC {route_usdc}")
         else:
             lines.append(
-                f"Route {route['name']} {route['path']}: {route.get('price_sats')} sats, USDC {'on' if route['usdc'] else 'off'}"
+                f"Route {route['name']} {route['path']}: {route.get('price_sats')} sats, USDC {route_usdc}"
             )
     if body.get("free_paths"):
         lines.append("Free paths: " + ", ".join(body["free_paths"]))

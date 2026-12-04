@@ -174,3 +174,40 @@ describe('usdc card', () => {
     assert.equal(cardView({ h, model: { shown: false }, checked: true, onChange: () => {} }), null)
   })
 })
+
+describe('paused paid service', () => {
+  test('a flagged account gets "Address saved" and the paused message with the next step', async () => {
+    const { successView } = await import('../src/success-view.js')
+    const root = successView({
+      h,
+      formatAddress: (value) => String(value || ''),
+      result: {
+        payee_evm_address: '0x1111111111111111111111111111111111111111',
+        payee_flagged: true,
+        usdc_resumed_live: 0,
+        usdc_resumed_test: 0,
+        usdc_not_resumed: 0,
+        usdc_paused: 0,
+        usdc_dead_sites: 0,
+        usdc_funded: null,
+        usdc_blocked: null,
+      },
+    })
+    assert.equal(textOf(root.children[0]), COPY.savedTitle)
+    assert.notEqual(COPY.savedTitle, COPY.verified)
+    const text = textOf(root)
+    assert.match(text, /Paid service is paused for this account/)
+    assert.match(text, /Next step: contact Satsgate support/)
+    assert.doesNotMatch(text, /sanction/i)
+  })
+
+  test('an unflagged result keeps "Verified ✓"', async () => {
+    const { successView } = await import('../src/success-view.js')
+    const root = successView({
+      h,
+      formatAddress: (value) => String(value || ''),
+      result: { ...resumed, payee_flagged: false },
+    })
+    assert.equal(textOf(root.children[0]), COPY.verified)
+  })
+})

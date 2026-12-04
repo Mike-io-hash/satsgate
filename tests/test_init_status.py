@@ -55,7 +55,7 @@ def test_st_1_1_after_init_reports_account_address_quota_and_routes(core: Core, 
     assert body["routes"] == [{"name": "first", "path": "/paid/**", "usdc": False, "kind": "api", "price_sats": 10}]
     assert body["proxy"] == {"listen": "127.0.0.1:8080", "running": True, "version": "0.15.1"}
     assert str(health.requests[0].url) == "http://127.0.0.1:8080/healthz"
-    assert body["usdc"] == {"payee_verified": False, "routes": []}
+    assert body["usdc"] == {"payee_verified": False, "payee_flagged": False, "routes": []}
     assert body["sites"] == {"count": 0, "live": 0}
     assert body["address_options"] == guide.address_options()
     new = core.transport.requests[before:]

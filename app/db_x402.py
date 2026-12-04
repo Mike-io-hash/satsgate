@@ -92,6 +92,7 @@ def connect_session(db_path: str, token: str, *, now: int | None = None) -> dict
         "kind": "contract" if row["payee_evm_kind"] == "contract" else "eoa",
         "usdc_sites_on": counts["usdc_sites_on"],
         "usdc_sites_paused": counts["usdc_sites_paused"],
+        "payee_flagged": payee_is_flagged(db_path, client_id=int(row["id"])),
     }
 
 
@@ -108,6 +109,10 @@ def begin_payee_challenge(
     from . import ofac
 
     if ofac.listed(checksum):
+        _refuse_listed_payee(db_path, client_id=int(client_id), address=checksum, now=now)
+    from . import payee_flags
+
+    if payee_flags.reconnect_blocked(db_path, client_id=int(client_id), address=checksum):
         raise x402.X402Error("payee_not_allowed", status=403)
     nonce = "0x" + secrets.token_hex(16)
     expires = now + int(config.X402_PAYEE_CHALLENGE_SECONDS)
@@ -158,6 +163,10 @@ def verify_payee_signature(
     from . import ofac
 
     if ofac.listed(checksum):
+        _refuse_listed_payee(db_path, client_id=int(client_id), address=checksum, now=now)
+    from . import payee_flags
+
+    if payee_flags.reconnect_blocked(db_path, client_id=int(client_id), address=checksum):
         raise x402.X402Error("payee_not_allowed", status=403)
     with _connect(db_path) as conn:
         row = conn.execute("SELECT * FROM clients WHERE id = ?", (int(client_id),)).fetchone()
@@ -238,6 +247,13 @@ def verify_payee_signature(
                 """,
                 (now, now, int(client_id)),
             )
+        payee_flags.after_verify(
+            conn,
+            client_id=int(client_id),
+            previous=previous,
+            new_address=checksum,
+            now=now,
+        )
         resume_asked = bool(consume_connect) and x402.message_has_resume_action(current_message)
         resumed = {
             "usdc_resumed_live": 0,
@@ -306,6 +322,7 @@ def verify_payee_signature(
         "usdc_dead_sites": int(counts["usdc_dead_sites"]),
         "usdc_funded": funded,
         "usdc_blocked": resumed["usdc_blocked"],
+        "payee_flagged": payee_is_flagged(db_path, client_id=int(client_id)),
     }
 
 
@@ -389,18 +406,60 @@ def verified_payees(db_path: str) -> list[dict]:
     ]
 
 
-def flag_payee(db_path: str, *, client_id: int, now: int):
-    """Mark the payee and turn x402 off. The outbox stores a shortened address only."""
+def _refuse_listed_payee(db_path: str, *, client_id: int, address: str, now: int) -> None:
+    """Flag the account for a listed payout address the seller tried to connect, then refuse."""
+    from . import email_send, webhook_send
+
+    queued = flag_payee(
+        db_path,
+        client_id=int(client_id),
+        now=int(now),
+        address=address,
+        source="connect",
+    )
+    if getattr(queued, "email", False):
+        email_send.notify()
+    if getattr(queued, "webhook", False):
+        webhook_send.notify()
+    raise x402.X402Error("paid_service_paused", status=403)
+
+
+def flag_payee(
+    db_path: str,
+    *,
+    client_id: int,
+    now: int,
+    address: object = None,
+    source: str = "ofac_reload",
+):
+    """Mark the payee and turn x402 off. The outbox stores a shortened address only.
+
+    ``address`` is the payout address that triggered the mark: the current
+    verified address on a list reload, or the one the seller tried to connect.
+    When the account is already flagged, a new listed address is still recorded
+    as a flagging address; the mark itself is not rewritten.
+    """
     from . import db_alert_email
     from .security_events import Fanout
+    from . import payee_flags
 
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM clients WHERE id = ?", (int(client_id),)).fetchone()
-        if row is None or row["payee_flagged_at"] is not None:
+        if row is None:
             conn.execute("ROLLBACK")
             return Fanout()
+        record = address if address is not None else row["payee_evm_address"]
+        if row["payee_flagged_at"] is not None:
+            payee_flags.block_address(
+                conn, client_id=int(client_id), address=record, source=source, now=int(now)
+            )
+            conn.execute("COMMIT")
+            return Fanout()
         conn.execute("UPDATE clients SET payee_flagged_at = ? WHERE id = ?", (int(now), int(client_id)))
+        payee_flags.on_flagged(
+            conn, client_id=int(client_id), address=record, now=int(now), source=source
+        )
         conn.execute(
             "UPDATE sites SET rail_x402 = 0, updated_at = ? WHERE client_id = ?",
             (int(now), int(client_id)),
@@ -412,7 +471,7 @@ def flag_payee(db_path: str, *, client_id: int, now: int):
             conn,
             client_id=int(client_id),
             to_email=to_email,
-            address=row["payee_evm_address"] or "",
+            address=record or "",
             now=int(now),
         )
         if queued:

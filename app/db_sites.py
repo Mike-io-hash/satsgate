@@ -758,17 +758,20 @@ def update_site(
             requested=x402_mode,
         )
         payee_verified = True
+        payee_flagged = False
         if turning_on:
             payee = conn.execute(
-                "SELECT payee_evm_verified_at FROM clients WHERE id = ?",
+                "SELECT payee_evm_verified_at, payee_flagged_at FROM clients WHERE id = ?",
                 (int(client_id),),
             ).fetchone()
             payee_verified = payee is not None and payee["payee_evm_verified_at"] is not None
+            payee_flagged = payee is not None and payee["payee_flagged_at"] is not None
         blocked = x402_turn_on_block(
             next_mode=next_mode,
             turning_on=turning_on,
             set_mode=set_x402_mode,
             payee_verified=payee_verified,
+            payee_flagged=payee_flagged,
         )
         if blocked:
             conn.execute("ROLLBACK")
