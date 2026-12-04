@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 # Load env vars from .env if present. Existing process env wins.
 load_dotenv()
 
-APP_VERSION = "0.20.9"
+APP_VERSION = "0.20.10"
 
 # production is the safe default. Local mock/dev only runs when this is explicit.
 SATSGATE_ENV = os.environ.get("SATSGATE_ENV", "production").strip().lower() or "production"
@@ -492,6 +492,18 @@ GEOBLOCK_COUNTRIES = _geoblock_countries()
 GEOIP_DB = os.environ.get("SATSGATE_GEOIP_DB", "/data/geoip/dbip-country-lite.mmdb").strip() or (
     "/data/geoip/dbip-country-lite.mmdb"
 )
+# Known Tor exit nodes (one IP per line, from the Tor Project bulk exit list).
+# scripts/tor_exit_update.py writes it. Tor exits are refused at the same points
+# as the country list, and only while that list is set. A missing or stale file
+# lets requests through (fail open) and shows in GET /v1/admin/compliance.
+TOR_EXITS_FILE = os.environ.get("SATSGATE_TOR_EXITS_FILE", "/data/tor/tor-exits.txt").strip() or (
+    "/data/tor/tor-exits.txt"
+)
+TOR_BLOCK = bool(GEOBLOCK_COUNTRIES) and os.environ.get("SATSGATE_TOR_BLOCK", "1").strip() != "0"
+TOR_EXITS_MAX_AGE_SECONDS = _optional_int(
+    "SATSGATE_TOR_EXITS_MAX_AGE_HOURS", 24, minimum=1, maximum=24 * 30
+) * 3600
+GEOIP_MAX_AGE_DAYS = _optional_int("SATSGATE_GEOIP_MAX_AGE_DAYS", 45, minimum=1, maximum=365)
 OFAC_EVM_FILE = os.environ.get("SATSGATE_OFAC_EVM_FILE", "/data/ofac/ofac_evm.txt").strip() or "/data/ofac/ofac_evm.txt"
 RESEND_API_KEY = os.environ.get("SATSGATE_RESEND_API_KEY", "").strip()
 EMAIL_ENABLED = os.environ.get("SATSGATE_EMAIL_ENABLED", "1").strip() != "0"

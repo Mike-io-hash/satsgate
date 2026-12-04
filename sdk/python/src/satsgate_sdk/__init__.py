@@ -11,12 +11,14 @@ Python client for the satsgate API under model B.
 - ``SatsgateClient.create_connect_link`` mints a one-time browser link. The URL is not logged.
 - The customer backend submits ``Authorization: L402 ...`` and satsgate verifies it.
 - ``max_uses`` / ``access_seconds`` on a challenge, with ``consume=True``, say what one payment buys.
-- ``paywall_challenge(..., buyer_ip=)`` sends the end buyer's address. The server
-  uses it only when the TCP peer is a trusted proxy.
+- ``paywall_challenge(..., buyer_ip=)``, ``paywall_verify(..., buyer_ip=)`` and
+  ``poll_paywall(..., buyer_ip=)`` send the end buyer's address. The server uses it
+  for buyer limits only when the TCP peer is a trusted proxy. With a country list
+  set, it is also screened, only to refuse (HTTP 451).
 """
 
 from .client import SatsgateClient, SatsgateError, create_account
 
-__version__ = "0.10.1"
+__version__ = "0.10.2"
 
 __all__ = ["SatsgateClient", "SatsgateError", "create_account"]

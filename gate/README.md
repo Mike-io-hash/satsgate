@@ -4,7 +4,7 @@ Open to everyone. On `gate.satsgate.org`, a new site goes live by itself after a
 
 The hosted gate. One process serves many approved sites at `https://gate.satsgate.org/<slug>/<path>`.
 
-Version **0.15.4**. Works with core 0.20.3 or later and gate 0.15.2 or later. This process sells a signed receipt and nothing else. It does not call the origin, relay the buyer, or serve seller content. A site can offer Lightning, x402 (USDC on one Base network), or both. x402 is off until the merchant turns it on. A new site stores no mode. Turning x402 on without a mode stores test (Base Sepolia). Live (Base) is a separate choice and is on by default on api.satsgate.org. Test mode issues a receipt and does not debit the prepaid service balance. Live mode and Lightning debit the unlock fee from the prepaid service balance when the receipt is issued. The self-hosted proxy, `satsgate-proxy`, is a different program. In `mode: paywall` it still forwards and still charges after a successful origin. In `mode: receipt` it checks `Satsgate-Receipt` and does not call core. This process has no origin secret and does not call the facilitator. A debit from this gate still has a null `api_key_id`, because the gate authenticates with `GATE_TOKEN` rather than an `sgr_` key.
+Version **0.15.5**. Works with core 0.20.3 or later and gate 0.15.2 or later. This process sells a signed receipt and nothing else. It does not call the origin, relay the buyer, or serve seller content. A site can offer Lightning, x402 (USDC on one Base network), or both. x402 is off until the merchant turns it on. A new site stores no mode. Turning x402 on without a mode stores test (Base Sepolia). Live (Base) is a separate choice and is on by default on api.satsgate.org. Test mode issues a receipt and does not debit the prepaid service balance. Live mode and Lightning debit the unlock fee from the prepaid service balance when the receipt is issued. The self-hosted proxy, `satsgate-proxy`, is a different program. In `mode: paywall` it still forwards and still charges after a successful origin. In `mode: receipt` it checks `Satsgate-Receipt` and does not call core. This process has no origin secret and does not call the facilitator. A debit from this gate still has a null `api_key_id`, because the gate authenticates with `GATE_TOKEN` rather than an `sgr_` key.
 
 ## USDC payments: Base network only
 
@@ -29,7 +29,7 @@ The routes are not in the public OpenAPI document. When the token is unset they 
 
 ## What a request does
 
-`GET /` is service JSON (`name`, `version`, `delivery`, `terms`, `abuse`). `GET /healthz` stays `{"ok": true, "component": "satsgate-gate", "version": "0.15.4"}`. The gate does not read the request body. `HEAD` returns the same headers and no body. Responses set `Cache-Control: no-store`.
+`GET /` is service JSON (`name`, `version`, `delivery`, `terms`, `abuse`). `GET /healthz` stays `{"ok": true, "component": "satsgate-gate", "version": "0.15.5"}`. The gate does not read the request body. `HEAD` returns the same headers and no body. Responses set `Cache-Control: no-store`.
 
 1. `GET /internal/gate/sites/<slug>/status` on every request. This is not cached. Anything other than `approved` is HTTP 404. A registered site that is pending or disabled answers `site_not_active` with a short `hint`, and nothing is charged. Pending and disabled look the same. An unknown slug answers `not_found`.
 2. The site record (origin URL, routes, rails, `x402_mode`) is cached for `SATSGATE_GATE_CACHE_SECONDS` (default 5). A config that still contains `origin_secret` is rejected. A disable still takes effect on the next request because step 1 is uncached.
@@ -62,7 +62,7 @@ Compose builds this directory and does not publish a port. Caddy is the only pub
 | `SATSGATE_ABUSE_CONTACT` | empty | Bare email included on `GET /`. |
 | `SATSGATE_TERMS_URL` | empty | https URL included on the 402 when set. |
 
-`GET /healthz` returns `{"ok": true, "component": "satsgate-gate", "version": "0.15.4"}`.
+`GET /healthz` returns `{"ok": true, "component": "satsgate-gate", "version": "0.15.5"}`.
 
 ## Turn on x402
 

@@ -1,4 +1,4 @@
-"""Country lookup for credit-pack quotes. The database is a local MMDB file.
+"""Country lookup for the region block. The database is a local MMDB file.
 
 An empty country list does no lookup. A configured list with a missing or
 unreadable database fails closed. An unknown address is allowed. The file is
@@ -69,6 +69,12 @@ def _current():
         return reader
 
 
+def ensure_ready() -> None:
+    """Raise GeoblockUnavailable when the list is set and the database cannot be read."""
+    if config.GEOBLOCK_COUNTRIES:
+        _current()
+
+
 def country_for_ip(ip: str) -> str | None:
     if not config.GEOBLOCK_COUNTRIES:
         return None
@@ -100,11 +106,42 @@ def blocked_country(ip: str | None) -> str | None:
     return code
 
 
-def status() -> dict:
+def _build_epoch(reader) -> int | None:
+    try:
+        epoch = reader.metadata().build_epoch
+    except Exception:  # noqa: BLE001
+        return None
+    if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch <= 0:
+        return None
+    return epoch
+
+
+def status(now: float | None = None) -> dict:
+    """Country list state for GET /v1/admin/compliance.
+
+    ``geoip_stale`` is true when the database was built more than
+    SATSGATE_GEOIP_MAX_AGE_DAYS ago. A stale database still answers (only a
+    missing one fails closed); the flag is for monitoring.
+    """
     if not config.GEOBLOCK_COUNTRIES:
         return {"geoblock": "off"}
     try:
-        _current()
+        reader = _current()
     except GeoblockUnavailable:
-        return {"geoblock": "unavailable", "countries": sorted(config.GEOBLOCK_COUNTRIES)}
-    return {"geoblock": "ok", "countries": sorted(config.GEOBLOCK_COUNTRIES)}
+        return {
+            "geoblock": "unavailable",
+            "countries": sorted(config.GEOBLOCK_COUNTRIES),
+            "geoip_built_at": None,
+            "geoip_age_days": None,
+            "geoip_stale": None,
+        }
+    epoch = _build_epoch(reader)
+    clock = time.time() if now is None else now
+    age_days = None if epoch is None else max(0, int((clock - epoch) // 86400))
+    return {
+        "geoblock": "ok",
+        "countries": sorted(config.GEOBLOCK_COUNTRIES),
+        "geoip_built_at": None if epoch is None else time.strftime("%Y-%m-%d", time.gmtime(epoch)),
+        "geoip_age_days": age_days,
+        "geoip_stale": None if age_days is None else age_days > int(config.GEOIP_MAX_AGE_DAYS),
+    }

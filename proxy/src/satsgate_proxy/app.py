@@ -278,7 +278,25 @@ def _challenge_response(
     return _price_notice(challenge, reason, route, notice)
 
 
+BUYER_REGION_MESSAGE = "Not available in your region."
+
+
+def _region_refused(notice: _Notice | None = None) -> Response:
+    """Neutral answer when the core refuses the buyer's region (or a Tor exit)."""
+    return _json(451, "region_unavailable", notice, detail=BUYER_REGION_MESSAGE)
+
+
+def _buyer_ip(request: Request, settings: Settings) -> str | None:
+    return buyer_ip_for_core(
+        peer=_peer(request),
+        forwarded_for=request.headers.get("x-forwarded-for"),
+        trusted_proxies=settings.trusted_proxies,
+    )
+
+
 def _x402_failure(result: CoreResult, notice: _Notice | None = None) -> Response:
+    if result.action == "region":
+        return _region_refused(notice)
     code = result.error
     status = result.http_status
     if result.action == "rejected" and status in {400, 402, 409} and code.isidentifier():
@@ -329,8 +347,9 @@ async def _unlock(request: Request, settings: Settings, route: PayRoute, header:
             route,
             authorization=f"{scheme} {macaroon}",
             payment_hash=fields["ph"],
+            buyer_ip=_buyer_ip(request, settings),
         )
-    return await unlock_with_preimage(client, settings, route, header)
+    return await unlock_with_preimage(client, settings, route, header, buyer_ip=_buyer_ip(request, settings))
 
 
 async def _pay_x402(
@@ -353,6 +372,7 @@ async def _pay_x402(
         route,
         payment_signature,
         request_path=request.url.path,
+        buyer_ip=_buyer_ip(request, settings),
     )
     if verified.action != "serve" or verified.amount_usd_atomic is None or not verified.payment_hash:
         return _x402_failure(verified, notice)
@@ -378,6 +398,7 @@ async def _pay_x402(
         route,
         payment_signature,
         request_path=request.url.path,
+        buyer_ip=_buyer_ip(request, settings),
     )
     if settled.action != "settled" or not settled.payment_response:
         return _x402_failure(settled, notice)
@@ -398,6 +419,8 @@ async def _serve_lightning(
 ) -> Response | str | None:
     """Confirm the Lightning payment, call the origin, and charge only after delivery."""
     unlocked = await _unlock(request, settings, route, authorization)
+    if unlocked.action == "region":
+        return _region_refused(notice)
     if unlocked.action == "pending":
         return _pending(unlocked, notice)
     if unlocked.action == "limited":
@@ -443,9 +466,12 @@ async def _serve_lightning(
         route,
         authorization=authorization,
         payment_hash=payment_hash.lower(),
+        buyer_ip=_buyer_ip(request, settings),
     )
     if charged.action == "charged":
         return exchanged.response(use_spent=None)
+    if charged.action == "region":
+        return _region_refused(notice)
     if charged.action == "fresh":
         return charged.error or "token_used_up"
     return _json(502, "paywall_unavailable", notice)
@@ -660,6 +686,8 @@ async def _paywall(
     )
     if challenge.action == "limited":
         return _limited(challenge, notice)
+    if challenge.action == "region":
+        return _region_refused(notice)
     if challenge.action != "challenge":
         return _json(502, "paywall_unavailable", notice)
     return _challenge_response(challenge, reason, route, notice)
@@ -703,7 +731,9 @@ async def admit_payment(
             or any(char in payment_signature for char in "\r\n")
         ):
             return _json(400, "bad_signature", notice)
-        verified = await verify_x402(client, settings, route, payment_signature, request_path=request.url.path)
+        verified = await verify_x402(
+            client, settings, route, payment_signature, request_path=request.url.path, buyer_ip=_buyer_ip(request, settings)
+        )
         if verified.action != "serve" or verified.amount_usd_atomic is None or not verified.payment_hash:
             return _x402_failure(verified, notice)
         return Admitted(
@@ -714,6 +744,8 @@ async def admit_payment(
         )
     if authorization is not None:
         unlocked = await _unlock(request, settings, route, authorization)
+        if unlocked.action == "region":
+            return _region_refused(notice)
         if unlocked.action == "pending":
             return _pending(unlocked, notice)
         if unlocked.action == "limited":
@@ -764,6 +796,8 @@ async def _challenge(
     )
     if challenge.action == "limited":
         return _limited(challenge, notice)
+    if challenge.action == "region":
+        return _region_refused(notice)
     if challenge.action != "challenge":
         return _json(502, "paywall_unavailable", notice)
     return _challenge_response(challenge, reason, route, notice)
@@ -783,7 +817,9 @@ async def settle_payment(
     """
     client: httpx.AsyncClient = request.app.state.http
     if admitted.rail == "x402":
-        settled = await settle_x402(client, settings, route, admitted.credential, request_path=request.url.path)
+        settled = await settle_x402(
+            client, settings, route, admitted.credential, request_path=request.url.path, buyer_ip=_buyer_ip(request, settings)
+        )
         if settled.action != "settled" or not settled.payment_response:
             return _x402_failure(settled, notice)
         return (("PAYMENT-RESPONSE", settled.payment_response),)
@@ -793,9 +829,12 @@ async def settle_payment(
         route,
         authorization=admitted.credential,
         payment_hash=admitted.payment_hash,
+        buyer_ip=_buyer_ip(request, settings),
     )
     if charged.action == "charged":
         return ()
+    if charged.action == "region":
+        return _region_refused(notice)
     if charged.action == "fresh":
         return await _challenge(request, settings, route, charged.error or "token_used_up", notice)
     return _json(502, "paywall_unavailable", notice)

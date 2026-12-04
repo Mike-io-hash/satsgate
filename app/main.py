@@ -751,11 +751,15 @@ class ClientPayeeIn(BaseModel):
 @app.post("/v1/client/payee")
 def v1_client_set_payee(
     body: ClientPayeeIn,
+    request: Request,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
     client = _account_client(x_api_key)
     if isinstance(client, JSONResponse):
         return client
+    blocked = _geoblock_quote(request, "lightning_address", client.id)
+    if blocked is not None:
+        return blocked
 
     payee = body.payee_lightning_address.strip()
     if not _looks_like_lightning_address(payee):
@@ -842,12 +846,16 @@ async def _read_payee_body(request: Request) -> tuple[object, object] | JSONResp
 @app.post("/v1/client/payee/evm/challenge")
 def v1_client_evm_challenge(
     body: EvmPayeeChallengeIn,
+    request: Request,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
     """Ask for an EIP-191 message. Nothing is written on chain and the stored address does not change."""
     client = _account_client(x_api_key)
     if isinstance(client, JSONResponse):
         return client
+    blocked = _geoblock_quote(request, "payee_challenge", client.id)
+    if blocked is not None:
+        return blocked
     try:
         challenge = db_x402.begin_payee_challenge(config.DB_PATH, client_id=client.id, address=body.address)
     except x402_mod.X402Error as exc:
@@ -872,6 +880,9 @@ async def v1_client_evm_payee(
     client = _account_client(x_api_key)
     if isinstance(client, JSONResponse):
         return client
+    blocked = _geoblock_quote(request, "payee_verify", client.id)
+    if blocked is not None:
+        return blocked
     parsed = await _read_payee_body(request)
     if isinstance(parsed, JSONResponse):
         return parsed
@@ -896,11 +907,14 @@ async def v1_client_evm_payee(
 
 
 @app.post("/v1/client/payee/evm/connect")
-def v1_client_evm_connect(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
+def v1_client_evm_connect(request: Request, x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
     """Mint a one-time browser link. The account key is not sent to the page."""
     client = _account_client(x_api_key)
     if isinstance(client, JSONResponse):
         return client
+    blocked = _geoblock_quote(request, "connect_link", client.id)
+    if blocked is not None:
+        return blocked
     if db.client_is_suspended(config.DB_PATH, client_id=client.id):
         return JSONResponse(status_code=403, content={"ok": False, "error": "account_suspended"})
     try:
@@ -946,12 +960,16 @@ def v1_connect_evm(x_connect_token: str | None = Header(default=None, alias="X-C
 @app.post("/v1/connect/evm/challenge")
 def v1_connect_evm_challenge(
     body: EvmConnectChallengeIn,
+    request: Request,
     x_connect_token: str | None = Header(default=None, alias="X-Connect-Token"),
 ):
     """Same challenge as the account-key route. A bad token does not start one."""
     session = _connect_session(x_connect_token)
     if isinstance(session, JSONResponse):
         return session
+    blocked = _geoblock_quote(request, "connect_challenge", session["client_id"])
+    if blocked is not None:
+        return blocked
     try:
         challenge = db_x402.begin_payee_challenge(
             config.DB_PATH,
@@ -985,6 +1003,9 @@ async def v1_connect_evm_verify(
     session = _connect_session(x_connect_token)
     if isinstance(session, JSONResponse):
         return session
+    blocked = _geoblock_quote(request, "connect_verify", session["client_id"])
+    if blocked is not None:
+        return blocked
     parsed = await _read_payee_body(request)
     if isinstance(parsed, JSONResponse):
         return parsed
@@ -1370,34 +1391,11 @@ def _sites_caller(x_api_key: str | None, *, write: bool) -> db_keys.Principal | 
     return auth
 
 
-def _geoblock_quote(request: Request) -> JSONResponse | None:
-    from .geoblock import GeoblockUnavailable, blocked_country
+def _geoblock_quote(request: Request, surface: str = "credit_quote", client_id: int | None = None) -> JSONResponse | None:
+    """Seller-side region block (country list and Tor exits). See app/region_block.py."""
+    from . import region_block
 
-    peer = request.client.host if request.client else None
-    try:
-        ip = resolve_client_ip(
-            peer=peer,
-            forwarded_for=request.headers.get("x-forwarded-for"),
-            trusted_proxies=config.TRUSTED_PROXIES,
-        )
-        code = blocked_country(ip)
-    except GeoblockUnavailable:
-        return JSONResponse(
-            status_code=503,
-            content={"ok": False, "error": "geoblock_unavailable"},
-            headers={"Cache-Control": "no-store"},
-        )
-    if code is None:
-        return None
-    return JSONResponse(
-        status_code=451,
-        content={
-            "ok": False,
-            "error": "region_unavailable",
-            "detail": "Credit purchases are not available from this region.",
-        },
-        headers={"Cache-Control": "no-store"},
-    )
+    return region_block.seller_block(request, surface=surface, client_id=client_id)
 
 
 def _terms_not_accepted() -> JSONResponse:
@@ -1572,12 +1570,16 @@ def v1_sites_mine(x_api_key: str | None = Header(default=None, alias="X-Api-Key"
 @app.post("/v1/sites")
 def v1_sites_create(
     body: SiteCreateIn,
+    request: Request,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
     """Register a site. The origin HMAC secret is returned once. New sites start pending."""
     auth = _sites_caller(x_api_key, write=True)
     if isinstance(auth, JSONResponse):
         return auth
+    blocked = _geoblock_quote(request, "site_create", auth.client.id)
+    if blocked is not None:
+        return blocked
     if db.client_is_suspended(config.DB_PATH, client_id=auth.client.id):
         return JSONResponse(status_code=403, content={"ok": False, "error": "account_suspended"})
     if config.TERMS_VERSION and body.accept_terms != config.TERMS_VERSION:
@@ -1635,11 +1637,15 @@ def v1_sites_get(slug: str, x_api_key: str | None = Header(default=None, alias="
 def v1_sites_update(
     slug: str,
     body: SiteUpdateIn,
+    request: Request,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
     auth = _sites_caller(x_api_key, write=True)
     if isinstance(auth, JSONResponse):
         return auth
+    blocked = _geoblock_quote(request, "site_update", auth.client.id)
+    if blocked is not None:
+        return blocked
     fields = body.model_fields_set
     if "rail_lightning" in fields or "rail_x402" in fields or "x402_mode" in fields:
         if auth.scope != db_keys.SCOPE_ACCOUNT:
@@ -1698,11 +1704,14 @@ def v1_sites_rotate_secret(slug: str, x_api_key: str | None = Header(default=Non
 
 
 @app.post("/v1/sites/{slug}/verify-origin")
-def v1_sites_verify_origin(slug: str, x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
+def v1_sites_verify_origin(slug: str, request: Request, x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
     """Ask the origin to prove the receipt checker is installed. Any site status is accepted."""
     auth = _sites_caller(x_api_key, write=True)
     if isinstance(auth, JSONResponse):
         return auth
+    blocked = _geoblock_quote(request, "site_verify_origin", auth.client.id)
+    if blocked is not None:
+        return blocked
     site = db_sites.get_site_for_client(config.DB_PATH, client_id=auth.client.id, slug=slug)
     if site is None:
         return JSONResponse(status_code=404, content={"ok": False, "error": "site_not_found"})
@@ -1727,11 +1736,15 @@ def v1_sites_verify_origin(slug: str, x_api_key: str | None = Header(default=Non
 def v1_site_routes_create(
     slug: str,
     body: RouteCreateIn,
+    request: Request,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
     auth = _sites_caller(x_api_key, write=True)
     if isinstance(auth, JSONResponse):
         return auth
+    blocked = _geoblock_quote(request, "route_create", auth.client.id)
+    if blocked is not None:
+        return blocked
     try:
         route = db_sites.add_route(
             config.DB_PATH,
@@ -1759,11 +1772,15 @@ def v1_site_routes_update(
     slug: str,
     route_id: int,
     body: RouteUpdateIn,
+    request: Request,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
     auth = _sites_caller(x_api_key, write=True)
     if isinstance(auth, JSONResponse):
         return auth
+    blocked = _geoblock_quote(request, "route_update", auth.client.id)
+    if blocked is not None:
+        return blocked
     fields = body.model_fields_set
     try:
         route = db_sites.update_route(
@@ -2146,7 +2163,7 @@ def v1_accounts(
                 status_code=409,
                 content={"ok": False, "error": "account_exists", "client_id": existing.id},
             )
-    blocked = _geoblock_quote(request)
+    blocked = _geoblock_quote(request, "signup")
     if blocked is not None:
         return blocked
     try:
@@ -2226,7 +2243,7 @@ def v1_topup_usdc(
             return x402_topup.settle_amount(client_id=client.id, encoded=payment_signature)
         except x402_mod.X402Error as exc:
             return JSONResponse(status_code=exc.status, content={"ok": False, "error": exc.code})
-    blocked = _geoblock_quote(request)
+    blocked = _geoblock_quote(request, "topup_usdc", client.id)
     if blocked is not None:
         return blocked
     base = str(request.base_url).rstrip("/")
@@ -2288,7 +2305,7 @@ def v1_topup_lightning(
             return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
     if client is not None and payee_flags.paid_service_paused(client.id):
         return _topup_paused_response()
-    blocked = _geoblock_quote(request)
+    blocked = _geoblock_quote(request, "topup_lightning", client.id if client is not None else None)
     if blocked is not None:
         return blocked
     msat_credit = credit_msat_for_principal(int(body.sats))
@@ -2812,6 +2829,11 @@ def v1_paywall_challenge(
     auth = _paywall_principal(x_api_key, body.resource)
     if isinstance(auth, JSONResponse):
         return auth
+    from . import region_block
+
+    blocked = region_block.paywall_block(request, x_satsgate_buyer_ip, surface="paywall_challenge", client_id=auth.client.id)
+    if blocked is not None:
+        return blocked
     if body.x402_mode is not None and not body.x402:
         return JSONResponse(
             status_code=400,
@@ -3403,6 +3425,7 @@ def _unlock_paywall(
 @app.post("/v1/paywall/verify")
 def v1_paywall_verify(
     body: PaywallVerifyIn,
+    request: Request,
     authorization: str | None = Header(default=None),
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
@@ -3424,6 +3447,9 @@ def v1_paywall_verify(
     auth = _paywall_principal(x_api_key, body.expected_resource)
     if isinstance(auth, JSONResponse):
         return auth
+    blocked = _paywall_region(request, request.headers.get("x-satsgate-buyer-ip"), "paywall_verify", auth.client.id)
+    if blocked is not None:
+        return blocked
 
     try:
         return _unlock_paywall(
@@ -3452,6 +3478,7 @@ def v1_paywall_verify(
 @app.get("/v1/paywall/status/{payment_hash}")
 def v1_paywall_status(
     payment_hash: str,
+    request: Request,
     expected_resource: str = Query(..., min_length=1, max_length=200),
     cost_credits: int = Query(default=1, ge=1, le=10_000),
     consume: bool = Query(
@@ -3480,6 +3507,9 @@ def v1_paywall_status(
     auth = _paywall_principal(x_api_key, expected_resource)
     if isinstance(auth, JSONResponse):
         return auth
+    blocked = _paywall_region(request, request.headers.get("x-satsgate-buyer-ip"), "paywall_status", auth.client.id)
+    if blocked is not None:
+        return blocked
 
     try:
         return _unlock_paywall(
@@ -3509,6 +3539,7 @@ def v1_paywall_status(
 @app.post("/v1/paywall/charge")
 def v1_paywall_charge(
     body: PaywallChargeIn,
+    request: Request,
     authorization: str | None = Header(default=None),
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
@@ -3523,6 +3554,9 @@ def v1_paywall_charge(
     auth = _paywall_principal(x_api_key, body.expected_resource)
     if isinstance(auth, JSONResponse):
         return auth
+    blocked = _paywall_region(request, request.headers.get("x-satsgate-buyer-ip"), "paywall_charge", auth.client.id)
+    if blocked is not None:
+        return blocked
     try:
         return _unlock_paywall(
             authorization=authorization,
@@ -3547,10 +3581,29 @@ def v1_paywall_charge(
         )
 
 
-def _paywall_x402(body: PaywallX402In, x_api_key: str | None, *, settle: bool):
+def _paywall_region(request: Request, buyer_header: str | None, surface: str, client_id: int) -> JSONResponse | None:
+    from . import region_block
+
+    return region_block.paywall_block(request, buyer_header, surface=surface, client_id=client_id)
+
+
+def _paywall_x402(
+    body: PaywallX402In,
+    x_api_key: str | None,
+    *,
+    settle: bool,
+    request: Request | None = None,
+    buyer_header: str | None = None,
+):
     auth = _paywall_principal(x_api_key, body.resource)
     if isinstance(auth, JSONResponse):
         return auth
+    if request is not None:
+        blocked = _paywall_region(
+            request, buyer_header, "paywall_x402_settle" if settle else "paywall_x402_verify", auth.client.id
+        )
+        if blocked is not None:
+            return blocked
     if payee_flags.paid_service_paused(auth.client.id):
         return _paid_service_paused_response()
     resource_url = _http_resource_url(body.resource_url)
@@ -3624,19 +3677,21 @@ def _paywall_x402(body: PaywallX402In, x_api_key: str | None, *, settle: bool):
 @app.post("/v1/paywall/x402/verify")
 def v1_paywall_x402_verify(
     body: PaywallX402In,
+    request: Request,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
     """Check a PAYMENT-SIGNATURE. serve=true means the caller may call the origin. No credit moves."""
-    return _paywall_x402(body, x_api_key, settle=False)
+    return _paywall_x402(body, x_api_key, settle=False, request=request, buyer_header=request.headers.get("x-satsgate-buyer-ip"))
 
 
 @app.post("/v1/paywall/x402/settle")
 def v1_paywall_x402_settle(
     body: PaywallX402In,
+    request: Request,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
     """Call only after the origin returned 2xx. The facilitator settles, then one credit is taken."""
-    return _paywall_x402(body, x_api_key, settle=True)
+    return _paywall_x402(body, x_api_key, settle=True, request=request, buyer_header=request.headers.get("x-satsgate-buyer-ip"))
 
 
 @app.get("/v1/tickets", include_in_schema=config.dev_endpoints_enabled())

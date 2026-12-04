@@ -79,6 +79,7 @@ export const ERROR_MESSAGES = {
   connect_link_invalid: 'This link is missing, expired, or already used. Ask for a new one with POST /v1/client/payee/evm/connect using your account key.',
   payee_not_allowed: 'This address cannot be used with Satsgate. Use a different wallet address. If you think this is a mistake, write to Satsgate support (see SUPPORT.md in the repository).',
   paid_service_paused: COPY.blockedBefore,
+  region_unavailable: "Requests from this region or from Tor aren't accepted. Nothing changed. See https://satsgate.org/terms",
   rate_limited: 'Too many attempts. Wait a minute and try again.',
   unreachable: 'Satsgate could not be reached. Try again in a minute.',
   cancelled: 'Cancelled. Nothing changed.',

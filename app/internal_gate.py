@@ -145,6 +145,13 @@ def _owner_principal(client: db.Client) -> db_keys.Principal:
     )
 
 
+def _buyer_region(request: Request, header: str | None, surface: str, client_id: int) -> JSONResponse | None:
+    """End-buyer region block. The gate sends X-Satsgate-Buyer-Ip on every call."""
+    from . import region_block
+
+    return region_block.buyer_block(request, header, surface=surface, client_id=client_id)
+
+
 def _json(result: JSONResponse | dict) -> JSONResponse | dict:
     if isinstance(result, JSONResponse):
         result.headers["Cache-Control"] = "no-store"
@@ -263,6 +270,9 @@ def internal_challenge(
             content={"ok": False, "error": payee_flags.BUYER_PAUSED_ERROR},
             headers=_NO_STORE,
         )
+    blocked = _buyer_region(request, x_satsgate_buyer_ip, "gate_challenge", client.id)
+    if blocked is not None:
+        return blocked
     plan = x402_service.quote_plan(site, route)
     test_mode = str(site.get("x402_mode") or "") == "test"
     if not test_mode and plan.get("price_currency") == "usd":
@@ -531,6 +541,9 @@ def _unlock(
         return _not_found()
     from . import main as core
 
+    blocked = _buyer_region(request, request.headers.get("x-satsgate-buyer-ip"), "gate_unlock", client.id)
+    if blocked is not None:
+        return blocked
     try:
         return _json(
             core._unlock_paywall(
@@ -646,7 +659,11 @@ def _balance_error(exc: ValueError) -> JSONResponse:
 
 
 @router.post("/internal/gate/receipt")
-def internal_receipt(body: GateReceiptIn, request: Request):
+def internal_receipt(
+    body: GateReceiptIn,
+    request: Request,
+    x_satsgate_buyer_ip: str | None = Header(default=None, alias="X-Satsgate-Buyer-Ip"),
+):
     """Confirm Lightning, debit one credit, and mint a receipt. Pending stays pending."""
     denied = _authorized(request)
     if denied is not None:
@@ -674,6 +691,9 @@ def internal_receipt(body: GateReceiptIn, request: Request):
             content={"ok": False, "error": payee_flags.BUYER_PAUSED_ERROR},
             headers=_NO_STORE,
         )
+    blocked = _buyer_region(request, x_satsgate_buyer_ip, "gate_receipt", client.id)
+    if blocked is not None:
+        return blocked
     if not bool(int(site.get("rail_lightning", 1))):
         return JSONResponse(status_code=400, content={"ok": False, "error": "rail_unavailable"}, headers=_NO_STORE)
     try:
@@ -890,7 +910,11 @@ def _json_with_payment_response(issued: dict) -> JSONResponse:
 
 
 @router.post("/internal/gate/x402/receipt")
-def internal_x402_receipt(body: X402ReceiptIn, request: Request):
+def internal_x402_receipt(
+    body: X402ReceiptIn,
+    request: Request,
+    x_satsgate_buyer_ip: str | None = Header(default=None, alias="X-Satsgate-Buyer-Ip"),
+):
     """Verify, settle, and mint a receipt. Test mode does not debit a credit."""
     denied = _authorized(request)
     if denied is not None:
@@ -921,6 +945,9 @@ def internal_x402_receipt(body: X402ReceiptIn, request: Request):
             content={"ok": False, "error": payee_flags.BUYER_PAUSED_ERROR},
             headers=_NO_STORE,
         )
+    blocked = _buyer_region(request, x_satsgate_buyer_ip, "gate_x402_receipt", client.id)
+    if blocked is not None:
+        return blocked
     if not bool(int(site.get("rail_x402", 0))):
         return JSONResponse(status_code=400, content={"ok": False, "error": "rail_unavailable"}, headers=_NO_STORE)
     resource = gate_resource(slug, path)

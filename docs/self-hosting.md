@@ -105,14 +105,20 @@ The tables below are the same settings the API reference describes.
 | `SATSGATE_TERMS_VERSION` | empty | Effective date of the terms you serve. |
 | `SATSGATE_TERMS_URL` | empty | https page linked from the API and the gate 402 when set. Empty means the key is present and null. |
 | `SATSGATE_ABUSE_CONTACT` | empty | Bare email. Shown on `GET /` of the gate when set. |
-| `SATSGATE_GEOBLOCK_COUNTRIES` | empty | ISO codes refused on signups and quotes. Empty skips the lookup. |
-| `SATSGATE_GEOIP_DB` | `/data/geoip/dbip-country-lite.mmdb` | DB-IP Country Lite. Required only when the country list is set. |
+| `SATSGATE_GEOBLOCK_COUNTRIES` | empty | ISO codes refused for sellers (signup, top-ups, payout addresses, sites, routes, paywall calls) and for buyers (402s and payment checks, Lightning and USDC, test mode included). Empty turns the region block off. |
+| `SATSGATE_GEOIP_DB` | `/data/geoip/dbip-country-lite.mmdb` | DB-IP Country Lite. Required when the country list is set. If it can't be read, every screened call answers 503 `geoblock_unavailable`. |
+| `SATSGATE_GEOIP_MAX_AGE_DAYS` | `45` | After this many days since the database build, `GET /v1/admin/compliance` reports `geoip_stale: true`. The database is still used. |
+| `SATSGATE_TOR_EXITS_FILE` | `/data/tor/tor-exits.txt` | Tor exit list written by `scripts/tor_exit_update.py` (run it every few hours). Used only when the country list is set. A missing file lets requests through and shows `tor_exits: missing` in compliance. |
+| `SATSGATE_TOR_BLOCK` | `1` | `0` turns off the Tor check while the country list stays on. |
+| `SATSGATE_TOR_EXITS_MAX_AGE_HOURS` | `24` | After this many hours the list shows `tor_exits: stale`. It is still used. |
 | `SATSGATE_OFAC_EVM_FILE` | `/data/ofac/ofac_evm.txt` | Local EVM addresses from the OFAC SDN list. Missing file fails open. |
 | `SATSGATE_SITES_MAX_PER_ACCOUNT` | 3 | Sites per account, including disabled ones. |
 | `SATSGATE_SITES_MAX_ROUTES` | 200 | Routes per site, exact or prefix wildcard. |
 | `SATSGATE_GATE_PUBLIC_BASE` | `https://gate.satsgate.org` | https origin used in public `url` values. No path. |
 | `SATSGATE_GATE_TOKEN` | unset | Shared with the gate container. Unset means `/internal/gate/*` is 404. |
 | `SATSGATE_GATE_PEERS` | empty (Compose sets `172.28.0.4`) | When set, only that TCP peer may present the gate token. |
+
+The region block reads the address of the caller. Run the core behind a proxy listed in `SATSGATE_TRUSTED_PROXIES` that sets `X-Forwarded-For`. If a CDN sits in front, keep it DNS-only (no proxying), or the core sees the CDN's address. A self-hosted proxy sends the buyer address with every paywall call; the core uses an address from an untrusted peer only to refuse, never for buyer limits (`buyer_ip_accepted` is unchanged).
 
 A route with no `*` is exact. A route that ends with `/*`, and whose `*` is its own final segment, is a prefix wildcard. `/api/*` matches `/api`, `/api/`, `/api/x` and `/api/x/y`. It does not match `/apix`. `/*` alone, a star that is not the final segment (`/api*`, `/api/*/x`, `/api/*/`), and any `**` (`/api/**`) are rejected with `400 invalid_path` on create and on a path change. An exact stored route wins. Otherwise the longest matching prefix wins. The wildcard selects the price, `max_uses` and `access_seconds`. The resource, the macaroon, the x402 offer and the receipt use the requested path, so a payment for one path does not unlock another. Core and the hosted gate both apply this rule, so replace those two images together.
 

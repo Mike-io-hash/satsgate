@@ -103,21 +103,21 @@ def test_t_b_4_3_public_text_does_not_name_rate_sources() -> None:
 def test_t_b_4_4_versions_match() -> None:
     proxy_project = tomllib.loads(_text(ROOT / "proxy" / "pyproject.toml"))
     proxy_init = _text(ROOT / "proxy" / "src" / "satsgate_proxy" / "__init__.py")
-    assert proxy_project["project"]["version"] == "0.17.0"
-    assert '__version__ = "0.17.0"' in proxy_init
+    assert proxy_project["project"]["version"] == "0.17.1"
+    assert '__version__ = "0.17.1"' in proxy_init
 
     sdk_project = tomllib.loads(_text(ROOT / "sdk" / "python" / "pyproject.toml"))
     sdk_init = _text(ROOT / "sdk" / "python" / "src" / "satsgate_sdk" / "__init__.py")
-    assert sdk_project["project"]["version"] == "0.10.1"
-    assert '__version__ = "0.10.1"' in sdk_init
+    assert sdk_project["project"]["version"] == "0.10.2"
+    assert '__version__ = "0.10.2"' in sdk_init
 
     mcp_project = tomllib.loads(_text(ROOT / "mcp" / "pyproject.toml"))
     mcp_init = _text(ROOT / "mcp" / "src" / "satsgate_mcp" / "__init__.py")
     assert mcp_project["project"]["version"] == "0.15.0"
     assert '__version__ = "0.15.0"' in mcp_init
 
-    assert 'APP_VERSION = "0.20.9"' in _text(ROOT / "app" / "config.py")
-    assert '__version__ = "0.15.4"' in _text(ROOT / "gate" / "src" / "satsgate_gate" / "__init__.py")
+    assert 'APP_VERSION = "0.20.10"' in _text(ROOT / "app" / "config.py")
+    assert '__version__ = "0.15.5"' in _text(ROOT / "gate" / "src" / "satsgate_gate" / "__init__.py")
 
 
 def test_t_b_4_5_headline_stays_and_readmes_drop_pack_urls() -> None:

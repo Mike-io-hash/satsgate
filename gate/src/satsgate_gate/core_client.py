@@ -405,6 +405,8 @@ async def create_challenge(
         return CoreResult(action="missing", error="not_found")
     body = _json_body(response)
     error = _error_code(body)
+    if response.status_code == 451 and error == "buyer_region_unavailable":
+        return CoreResult(action="region", error="region_unavailable")
     if response.status_code == 429:
         log.warning("core challenge limited error %s", error or "rate_limited")
         return CoreResult(
@@ -744,6 +746,8 @@ def _receipt_result(response: httpx.Response, *, default_retry: int) -> CoreResu
     body = _json_body(response)
     error = _error_code(body)
     status = response.status_code
+    if status == 451 and error == "buyer_region_unavailable":
+        return CoreResult(action="region", error="region_unavailable")
     if status == 404:
         return CoreResult(action="missing", error="not_found")
     if status == 429:
@@ -780,11 +784,11 @@ def _receipt_result(response: httpx.Response, *, default_retry: int) -> CoreResu
     return CoreResult(action="unavailable", error="paywall_unavailable")
 
 
-async def _post_receipt(client, settings, path: str, payload: dict) -> CoreResult:
+async def _post_receipt(client, settings, path: str, payload: dict, buyer_ip: str | None = None) -> CoreResult:
     request = client.build_request(
         "POST",
         f"{settings.core_base_url}{path}",
-        headers=_headers(settings, None),
+        headers=_headers(settings, buyer_ip),
         json=payload,
     )
     try:
@@ -809,22 +813,40 @@ def core_http_client(settings) -> httpx.AsyncClient:
 
 
 async def request_lightning_receipt(
-    client, settings, site, route, *, method: str, authorization: str, requested_path: str
+    client,
+    settings,
+    site,
+    route,
+    *,
+    method: str,
+    authorization: str,
+    requested_path: str,
+    buyer_ip: str | None = None,
 ) -> CoreResult:
     return await _post_receipt(
         client,
         settings,
         "/internal/gate/receipt",
         {"slug": site.slug, "path": requested_path, "method": method, "authorization": authorization},
+        buyer_ip,
     )
 
 
 async def request_x402_receipt(
-    client, settings, site, route, *, method: str, payment_signature: str, requested_path: str
+    client,
+    settings,
+    site,
+    route,
+    *,
+    method: str,
+    payment_signature: str,
+    requested_path: str,
+    buyer_ip: str | None = None,
 ) -> CoreResult:
     return await _post_receipt(
         client,
         settings,
         "/internal/gate/x402/receipt",
         {"slug": site.slug, "path": requested_path, "method": method, "payment_signature": payment_signature},
+        buyer_ip,
     )

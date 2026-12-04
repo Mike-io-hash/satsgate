@@ -139,6 +139,24 @@ def _auth_headers(settings: Settings, buyer_ip: str | None, authorization: str |
     return headers
 
 
+# The core refused the address of this server (seller side). The buyer gets the
+# usual 502; the operator sees this line in the proxy log.
+SELLER_REGION_LOG = (
+    "satsgate refused this server's address: requests from this region or from Tor aren't accepted. "
+    "See https://satsgate.org/terms"
+)
+
+
+def _region(response: httpx.Response, body: dict) -> CoreResult | None:
+    """451 from the core. Buyer side -> action "region" (neutral 451 to the buyer)."""
+    if response.status_code != 451:
+        return None
+    if _error_code(body) == "buyer_region_unavailable":
+        return CoreResult(action="region", error="region_unavailable")
+    log.error("%s", SELLER_REGION_LOG)
+    return CoreResult(action="unavailable", error="paywall_unavailable")
+
+
 def _www_authenticate(macaroon: str, invoice: str, supplied: object) -> str:
     if isinstance(supplied, str) and supplied.startswith('L402 macaroon="') and "invoice=" in supplied:
         mac_at = supplied.find("macaroon=")
@@ -172,6 +190,9 @@ def classify_unlock(status: int, body: dict) -> str:
 def _unlock_result(response: httpx.Response, *, default_retry: int) -> CoreResult:
     body = _json_body(response)
     error = _error_code(body)
+    region = _region(response, body)
+    if region is not None:
+        return region
     action = classify_unlock(response.status_code, body)
     if action == "forward":
         payment_hash = body.get("payment_hash")
@@ -257,6 +278,9 @@ async def create_challenge(
 
     body = _json_body(response)
     error = _error_code(body)
+    region = _region(response, body)
+    if region is not None:
+        return region
     if response.status_code == 429:
         log.warning("core challenge limited error %s", error or "rate_limited")
         return CoreResult(
@@ -340,11 +364,13 @@ async def unlock_with_preimage(
     settings: Settings,
     route: Route,
     authorization: str,
+    *,
+    buyer_ip: str | None = None,
 ) -> CoreResult:
     request = client.build_request(
         "POST",
         f"{settings.core_base_url}/v1/paywall/verify",
-        headers=_auth_headers(settings, None, authorization),
+        headers=_auth_headers(settings, buyer_ip, authorization),
         json={"expected_resource": route.resource, "cost_credits": 1, "consume": True, "charge": False},
     )
     try:
@@ -365,11 +391,12 @@ async def unlock_without_preimage(
     *,
     authorization: str,
     payment_hash: str,
+    buyer_ip: str | None = None,
 ) -> CoreResult:
     request = client.build_request(
         "GET",
         f"{settings.core_base_url}/v1/paywall/status/{payment_hash}",
-        headers=_auth_headers(settings, None, authorization),
+        headers=_auth_headers(settings, buyer_ip, authorization),
         params={"expected_resource": route.resource, "cost_credits": 1, "consume": "true", "charge": "false"},
     )
     try:
@@ -401,12 +428,13 @@ async def charge_lightning(
     *,
     authorization: str,
     payment_hash: str,
+    buyer_ip: str | None = None,
 ) -> CoreResult:
     """Take the credit only after the origin returned 2xx."""
     request = client.build_request(
         "POST",
         f"{settings.core_base_url}/v1/paywall/charge",
-        headers=_auth_headers(settings, None, authorization),
+        headers=_auth_headers(settings, buyer_ip, authorization),
         json={"expected_resource": route.resource, "payment_hash": payment_hash, "cost_credits": 1},
     )
     try:
@@ -419,6 +447,9 @@ async def charge_lightning(
         return CoreResult(action="unavailable", error="paywall_unavailable")
     body = _json_body(response)
     error = _error_code(body)
+    region = _region(response, body)
+    if region is not None:
+        return region
     if response.status_code == 200 and body.get("settled") is True:
         return CoreResult(action="charged", payment_hash=payment_hash)
     if response.status_code == 401 and error in FRESH_REASONS:
@@ -431,6 +462,9 @@ def _x402_outcome(response: httpx.Response, *, settle: bool) -> CoreResult:
     body = _json_body(response)
     error = _error_code(body)
     status = response.status_code
+    region = _region(response, body)
+    if region is not None:
+        return region
     if status == 200 and not settle and body.get("serve") is True:
         try:
             amount = body.get("amount_usd_atomic")
@@ -466,12 +500,13 @@ async def _x402_post(
     *,
     request_path: str,
     settle: bool,
+    buyer_ip: str | None = None,
 ) -> CoreResult:
     path = "/v1/paywall/x402/settle" if settle else "/v1/paywall/x402/verify"
     request = client.build_request(
         "POST",
         f"{settings.core_base_url}{path}",
-        headers=_auth_headers(settings, None),
+        headers=_auth_headers(settings, buyer_ip),
         json={
             "resource": route.resource,
             "resource_url": _resource_url(settings, request_path),
@@ -497,8 +532,11 @@ async def verify_x402(
     payment_signature: str,
     *,
     request_path: str,
+    buyer_ip: str | None = None,
 ) -> CoreResult:
-    return await _x402_post(client, settings, route, payment_signature, request_path=request_path, settle=False)
+    return await _x402_post(
+        client, settings, route, payment_signature, request_path=request_path, settle=False, buyer_ip=buyer_ip
+    )
 
 
 async def settle_x402(
@@ -508,5 +546,8 @@ async def settle_x402(
     payment_signature: str,
     *,
     request_path: str,
+    buyer_ip: str | None = None,
 ) -> CoreResult:
-    return await _x402_post(client, settings, route, payment_signature, request_path=request_path, settle=True)
+    return await _x402_post(
+        client, settings, route, payment_signature, request_path=request_path, settle=True, buyer_ip=buyer_ip
+    )

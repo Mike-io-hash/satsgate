@@ -120,7 +120,7 @@ def v1_admin_x402(x_admin_token: str | None = Header(default=None, alias="X-Admi
 
 @router.get("/v1/admin/compliance")
 def v1_admin_compliance(x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
-    """OFAC list and geoblock database status. No addresses and no secrets."""
+    """OFAC list, geoblock database and Tor list status, and region-block counts. No addresses and no secrets."""
     err = _require_admin(x_admin_token)
     if err:
         return err
@@ -131,6 +131,11 @@ def v1_admin_compliance(x_admin_token: str | None = Header(default=None, alias="
 
     # For monitoring: accounts whose paid service is paused by the payout-address mark.
     body["payee_flagged_accounts"] = payee_flags.flagged_count()
+    from . import region_block, tor_exits
+
+    # For monitoring: Tor list freshness and region-block refusals in the last 24 hours.
+    body.update(tor_exits.status())
+    body.update(region_block.counts())
     return body
 
 
