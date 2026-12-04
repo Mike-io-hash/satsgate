@@ -46,6 +46,7 @@ _LUD21_UNKNOWN = "LUD-21 verify could not be checked. Nothing was paid. Run sats
 _API_UPSTREAM = "http://127.0.0.1:3000"
 _MCP_UPSTREAM = "http://127.0.0.1:8000"
 _MCP_ROUTE = "mcp"
+_PLACEHOLDER_TOOL = "example_tool"
 _PLACEHOLDER_SATS = 10
 _TOOL_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _LAST_CHECK = "last-check.json"
@@ -425,7 +426,9 @@ def render_yaml(
 def _mcp_tools(options: InitOptions) -> tuple[tuple[str, int], ...] | None:
     if options.kind != "mcp":
         return None
-    return tuple(options.paid_tools)
+    if options.paid_tools:
+        return tuple(options.paid_tools)
+    return ((_PLACEHOLDER_TOOL, _PLACEHOLDER_SATS),)
 
 
 def _route_path(options: InitOptions) -> str:

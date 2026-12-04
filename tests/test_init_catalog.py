@@ -507,6 +507,23 @@ def test_6b_12b_listed_routes_use_singular_and_plural(core, work: Path) -> None:
     assert _price_line(body).startswith("Prices: 4 listed routes, every other path 10 sats.")
 
 
+def test_6b_13_rerun_v04_mcp_without_tools(core, work: Path) -> None:
+    """A 0.4 MCP config with no tools is kept and still loads. The placeholder tool makes the YAML valid."""
+    _module, _http, transport = core
+    code, body, _out, _err = invoke(work, transport)
+    assert code == 0, body
+    text = render_yaml(
+        api_url=API,
+        upstream="http://127.0.0.1:8000",
+        route_path="/mcp",
+        mcp_tools=(),
+    )
+    (work / "satsgate-proxy.yaml").write_text(text, encoding="utf-8")
+    code, body, _out, _err = invoke(work, transport, kind="mcp")
+    assert code == 0, body
+    assert (body.get("error") or {}).get("code") != "invalid_yaml"
+
+
 def test_6b_12c_price_summary_names_the_config_file(core, work: Path) -> None:
     _module, _http, transport = core
     upstream, _seen = _openapi(None)
