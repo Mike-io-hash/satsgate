@@ -51,10 +51,25 @@ satsgate try --check <payment_hash> --preimage <hex> --json
 Human mode asks what you are charging for. Agent mode defaults to `--kind api`.
 
 ```bash
-satsgate init --json --lightning-address merchant@pay.example --kind mcp --paid-tool deep_search=21
+satsgate init --json --lightning-address merchant@pay.example --kind mcp --price deep_search=21 --price ping=free
 ```
 
-`--kind mcp` writes one route with `methods: [POST, DELETE]` on `--mcp-path` (default `/mcp`), `signal: in_band`, `default: free`, and one entry per `--paid-tool NAME=SATS`. Only those tools are charged; every other MCP message is forwarded free. The upstream default is `http://127.0.0.1:8000`. Without `--paid-tool`, the route uses `example_tool` at 10 sats and warns `example_tool_placeholder`. The check is an unpaid `tools/call` through the in-memory proxy, and `route` in the JSON lists the tools. The resource of a paid tool is `route:mcp:<tool>`.
+`--kind mcp` writes one route with `methods: [POST, DELETE]` on `--mcp-path` (default `/mcp`) and `signal: in_band`. Every tool costs 10 sats (`default: {price_sats: 10, access: per_request}`) unless the table says otherwise; `initialize`, `tools/list`, and other MCP messages are forwarded free. Before the table, `init` calls `initialize` and `tools/list` on the upstream (default `http://127.0.0.1:8000`) and lists each tool; it never calls a tool. `--price NAME=SATS` or `--price NAME=free` sets one tool, and `--price '*=15'` changes the default. `--paid-tool NAME=SATS` is the same as `--price NAME=SATS`. Changed in 0.5.0: tools not named are charged 10 sats too; a config from 0.4 (default free) is kept on a re-run. The check is an unpaid `tools/call` through the in-memory proxy, and `route` in the JSON lists the tools. The resource of a paid tool is `route:mcp:<tool>`.
+
+## Price table
+
+Without `--path`, `init` writes a price table:
+
+- Every path costs 10 sats (`/**`, methods GET, POST, PUT, PATCH, DELETE, `access: per_request`).
+- `/health`, `/docs`, `/openapi.json`, `/robots.txt`, and `/favicon.ico` are in `free_paths`. Free paths are checked first, so a free path always wins.
+- The routes your API publishes are listed too. `init` reads, in order, `/openapi.json`, `/swagger.json`, `/v3/api-docs`, `/docs/openapi.json`, `/api/openapi.json`, and `/swagger/v1/swagger.json` on the upstream (default `http://127.0.0.1:3000`), with a 3-second timeout per request and 8 seconds in all. It only reads; your code does not change. `/items/{id}` becomes `/items/*`, and the document it found is made free. Up to 500 routes are listed.
+- Without a published list, the table starts with `/**` only and the warning `catalog_not_detected`. Add routes by hand, or start your API and run `init` again.
+
+Human mode shows the table once. Type `/weather 15` to set a price, `/stats free` to make a route free, `/old remove` to drop a row, `u` to turn USDC on or off, and Enter on an empty line to confirm. `/weather/** 20` prices everything under `/weather` that has no price of its own. Above 30 routes, the table groups them by first segment (`/weather/**  12 routes  10 sats`); type a group number to open it, or `all`. `/**` cannot be free: free paths always win, so nothing would be charged.
+
+Agents pass the same changes as flags: `--price /weather=15`, `--price /stats=free`, repeatable. A bad value stops before any account is opened (exit 2 `bad_price`) and the message says how to write it. The JSON lists every row in `catalog` (`target`, `kind`, `price_sats`, `free`, `source`, `usdc`, `path`) and what was read in `detection` (`source` `openapi`, `tools_list`, `kept`, or `none`, with `url`, `count`, and `detail`).
+
+The YAML carries an `# init-checksum:` line. Edit the file freely: after an edit, `init` leaves it alone (exit 3 `file_exists`, with the command to move it aside). A re-run on an unedited table keeps it, detects nothing again, and only changes USDC (`config: kept`). A config written by satsgate 0.2 to 0.4 is kept as it is (`config: kept_legacy`), and `--path PATH` still writes that single-route config (one GET route at 10 sats).
 
 ## Lightning Address
 
@@ -72,15 +87,15 @@ satsgate status --check-address
 
 ## Human and agent
 
-Human mode prompts when stdin is a terminal and `--json` is not set. It asks what you are charging for (API or MCP) and the Lightning Address. With MCP it also asks for the tool to charge for and its price. USDC test mode and the origin snippet are flags (`--want-usdc`, `--framework`). Agent mode (`--json`, or stdin that is not a terminal) never prompts. It prints one JSON object on stdout and notes on stderr. A missing Lightning Address is exit 2 and names `--lightning-address`.
+Human mode prompts when stdin is a terminal and `--json` is not set. It asks what you are charging for (API or MCP), the Lightning Address, whether to also accept USDC when no wallet is connected yet, and shows the price table. Each step prints one line that says what happens and why. The proxy signature check is a flag (`--framework`). Agent mode (`--json`, or stdin that is not a terminal) never prompts. It prints one JSON object on stdout and notes on stderr. A missing Lightning Address is exit 2 and names `--lightning-address`.
 
 ```bash
 satsgate init --json --lightning-address merchant@pay.example
-satsgate init --json --lightning-address merchant@pay.example --want-usdc
+satsgate init --json --lightning-address merchant@pay.example --usdc=test
 satsgate init --docker --framework fastapi
 ```
 
-JSON (`schema_version` 1) includes `ok`, `status`, `exit_code`, `api_url`, `kind`, `account` (`client_id`, `key_preview`, `fingerprint`, `reused`), `payee_lightning_address`, `usdc`, `files`, `route`, `test_402`, `lud21`, `address_options`, `start_command`, `next_steps`, `warnings`, and `error`. A key is shown as `sg_…` or `sgr_…` plus the last four characters, and as a fingerprint. The connect link is not a JSON field.
+JSON (`schema_version` 1) includes `ok`, `status`, `exit_code`, `api_url`, `kind`, `account` (`client_id`, `key_preview`, `fingerprint`, `reused`), `payee_lightning_address`, `usdc` (`enabled`, `connect_link_file`, `expires_at`, and since 0.5.0 `status` on, off, or pending, `mode`, `wallet_verified`), `files`, `route`, `config`, `catalog`, `detection`, `test_402`, `lud21`, `address_options`, `start_command`, `next_steps`, `warnings`, and `error`. A key is shown as `sg_…` or `sgr_…` plus the last four characters, and as a fingerprint. The connect link is not a JSON field.
 
 ## LUD-21 check
 
@@ -115,7 +130,7 @@ Exit codes: 0 done, 1 the API or the network failed, 2 usage, 3 a human has to d
 | `.satsgate/last-check.json` | 0600 | last LUD-21 result for `status`; a cache, not listed in `files` |
 | `.satsgate/try.json` | 0600 | the pending `try` for `--check`, with its macaroon and, after the unlock, the saved origin response |
 
-A second run reuses the account and the keys. An existing YAML or snippet is not overwritten (agent exit 3 `file_exists`). A different `SATSGATE_*` value is exit 3 `env_conflict`. A symlink is refused. On Windows the run finishes and warns `permissions_not_restricted`; WSL is the supported way to get owner-only files.
+A second run reuses the account and the keys. A YAML init did not write, or one edited by hand, and a foreign snippet are not overwritten (exit 3 `file_exists`). A different `SATSGATE_*` value is exit 3 `env_conflict`. A symlink is refused. On Windows the run finishes and warns `permissions_not_restricted`; WSL is the supported way to get owner-only files.
 
 ## USDC payments: Base network only
 
@@ -128,9 +143,11 @@ USDC payments use Base only. Ethereum mainnet, Polygon, Solana, Arbitrum, and an
 
 `payTo` must be an address you control on Base. The USDC moves from the buyer to that address. Satsgate does not hold a buyer wallet and does not run its own facilitator.
 
-When USDC is off, the next steps of a successful `init` include: "To also accept USDC on Base, run satsgate init again with --want-usdc." `--want-usdc` mints a one-time connect link when the EVM payee is not verified yet. A terminal prints the link once and can open it. Otherwise it is written to `.satsgate/connect-link.txt` and is not printed. After the payee is verified, a later run sets `x402: true` and `x402_mode: test`. The unpaid 402 then includes a Base Sepolia offer. Paying that offer is a later step for a buyer agent (`satsgate-mcp-pay`), with the key on the buyer's machine. Test mode is free.
+USDC from `init`: when the EVM wallet is already verified, a new table has USDC on in live mode (`x402: true`, `x402_mode: live`) and the review screen shows it as one line that `u` turns off. If this API does not take real USDC yet and no flag asked for it, `init` goes on with Lightning only and warns `usdc_live_unavailable`. Without a verified wallet, human mode asks once ("Also accept USDC on Base? You need to connect a wallet (about 2 minutes)"). Yes prints the one-time connect link, waits while you connect (up to 10 minutes, checking every 3 seconds), and turns USDC on by itself; Enter goes on without it.
 
-To turn USDC test mode off, delete the YAML and run `init` again. It is regenerated and the keys are reused. Manual edits to the YAML are lost. To keep them, remove the route's `x402` and `x402_mode` lines and restart the proxy instead.
+Agents: `--usdc` (live), `--usdc=test` (Base Sepolia), `--usdc=off`. Without a verified wallet, `--usdc` writes the link to `.satsgate/connect-link.txt` (0600, never printed), leaves USDC off, sets `usdc.status` to `pending` (the top-level `status` stays `ready`), and adds the exact command to run after connecting. `--want-usdc` still works as `--usdc=test` and warns `want_usdc_renamed`. Paying a test offer is a step for a buyer agent (`satsgate-mcp-pay`), with the key on the buyer's machine. Test mode is free.
+
+A re-run does not turn USDC off by itself. On a table `init` wrote, `--usdc=off` turns it off. On a 0.4 config, delete the YAML and run `init` again with `--usdc=off`. It is regenerated and the keys are reused. Manual edits to the YAML are lost. To keep them, remove the route's `x402` and `x402_mode` lines and restart the proxy instead.
 
 Lightning has no test network. A paid Lightning request moves real sats to the merchant's own address.
 
@@ -140,7 +157,7 @@ Lightning has no test network. A paid Lightning request moves real sats to the m
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-`satsgate` 0.4.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.17.0`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`.
+`satsgate` 0.5.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.17.0`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`.
 
 ## Inside a Python app
 
@@ -150,4 +167,4 @@ A FastAPI or Starlette app can skip the proxy: put `@paid(sats=10)` under the ro
 
 To build the image yourself, use `proxy/Dockerfile` from the repo. From a checkout: `pip install -e sdk/python -e proxy -e cli`.
 
-`--framework fastapi`, `express`, or `nginx` copies the existing origin check. A client that can reach the origin directly must fail closed. The Caddy file in the package is a note, not an HMAC check.
+`--framework fastapi`, `express`, or `nginx` copies the proxy signature check (an HMAC check of `X-Satsgate-Signature`). A client that can reach your server directly must fail closed. The Caddy file in the package is a note, not an HMAC check. It is not the origin check of the hosted gate (`POST /v1/sites/{slug}/verify-origin`), which proves you control a site.

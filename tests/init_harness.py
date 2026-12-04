@@ -59,9 +59,11 @@ class RecordingSync(httpx.BaseTransport):
 
 
 class Bound:
-    def __init__(self, sdk: httpx.BaseTransport) -> None:
+    def __init__(self, sdk: httpx.BaseTransport, upstream: httpx.BaseTransport | None = None) -> None:
         self.sdk = sdk
         self.proxy = getattr(sdk, "async_transport", None)
+        # Detection reads the merchant upstream through this. None: nothing listens there.
+        self.upstream = upstream
 
 
 class Scripted:
@@ -126,9 +128,10 @@ def invoke(root: Path, transport: RecordingSync, **overrides: object):
             return self._tty
 
     stdin = overrides.pop("stdin", Closed())
+    upstream = overrides.pop("upstream", None)
     stdout = _Buf(stdout_lines, tty=stdout_tty)
     stderr = _Buf(stderr_lines, tty=False)
-    code = run_init(options(root, **overrides), transport=Bound(transport), stdin=stdin, stdout=stdout, stderr=stderr)
+    code = run_init(options(root, **overrides), transport=Bound(transport, upstream), stdin=stdin, stdout=stdout, stderr=stderr)
     out = "".join(stdout_lines)
     err = "".join(stderr_lines)
     body = json.loads(out) if out.strip().startswith("{") else None

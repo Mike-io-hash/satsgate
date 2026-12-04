@@ -90,11 +90,12 @@ def _account_key(work: Path) -> str:
 
 
 def test_t_c_3_1_yaml_loads_and_has_no_secret(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """--path keeps the single-route config of satsgate 0.4 byte for byte."""
     _module, http, transport = _core(tmp_path)
     work = tmp_path / "work"
     work.mkdir()
     try:
-        code, body, _out, _err = invoke(work, transport)
+        code, body, _out, _err = invoke(work, transport, path="/paid/**")
     finally:
         _close(http)
     assert code == 0, body
@@ -274,12 +275,12 @@ def test_n1_rerun_without_want_usdc_keeps_the_x402_config(tmp_path: Path) -> Non
     work = tmp_path / "work"
     work.mkdir()
     try:
-        code, body, _out, _err = invoke(work, transport)
+        code, body, _out, _err = invoke(work, transport, path="/paid/**")
         assert code == 0, body
         _verify_payee(http, _account_key(work), Account.create())
-        turned, turned_body, _out2, _err2 = invoke(work, transport, want_usdc=True)
+        turned, turned_body, _out2, _err2 = invoke(work, transport, path="/paid/**", want_usdc=True)
         kept_text = (work / "satsgate-proxy.yaml").read_text(encoding="utf-8")
-        again, again_body, _out3, _err3 = invoke(work, transport)
+        again, again_body, _out3, _err3 = invoke(work, transport, path="/paid/**")
         still = (work / "satsgate-proxy.yaml").read_text(encoding="utf-8")
     finally:
         _close(http)
@@ -293,7 +294,7 @@ def test_n1_rerun_without_want_usdc_keeps_the_x402_config(tmp_path: Path) -> Non
     statement = [step for step in again_body["next_steps"] if "stays on" in step]
     assert statement == [
         "USDC test mode stays on in the existing config. This run does not turn it off. "
-        "To turn it off, delete the YAML and run init again. It is regenerated and the keys are reused. "
+        "To turn it off, delete the YAML and run init again with --usdc=off. It is regenerated and the keys are reused. "
         "Manual edits to the YAML are lost. To keep them, remove the route's `x402` and `x402_mode` "
         "lines and restart the proxy instead."
     ]
@@ -305,12 +306,12 @@ def test_i4_the_usdc_off_instruction_works_when_followed(tmp_path: Path, monkeyp
     work = tmp_path / "work"
     work.mkdir()
     try:
-        code, body, _out, _err = invoke(work, transport)
+        code, body, _out, _err = invoke(work, transport, path="/paid/**")
         assert code == 0, body
         _verify_payee(http, _account_key(work), Account.create())
-        turned, turned_body, _out2, _err2 = invoke(work, transport, want_usdc=True)
+        turned, turned_body, _out2, _err2 = invoke(work, transport, path="/paid/**", want_usdc=True)
         assert turned == 0, turned_body
-        kept, kept_body, _out3, _err3 = invoke(work, transport)
+        kept, kept_body, _out3, _err3 = invoke(work, transport, path="/paid/**")
         assert kept == 0, kept_body
         instruction = next(step for step in kept_body["next_steps"] if "turn it off" in step)
         assert "delete the YAML and run init again" in instruction
@@ -318,7 +319,7 @@ def test_i4_the_usdc_off_instruction_works_when_followed(tmp_path: Path, monkeyp
         env_before = (work / ".env").read_text(encoding="utf-8")
         # Follow the instruction literally.
         (work / "satsgate-proxy.yaml").unlink()
-        again, again_body, _out4, _err4 = invoke(work, transport)
+        again, again_body, _out4, _err4 = invoke(work, transport, path="/paid/**", usdc="off")
     finally:
         _close(http)
     assert again == 0, again_body
@@ -338,12 +339,12 @@ def test_n6_removing_the_x402_lines_loads_without_running_init(tmp_path: Path, m
     work = tmp_path / "work"
     work.mkdir()
     try:
-        code, body, _out, _err = invoke(work, transport)
+        code, body, _out, _err = invoke(work, transport, path="/paid/**")
         assert code == 0, body
         _verify_payee(http, _account_key(work), Account.create())
-        turned, turned_body, _out2, _err2 = invoke(work, transport, want_usdc=True)
+        turned, turned_body, _out2, _err2 = invoke(work, transport, path="/paid/**", want_usdc=True)
         assert turned == 0, turned_body
-        kept, kept_body, _out3, _err3 = invoke(work, transport)
+        kept, kept_body, _out3, _err3 = invoke(work, transport, path="/paid/**")
         assert kept == 0, kept_body
         instruction = next(step for step in kept_body["next_steps"] if "turn it off" in step)
         assert "Manual edits to the YAML are lost." in instruction
@@ -559,7 +560,7 @@ def test_t_c_4_1_agent_connect_link_stays_out_of_json_and_logs(
     assert body["usdc"]["connect_link_file"].endswith("connect-link.txt")
     assert isinstance(body["usdc"]["expires_at"], int)
     assert any(
-        "Open the connect link" in step and "satsgate init again with --want-usdc" in step
+        "Open the link in .satsgate/connect-link.txt" in step and "--usdc=test" in step
         for step in body["next_steps"]
     )
     assert not any("To also accept USDC on Base" in step for step in body["next_steps"])
@@ -573,8 +574,9 @@ def test_t_c_4_2_human_tty_prints_the_link_once_and_a_pipe_writes_the_file(tmp_p
     pipe_dir = tmp_path / "pipe"
     tty_dir.mkdir()
     pipe_dir.mkdir()
-    tty_in = Scripted(["\n", "merchant@pay.example\n", "n\n", "n\n"], tty=True)
-    pipe_in = Scripted(["\n", "merchant@pay.example\n", "n\n"], tty=True)
+    # kind, address, open-in-browser (tty only), Enter to stop waiting for the wallet, Enter on the price table, LUD-21 retry.
+    tty_in = Scripted(["\n", "merchant@pay.example\n", "n\n", "\n", "\n", "n\n"], tty=True)
+    pipe_in = Scripted(["\n", "merchant@pay.example\n", "\n", "\n", "n\n"], tty=True)
     try:
         tty_code, _tty_body, tty_out, tty_err = invoke(
             tty_dir,
@@ -622,10 +624,10 @@ def test_t_c_5_9_next_steps_name_the_buyer_path_only_when_usdc_is_on(tmp_path: P
         chosen, chosen_body, _out3, _err3 = invoke(work, transport, want_usdc=True)
     finally:
         _close(http)
-    assert any("--want-usdc" in step for step in body["next_steps"])
+    assert any("satsgate init --usdc" in step for step in body["next_steps"])
     assert not any("Base Sepolia" in step for step in body["next_steps"])
     assert again == 0, again_body
-    assert any("--want-usdc" in step for step in again_body["next_steps"])
+    assert any("satsgate init --usdc" in step for step in again_body["next_steps"])
     assert not any("Base Sepolia" in step for step in again_body["next_steps"])
     assert chosen == 0, chosen_body
     assert any("Base Sepolia" in step and "satsgate-mcp-pay" in step for step in chosen_body["next_steps"])

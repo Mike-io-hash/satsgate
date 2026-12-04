@@ -56,7 +56,7 @@ Satsgate never custodies, receives, forwards, or refunds buyer funds. The USDC m
 
 3. Run `satsgate init` to write `satsgate-proxy.yaml`. Set `upstream.base_url` to the origin (no path, no userinfo). Put the `sgr_` key and the origin secret in the environment, not in the file. Upstream credentials, if you inject any, are also environment variables and are never logged.
 
-4. Add an origin check from `snippets/` (FastAPI, Express, or nginx). Reject a missing or bad `X-Satsgate-Signature`. A client who can reach the origin directly must not skip the paywall. Stock Caddy does not verify HMAC; `snippets/Caddyfile` only shows a network gate in front of that check.
+4. Add the proxy signature check from `snippets/` (FastAPI, Express, or nginx). Reject a missing or bad `X-Satsgate-Signature`. A client who can reach the origin directly must not skip the paywall. Stock Caddy does not verify HMAC; `snippets/Caddyfile` only shows a network gate in front of that check.
 
 5. Start the proxy and do not publish the origin port.
 
@@ -74,7 +74,7 @@ The image listens as uid 65532.
 
 ## Charge from inside a Python app
 
-Added in 0.16.0. A FastAPI or Starlette app can charge for its own routes, with no proxy process and no origin check: one decorator per priced route and one line per app. Install `satsgate` (it brings this package) and import both names from it.
+Added in 0.16.0. A FastAPI or Starlette app can charge for its own routes, with no proxy process and no proxy signature check: one decorator per priced route and one line per app. Install `satsgate` (it brings this package) and import both names from it.
 
 ```python
 from fastapi import FastAPI

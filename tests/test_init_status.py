@@ -10,6 +10,7 @@ import pytest
 
 from init_harness import invoke
 from satsgate import guide
+from satsgate.status import _human_lines
 from try_harness import Core, Health, run, status
 
 
@@ -39,7 +40,7 @@ def _writes(core: Core) -> list[str]:
 
 
 def test_st_1_1_after_init_reports_account_address_quota_and_routes(core: Core, work: Path) -> None:
-    code, _body, _out, _err = invoke(work, core.transport)
+    code, _body, _out, _err = invoke(work, core.transport, path="/paid/**")
     assert code == 0
     before = len(core.transport.requests)
     health = Health(True)
@@ -117,7 +118,19 @@ def test_st_1_6_mcp_routes_and_usdc_are_listed(core: Core, work: Path) -> None:
     path.write_text(path.read_text(encoding="utf-8").replace("    mcp:\n", "    x402: true\n    mcp:\n"), encoding="utf-8")
     code, body, _out, _err = status(work, core)
     assert code == 3
-    assert body["routes"] == [{"name": "mcp", "path": "/mcp", "usdc": True, "kind": "mcp", "tools": {"deep_search": 21}}]
+    # 0.5.0 adds usdc_mode, default, and free_tools. The 0.4 keys keep their values.
+    assert body["routes"] == [
+        {
+            "name": "mcp",
+            "path": "/mcp",
+            "usdc": True,
+            "kind": "mcp",
+            "tools": {"deep_search": 21},
+            "usdc_mode": "test",
+            "default": 10,
+            "free_tools": [],
+        }
+    ]
     assert "usdc_payee_not_verified" in body["warnings"]
 
 
@@ -161,3 +174,21 @@ def test_st_1_10_only_a_local_listen_address_is_probed() -> None:
     assert _local_target("::") == "::1"
     assert _local_target("10.0.0.5") is None
     assert _local_target("proxy.example") is None
+
+
+def test_6b_10_status_reads_the_price_table(core: Core, work: Path) -> None:
+    """T-6B.10: free paths, the catch-all route, and an MCP default show up in status."""
+    code, _body, _out, _err = invoke(work, core.transport, prices=[("/weather", 15)])
+    assert code == 0
+    code, body, _out, _err = status(work, core, health=Health(True))
+    assert body["free_paths"] == ["/health", "/docs", "/openapi.json", "/robots.txt", "/favicon.ico"]
+    assert [(route["path"], route["price_sats"]) for route in body["routes"]] == [("/weather", 15), ("/**", 10)]
+    assert "Free paths: /health, /docs, /openapi.json, /robots.txt, /favicon.ico" in _human_lines(body)
+    mcp = work.parent / "mcp"
+    mcp.mkdir()
+    code, _body, _out, _err = invoke(mcp, core.transport, kind="mcp", prices=[("ping", "free"), ("deep_search", 21)])
+    assert code == 0
+    code, body, _out, _err = status(mcp, core, health=Health(True))
+    route = body["routes"][0]
+    assert route["default"] == 10 and route["free_tools"] == ["ping"] and route["tools"] == {"deep_search": 21}
+    assert any("deep_search 21 sats, other tools 10 sats, free: ping" in line for line in _human_lines(body))

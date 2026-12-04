@@ -85,7 +85,7 @@ def test_t_c_2_3_stdout_stderr_and_logs_hide_secrets(
     work.mkdir()
     human.mkdir()
     caplog.set_level(logging.DEBUG)
-    stdin = Scripted(["\n", "merchant@pay.example\n", "n\n"], tty=True)
+    stdin = Scripted(["\n", "merchant@pay.example\n", "n\n", "\n", "n\n"], tty=True)
     try:
         code, body, out, err = invoke(work, transport)
         human_code, _human_body, human_out, human_err = invoke(

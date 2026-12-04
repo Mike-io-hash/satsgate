@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - 2026-12-04
+
+`satsgate` 0.5.0. `satsgate-sdk` 0.10.1, `satsgate-proxy` 0.17.0, and `satsgate-mcp` 0.15.0 are unchanged. Core stays 0.20.8 and the hosted gate 0.15.4. No production change.
+
+### Added
+- `satsgate init` writes a price table: every path costs 10 sats (`/**`, methods GET, POST, PUT, PATCH, DELETE), and `/health`, `/docs`, `/openapi.json`, `/robots.txt`, and `/favicon.ico` are free paths. It reads the route list the upstream publishes (`/openapi.json`, `/swagger.json`, `/v3/api-docs`, `/docs/openapi.json`, `/api/openapi.json`, `/swagger/v1/swagger.json`; 3 seconds per request, 8 in all) or `tools/list` of a remote MCP server, and lists each route or tool. It only reads and never calls a tool. Without a list, the table starts with every path at 10 sats.
+- One review screen in human mode: `/weather 15`, `/stats free`, `/old remove`, `u` for USDC, Enter to confirm. Above 30 routes the table groups them by first segment. Each step prints one line of context.
+- `--price TARGET=SATS|free`, repeatable, for routes (they start with `/`) and MCP tools. `--usdc` (live), `--usdc=test`, and `--usdc=off`.
+- USDC from `init`: on in live mode when the wallet is already verified; otherwise one question, the connect link, and a wait that turns USDC on when the wallet connects. Agents get `usdc.status: pending`, the link in `.satsgate/connect-link.txt`, and the exact command to finish.
+- JSON: `config`, `catalog`, `detection`, and `usdc.status`, `usdc.mode`, `usdc.wallet_verified`. Existing keys keep their meaning. `satsgate status` adds `free_paths`, and for each route `usdc_mode` and, on MCP routes, `default` and `free_tools`.
+- Error messages name the command or flag that fixes them.
+
+### Changed
+- MCP: tools not named are charged 10 sats (`default` is a price, not `free`). `--paid-tool NAME=SATS` is the same as `--price NAME=SATS`, and the `example_tool` placeholder is gone.
+- A new API config charges every path, not only `/paid/**`. `--path PATH` still writes the single-route config of 0.4 byte for byte.
+- `--want-usdc` is the old name of `--usdc=test`. It still works and warns `want_usdc_renamed`.
+- The origin HMAC check that `--framework` copies is called the proxy signature check in the CLI and the READMEs. The hosted gate origin check (`verify-origin`) keeps its name. No JSON key changes.
+- The packages table in the README lists the current versions.
+
+### Compatibility
+- A YAML written by satsgate 0.2 to 0.4 is kept on a re-run, with its route and prices. A table written by 0.5.0 carries an `# init-checksum:` line; a re-run keeps it unless it was edited, and an edited file is never overwritten.
+
 ## [Package release] - 2026-11-30
 
 `satsgate-proxy` 0.17.0, `satsgate-mcp` 0.15.0, and `satsgate` 0.4.0. `satsgate-sdk` is unchanged. Core stays 0.20.6 and the hosted gate 0.15.3. No production change.

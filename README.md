@@ -47,7 +47,7 @@ pip install satsgate
 satsgate init
 ```
 
-An agent passes `--json` and `--lightning-address merchant@pay.example`. For a remote MCP server, pass `--kind mcp` and `--paid-tool NAME=SATS` for each tool you charge for.
+`init` reads the route list your API publishes (`/openapi.json` and the other usual places) or the `tools/list` of your MCP server, and shows one price table: every path or tool costs 10 sats, and `/health`, `/docs`, `/openapi.json`, `/robots.txt`, and `/favicon.ico` are free. Type `/weather 15` or `/stats free` to change a row, and press Enter to confirm. Nothing in your code changes. Without a published list, the table starts with every path at 10 sats. An agent passes `--json` and `--lightning-address merchant@pay.example`, and sets prices with `--price /weather=15` or `--price /stats=free` (repeatable). For a remote MCP server, add `--kind mcp`; `--price deep_search=25` prices one tool and `--price ping=free` makes one free. `--paid-tool NAME=SATS` still works.
 
 `satsgate status` shows the account, the Lightning Address check, the free unlocks left, and whether the local proxy answers.
 
@@ -66,13 +66,11 @@ docker compose -f docker-compose.satsgate.yml up
 
 The image is `ghcr.io/mike-io-hash/satsgate-proxy:0.17.x`. The compose file pins the proxy version you installed.
 
-Copy an origin HMAC check with `--framework fastapi`, `express`, or `nginx`. A client that can reach the origin directly must fail closed.
+Copy the proxy signature check with `--framework fastapi`, `express`, or `nginx`. It refuses requests that did not come through the proxy: a client that can reach your server directly must fail closed. Try an unpaid request. The proxy answers 402. Paying that invoice sends real sats to the Lightning Address you set.
 
-Try an unpaid request. The proxy answers 402. Paying that invoice sends real sats to the Lightning Address you set.
+USDC on Base: when your wallet is already verified, `init` turns it on. Otherwise it asks once, shows the connect link (`https://satsgate.org/connect`), and turns USDC on by itself when the wallet connects; Enter goes on with Lightning only. Agents pass `--usdc` (real USDC), `--usdc=test` (Base Sepolia), or `--usdc=off`. `--want-usdc` is the old name of `--usdc=test`.
 
-Optional USDC test mode: `satsgate init --want-usdc`, then open the connect link (`https://satsgate.org/connect`). Test mode offers USDC on Base Sepolia.
-
-`init` writes `satsgate-proxy.yaml` (secrets stay in `.env`):
+`init` writes `satsgate-proxy.yaml` (secrets stay in `.env`). Free paths are checked first; then the first route that matches sets the price. After a hand edit, `init` leaves the file alone. A config from satsgate 0.4 is kept as it is; `--path` still writes one.
 
 ```yaml
 core:
@@ -85,10 +83,11 @@ origin:
 server:
   host: 127.0.0.1
   port: 8080
+free_paths: ["/health", "/docs", "/openapi.json", "/robots.txt", "/favicon.ico"]
 routes:
-  - name: first
-    methods: [GET]
-    path: "/paid/**"
+  - name: default
+    methods: [GET, POST, PUT, PATCH, DELETE]
+    path: "/**"
     price_sats: 10
     access: per_request
     scope: route
@@ -207,10 +206,10 @@ Paying also needs `SATSGATE_MCP_NWC_URI` or the USD caps in that env block. Wall
 
 | Package | Where |
 | --- | --- |
-| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.1.x |
-| `satsgate-sdk` | [PyPI](https://pypi.org/project/satsgate-sdk/) 0.10.x |
-| `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.16.x and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
-| `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) 0.14.x |
+| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.5.0 |
+| `satsgate-sdk` | [PyPI](https://pypi.org/project/satsgate-sdk/) 0.10.1 |
+| `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.17.0 and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
+| `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) 0.15.0 |
 
 OpenAPI: [https://api.satsgate.org/openapi.json](https://api.satsgate.org/openapi.json). Works with core 0.20.3 or later.
 
