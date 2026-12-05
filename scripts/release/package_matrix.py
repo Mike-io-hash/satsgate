@@ -31,7 +31,7 @@ SPECS: tuple[dict[str, str], ...] = (
         "package_dir": "proxy",
         "dist_name": "satsgate-proxy",
         "module": "satsgate_proxy",
-        "tests": "tests/test_satsgate_proxy.py tests/test_proxy_parity.py",
+        "tests": "tests/test_satsgate_proxy.py tests/test_proxy_parity.py tests/test_protect_mcp_live.py",
         "commands": "satsgate-proxy --help",
     },
     {

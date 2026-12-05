@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-05
 
+`satsgate-proxy` 0.17.3. `satsgate` 0.5.3, `satsgate-sdk` 0.10.3, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. `satsgate` 0.5.3 already accepts this proxy (`satsgate-proxy>=0.17.2,<0.18`), so a fresh install or an upgrade of `satsgate-proxy` is enough.
+
+### Fixed
+- `protect` in front of an MCP server whose replies stream (the default of `MCPServer` in `mcp` 2.x and `FastMCP` in `mcp` 1.x) cut every reply, free tools included: a client could not even finish `initialize`. `protect` read the request body to look for a priced `tools/call` and then told the app the client had disconnected, which ends a streamed reply. It now hands the body on once and then passes through the server's own disconnect signal. Servers that answer with plain JSON (`json_response=True`) were not affected.
+- With `mcp` 1.x, a priced tool called inside a session was refused after the payment was accepted ("has @paid_tool but protect() is not active for this call"), because 1.x runs a session's tools in the task that opened it. The same refusal hit `protect(app, enabled=False)`, which is meant to serve the tool free. The middleware now leaves the call on the request scope, and `@paid_tool` finds it there. With `protect` enabled, nothing runs without an admitted payment, and `mcp` 2.x is unchanged.
+
+### Added
+- Tests that run a real MCP server behind `protect` and talk to it with the MCP Python SDK client (`initialize`, `tools/list`, a free tool, and a priced tool that answers with the payment offer), for `mcp` 1.x and 2.x. They also run in the `satsgate-proxy` publish checks.
+
+## [Package release] - 2026-12-05
+
 `satsgate` 0.5.3, `satsgate-proxy` 0.17.2, and `satsgate-sdk` 0.10.3. The core, the hosted gate, `satsgate-mcp` 0.15.0, and the connect page are unchanged. Publish `satsgate-sdk` and `satsgate-proxy` first: `satsgate` 0.5.3 needs `satsgate-sdk>=0.10.3` and `satsgate-proxy>=0.17.2`.
 
 ### Added
