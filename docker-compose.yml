@@ -46,6 +46,9 @@ services:
       # Empty terms version. Auto-approve stays off. Turning it on with an empty
       # version refuses to boot.
       SATSGATE_TERMS_VERSION: ${SATSGATE_TERMS_VERSION:-}
+      # Account-level terms acceptance is enforced only when this date is set (YYYY-MM-DD,
+      # at least 14 days after the version). Empty means no enforcement. Core only.
+      SATSGATE_TERMS_GRACE_UNTIL: ${SATSGATE_TERMS_GRACE_UNTIL:-}
       SATSGATE_TERMS_URL: ${SATSGATE_TERMS_URL:-}
       SATSGATE_RECEIPT_SECONDS: ${SATSGATE_RECEIPT_SECONDS:-86400}
       SATSGATE_ABUSE_CONTACT: ${SATSGATE_ABUSE_CONTACT:-}
@@ -55,6 +58,10 @@ services:
       SATSGATE_OFAC_EVM_FILE: ${SATSGATE_OFAC_EVM_FILE:-/data/ofac/ofac_evm.txt}
       # Tor exits are refused with the country list. scripts/tor_exit_update.py fills it.
       SATSGATE_TOR_EXITS_FILE: ${SATSGATE_TOR_EXITS_FILE:-/data/tor/tor-exits.txt}
+      # Defaults match the code. 0 turns the Tor check off. The ages mark a list as stale; it is still used.
+      SATSGATE_TOR_BLOCK: ${SATSGATE_TOR_BLOCK:-1}
+      SATSGATE_TOR_EXITS_MAX_AGE_HOURS: ${SATSGATE_TOR_EXITS_MAX_AGE_HOURS:-24}
+      SATSGATE_GEOIP_MAX_AGE_DAYS: ${SATSGATE_GEOIP_MAX_AGE_DAYS:-45}
       SATSGATE_SITES_MAX_PER_ACCOUNT: ${SATSGATE_SITES_MAX_PER_ACCOUNT:-3}
       SATSGATE_SITES_MAX_ROUTES: ${SATSGATE_SITES_MAX_ROUTES:-200}
       SATSGATE_GATE_PUBLIC_BASE: ${SATSGATE_GATE_PUBLIC_BASE:-https://gate.satsgate.org}
