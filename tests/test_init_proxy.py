@@ -72,7 +72,7 @@ def _assert_compose_service(text: str, source: str) -> None:
         }
     ]
     assert "build" not in service
-    assert service["image"] == "ghcr.io/mike-io-hash/satsgate-proxy:0.17.1"
+    assert service["image"] == "ghcr.io/mike-io-hash/satsgate-proxy:0.17.2"
     assert service["ports"] == ["127.0.0.1:8080:8080"]
     assert service["read_only"] is True
     assert service["user"] == "65532:65532"
@@ -372,12 +372,13 @@ def test_t_c_3_7_start_command_and_docker_compose_keep_secrets_out(tmp_path: Pat
     finally:
         _close(http)
     assert code == 0, body
-    assert body["start_command"] == START_COMMAND
-    assert START_COMMAND in out
+    assert body["start_command"] == "docker compose -f docker-compose.satsgate.yml up"
+    assert body["next_steps"][0] == "Start the proxy: docker compose -f docker-compose.satsgate.yml up"
+    assert START_COMMAND not in out
     compose = (work / "docker-compose.satsgate.yml").read_text(encoding="utf-8")
     assert "env_file: .env" in compose
-    assert "satsgate-proxy:0.17.1" in compose
-    assert "ghcr.io/mike-io-hash/satsgate-proxy:0.17.1" in compose
+    assert "satsgate-proxy:0.17.2" in compose
+    assert "ghcr.io/mike-io-hash/satsgate-proxy:0.17.2" in compose
     assert "dockerfile:" not in compose
     assert "Until that image is published" not in compose
     assert "Do not publish from this repo" not in compose
@@ -386,7 +387,7 @@ def test_t_c_3_7_start_command_and_docker_compose_keep_secrets_out(tmp_path: Pat
     _assert_compose_service(compose, "./satsgate-proxy.yaml")
     assert _env_value(work, "SATSGATE_API_KEY") not in compose
     assert _env_value(work, "SATSGATE_ORIGIN_SECRET") not in compose
-    assert "docker compose -f docker-compose.satsgate.yml up" in body["next_steps"]
+    assert "docker compose -f docker-compose.satsgate.yml up" in body["next_steps"][0]
     assert "From a checkout, until the packages are published" not in "\n".join(body["next_steps"])
     assert not (work / "Dockerfile.satsgate-proxy").exists()
     written = (work / "satsgate-proxy.yaml").read_text(encoding="utf-8")
@@ -568,7 +569,7 @@ def test_t_c_4_1_agent_connect_link_stays_out_of_json_and_logs(
     assert url not in blob
 
 
-def test_t_c_4_2_human_tty_prints_the_link_once_and_a_pipe_writes_the_file(tmp_path: Path) -> None:
+def test_t_c_4_2_human_tty_prints_the_link_once_and_both_save_the_file(tmp_path: Path) -> None:
     _module, http, transport = _core(tmp_path)
     tty_dir = tmp_path / "tty"
     pipe_dir = tmp_path / "pipe"
@@ -604,7 +605,10 @@ def test_t_c_4_2_human_tty_prints_the_link_once_and_a_pipe_writes_the_file(tmp_p
     url = [line for line in tty_out.splitlines() if line.startswith("https://") and "#t=" in line]
     assert url == [url[0]]
     assert url[0] not in tty_err
-    assert not (tty_dir / ".satsgate" / "connect-link.txt").exists()
+    saved = tty_dir / ".satsgate" / "connect-link.txt"
+    assert saved.read_text(encoding="utf-8").strip() == url[0]
+    assert saved.stat().st_mode & 0o777 == 0o600
+    assert "The link is also saved in" in tty_out
     assert pipe_code == 0, pipe_body
     stored = (pipe_dir / ".satsgate" / "connect-link.txt").read_text(encoding="utf-8").strip()
     assert stored.startswith("https://")

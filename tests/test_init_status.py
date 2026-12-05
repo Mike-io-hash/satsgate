@@ -45,8 +45,8 @@ def test_st_1_1_after_init_reports_account_address_quota_and_routes(core: Core, 
     before = len(core.transport.requests)
     health = Health(True)
     code, body, out, err = status(work, core, health=health)
-    assert code == 3, body
-    assert body["status"] == "attention"
+    assert code == 0, body
+    assert body["status"] == "ok"
     assert "lud21_not_supported" in body["warnings"]
     assert body["payee_lightning_address"] == "merchant@pay.example"
     assert body["lud21"]["supported"] is False

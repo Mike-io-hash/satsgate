@@ -443,7 +443,7 @@ def test_ib_2_10_unreadable_document_without_lightning(
     caplog.set_level(logging.WARNING, logger="satsgate_proxy")
     response = _quote_notice(tmp_path, monkeypatch, world, _IN_BAND)
     structured = _structured(response, 7)
-    assert structured == {"error": "paywall_unavailable", "tool": "quote"}
+    assert structured == {"error": "paywall_unavailable", "tool": "quote", "detail": "The seller's payment setup is not working right now. Try again later."}
     assert [record.getMessage() for record in caplog.records if record.name == "satsgate_proxy"] == [
         "core challenge x402 document was not readable"
     ]
@@ -663,7 +663,7 @@ def test_ib_3_8_challenge_unavailable_is_in_band(tmp_path: Path, monkeypatch: py
     world.challenge_status = 500
     response = _quote_notice(tmp_path, monkeypatch, world, _IN_BAND)
     structured = _structured(response, 7)
-    assert structured == {"error": "paywall_unavailable", "tool": "quote"}
+    assert structured == {"error": "paywall_unavailable", "tool": "quote", "detail": "The seller's payment setup is not working right now. Try again later."}
     assert world.up_calls == []
 
 
@@ -676,7 +676,7 @@ def test_ib_3_9_charge_unavailable_hides_the_origin(tmp_path: Path, monkeypatch:
     with _client(settings, world) as client:
         response = _post(client, _tools_call(), _auth("route:tools:quote"))
     structured = _structured(response, 7)
-    assert structured == {"error": "paywall_unavailable", "tool": "quote"}
+    assert structured == {"error": "paywall_unavailable", "tool": "quote", "detail": "The seller's payment setup is not working right now. Try again later."}
     assert len(world.up_calls) == 1
     assert _MARKER.encode() not in response.content
 
@@ -813,14 +813,14 @@ def test_ib_3_13_http_402_route_keeps_classic_answers(
     elif situation == "challenge_down":
         world.challenge_status = 500
         status = 502
-        expected = {"ok": False, "error": "paywall_unavailable"}
+        expected = {"ok": False, "error": "paywall_unavailable", "detail": "The seller's payment setup is not working right now. Try again later."}
     else:
         world.charge_status = 500
         served = _result({"content": [{"type": "text", "text": _MARKER}]}, ident=7)
         world.queue.append(_reply(200, served, "application/json"))
         headers = _auth("route:tools:quote")
         status = 502
-        expected = {"ok": False, "error": "paywall_unavailable"}
+        expected = {"ok": False, "error": "paywall_unavailable", "detail": "The seller's payment setup is not working right now. Try again later."}
     with _client(settings, world) as client:
         response = _post(client, _tools_call(), headers)
     assert response.status_code == status

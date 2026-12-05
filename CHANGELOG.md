@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-05
 
+`satsgate` 0.5.3, `satsgate-proxy` 0.17.2, and `satsgate-sdk` 0.10.3. The core, the hosted gate, `satsgate-mcp` 0.15.0, and the connect page are unchanged. Publish `satsgate-sdk` and `satsgate-proxy` first: `satsgate` 0.5.3 needs `satsgate-sdk>=0.10.3` and `satsgate-proxy>=0.17.2`.
+
+### Added
+- `satsgate init --redetect` reads the routes (or MCP tools) the upstream publishes again. A kept price table with no listed rows is read again by itself, so starting the API and running `init` again works (`config: redetected`). A re-read keeps USDC, the default price, the paths you made free, and the price of every route still published.
+- JSON output of `satsgate init` and `satsgate status` adds `action_required`: a list of `{reason, detail, command}` for what only the owner can finish: `init` lists `terms_not_accepted`, `usdc_pending`, `env_not_gitignored`, and `env_is_group_readable`; `status` lists `terms_not_accepted`. Exit codes do not change. `usdc` adds `expires_at_iso`, the connect link expiry in ISO 8601 UTC. A `.env` other users can read gets the next step `chmod 600 .env`.
+- `SatsgateClient.terms()` and `SatsgateClient.accept_terms(version=None)` in `satsgate-sdk`. `accept_terms` records acceptance with `POST /v1/client/terms` for the version the server reports. Every `SatsgateError` message now carries the response `detail` when the server sends one (the first field of a 422 included), and `terms_not_accepted` names `accept_terms()`.
+- `satsgate-proxy` logs one self-check line at startup: it asks the core for one unpaid 402 on the first priced HTTP route and says whether it worked. It never pays and never blocks startup.
+
+### Changed
+- A re-run of `satsgate init` uses the account saved in `.satsgate/` without asking. `--new-account` opens another one.
+- A person re-running `satsgate init` sees the saved Lightning Address and keeps it with Enter. An agent re-running `init --json` without `--lightning-address` keeps the saved one.
+- A YAML edited by hand no longer stops `satsgate init` when the run does not need to change it: account, Lightning Address, `.env`, terms, and snippets are done and the YAML is kept (`config: kept_edited`, warning `config_kept_edited`). When the run needs the YAML changed (`--price`, `--usdc`, `--upstream`, `--public-url`, `--path`, `--redetect`, `--mcp-path`), it still exits 3 `file_exists`, changes nothing, and lists the lines to paste. A file that is not a proxy config is still refused before any account is opened.
+- When the test 402 fails because the Lightning Address provider did not respond or rejected the request, `satsgate init` says so and gives `satsgate init --lightning-address NEW --replace-lightning-address`. A failed run keeps `catalog` and `detection` in the JSON and its `next_steps` repeat the fix.
+- A 502 `paywall_unavailable` from `satsgate-proxy` adds `detail`: "The seller's payment setup is not working right now. Try again later.", in the HTTP answer and in the MCP in-band notice. The proxy log names the cause and the command that fixes it. The buyer never sees the Lightning Address or the cause.
+- `satsgate init --docker`: the compose service rewrites an upstream on `127.0.0.1` or `localhost` to `host.docker.internal` and adds `extra_hosts: host.docker.internal:host-gateway`. `start_command` and the first next step are the `docker compose` command.
+- The price summary counts every listed route: `Prices: N routes listed (P paid, F free)`, then the routes you made free and the paths that are always free.
+- A person re-running `init` on a kept price table sees it once and keeps it with Enter (`e` edits it).
+- USDC without a verified wallet: a person also gets the link saved in `.satsgate/connect-link.txt` (0600) with its expiry, and the rerun command has no `--json`.
+- `satsgate status` reports a Lightning Address without LUD-21 as the warning `lud21_not_supported` and exits 0, like `init`. In a terminal it ends with `Status: OK.` or `Status: needs attention (...)`.
+- `satsgate init` trims the Lightning Address, drops a `lightning:` prefix, and refuses spaces or a second `@`. A `SATSGATE_API_KEY` in `.env` that the API refuses is caught before any account is opened; `--replace-api-key` replaces it, and every `env_conflict` message names the fix for its line. Next steps are ordered by impact, and `protect` steps say how to load `.env` (`uvicorn app:app --env-file .env`).
+
+## [Package release] - 2026-12-05
+
 `satsgate` 0.5.2 and the connect page 0.18.3. Core 0.20.11 goes with them. `satsgate-sdk` 0.10.2, `satsgate-proxy` 0.17.1, `satsgate-mcp` 0.15.0, and the hosted gate 0.15.5 are unchanged.
 
 ### Added

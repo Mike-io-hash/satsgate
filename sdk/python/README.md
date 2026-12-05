@@ -43,6 +43,17 @@ offer = sg.topup_usdc(usd="1.00")
 
 `balance()` and `get_client()` return `balance_msat`, `balance_sats`, and `estimated_unlocks_remaining`, plus `free_unlocks_remaining` and `paid_unlocks_estimate` when the server sends them. `list_plans()` returns the model B document.
 
+## Terms
+
+On a server that asks for it, a new account cannot charge buyers until its owner accepts the Satsgate terms: `paywall_challenge` raises `SatsgateError` 403 `terms_not_accepted`, and the message says what to do. Read the terms at `terms_url` first, because accepting includes the vendor declaration. Then accept once with the account key (since 0.10.3):
+
+```python
+print(sg.terms())  # terms_version, terms_accepted, terms_can_charge, terms_grace_until, terms_next_step, terms_url
+sg.accept_terms()  # POST /v1/client/terms for the version the server reports
+```
+
+`accept_terms()` leaves a server that does not ask alone and returns its terms fields. `satsgate status --accept-terms` does the same from the CLI. Since 0.10.3 every `SatsgateError` message also carries the server's `detail` when it sends one, for example the field a 422 refers to.
+
 ## Example
 
 ```python

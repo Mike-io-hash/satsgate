@@ -34,7 +34,7 @@ from satsgate import terms as terms_flow
 
 DEFAULT_API = "https://api.satsgate.org"
 _LOCAL_HTTP = frozenset({"localhost", "127.0.0.1", "::1"})
-_HTTP_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2")
+_HTTP_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2", "satsgate_proxy")
 _MACAROON = re.compile(r'macaroon="([^"]+)"')
 _LUD21_TIMEOUT = 10.0
 _LUD21_YES = "The Lightning Address advertises LUD-21 verify. A person can pay the QR from any Lightning wallet."
@@ -65,6 +65,7 @@ def start_command(config: str = "satsgate-proxy.yaml") -> str:
 
 
 START_COMMAND = start_command()
+DOCKER_COMMAND = "docker compose -f docker-compose.satsgate.yml up"
 _SNIPPETS = {
     "fastapi": (("satsgate_fastapi_verify.py", "fastapi_verify.py"),),
     "express": (("satsgate_express_verify.js", "express_verify.js"),),
@@ -103,6 +104,7 @@ class InitOptions:
     usdc: str | None = None
     prices: list[tuple[str, int | str]] = field(default_factory=list)
     accept_terms: bool = False
+    redetect: bool = False
 
 
 @dataclass
@@ -145,6 +147,11 @@ class _Run:
     detection: dict[str, Any] | None = None
     config_state: str = "new"
     terms: dict[str, Any] | None = None
+    action_required: list[dict[str, str]] = field(default_factory=list)
+    lud21_shown: str | None = None  # the LUD-21 detail already printed, so it is not repeated
+    kept_edited: bool = False
+    human: bool = False
+    table_kept: bool = False
 
 
 class _Console:
@@ -198,9 +205,20 @@ class _Console:
             self.say(text)
 
 
+def normalize_address(addr: str | None) -> str:
+    """Trim it and drop a `lightning:` or `⚡` prefix a wallet may copy along."""
+    value = (addr or "").strip()
+    for prefix in ("lightning:", "\u26a1"):
+        if value.lower().startswith(prefix):
+            value = value[len(prefix):].strip()
+    return value
+
+
 def looks_like_lightning_address(addr: str) -> bool:
-    """Same shape the core accepts in `_looks_like_lightning_address`."""
+    """The shape the core accepts in `_looks_like_lightning_address`, plus no spaces and one @."""
     if not addr or "@" not in addr or "://" in addr or "/" in addr:
+        return False
+    if addr.count("@") != 1 or any(ch.isspace() for ch in addr):
         return False
     user, domain = addr.split("@", 1)
     return bool(user and domain and "." in domain)
@@ -248,7 +266,7 @@ def _quiet_http() -> dict[str, int]:
     for name in _HTTP_LOGGERS:
         logger = logging.getLogger(name)
         previous[name] = logger.level
-        logger.setLevel(logging.WARNING)
+        logger.setLevel(logging.ERROR if name == "satsgate_proxy" else logging.WARNING)
     return previous
 
 
@@ -311,6 +329,7 @@ def _payload(run: _Run) -> dict[str, Any]:
             "enabled": run.x402,
             "connect_link_file": run.connect_file,
             "expires_at": run.connect_expires,
+            "expires_at_iso": _iso(run.connect_expires),
             "status": run.usdc_status,
             "mode": run.usdc_mode,
             "wallet_verified": run.evm_verified,
@@ -327,6 +346,7 @@ def _payload(run: _Run) -> dict[str, Any]:
         "address_options": run.address_options,
         "start_command": run.start_command,
         "next_steps": list(run.next_steps),
+        "action_required": [dict(item) for item in run.action_required],
         "warnings": list(run.warnings),
         "error": error,
     }
@@ -526,6 +546,8 @@ def render_compose(yaml_path: Path, root: Path) -> str:
                 "read_only": True,
                 "user": "65532:65532",
                 "ports": ["127.0.0.1:8080:8080"],
+                # Linux needs this name; Docker Desktop has it already.
+                "extra_hosts": ["host.docker.internal:host-gateway"],
                 "tmpfs": ["/tmp"],  # nosec B108 - tmpfs mount target inside the read-only container, not a host temp file
                 "volumes": [
                     {
@@ -540,6 +562,7 @@ def render_compose(yaml_path: Path, root: Path) -> str:
                     "-c",
                     "cp /etc/satsgate/proxy.yaml /tmp/proxy.yaml\n"
                     "sed -i 's/host: 127.0.0.1/host: 0.0.0.0/' /tmp/proxy.yaml\n"
+                    "sed -i -E 's#(base_url: \"?http://)(127\\.0\\.0\\.1|localhost)([:/\"])#\\1host.docker.internal\\3#' /tmp/proxy.yaml\n"
                     "exec satsgate-proxy --config /tmp/proxy.yaml\n",
                 ],
             }
@@ -549,10 +572,11 @@ def render_compose(yaml_path: Path, root: Path) -> str:
         "# satsgate-proxy for this project. Secrets are read from .env.\n"
         f"# The image is public on GHCR: {image}\n"
         "# To build it yourself, use proxy/Dockerfile from the repo.\n"
-        "# upstream.base_url 127.0.0.1 is this container, not the merchant app.\n"
-        "# Use host.docker.internal when the app runs on the host.\n"
-        "# The merchant YAML keeps host 127.0.0.1 for local uvx. This service\n"
-        "# rewrites that listen address to 0.0.0.0 so the published port works.\n"
+        "# The merchant YAML keeps 127.0.0.1 for local uvx. This service rewrites\n"
+        "# the listen address to 0.0.0.0 so the published port works, and any\n"
+        "# base_url on 127.0.0.1 or localhost to host.docker.internal, the host.\n"
+        "# The app on the host must listen on an address Docker can reach\n"
+        "# (for example 0.0.0.0). Other hosts are left as they are.\n"
     )
     return header + yaml.safe_dump(document, sort_keys=False, width=4096)
 
@@ -716,9 +740,8 @@ def _open_account(
 def _confirm_new_account(console: _Console, options: InitOptions, exists: bool) -> bool:
     if not exists:
         return True
-    if not options.new_account and console.human:
-        answer = console.ask("An account key is already saved. Open a new account? [y/N] ")
-        return answer.strip().lower() in {"y", "yes"}
+    if not options.new_account:
+        console.step("Account: using the account saved in .satsgate/. To open another one, run satsgate init --new-account.")
     return bool(options.new_account)
 
 
@@ -738,7 +761,8 @@ def _set_payee(run: _Run, client: SatsgateClient, address: str, *, replace: bool
             run,
             code="payee_differs",
             step="set_payee",
-            message="The account already has a different Lightning Address.",
+            message=f"The account already has a different Lightning Address ({current}). To use {address} instead, "
+            f"run satsgate init --lightning-address {address} --replace-lightning-address.",
             exit_code=3,
             status="payee_differs",
         )
@@ -777,7 +801,8 @@ def _resolve_api_key(
                     run,
                     code="env_conflict",
                     step="write_env",
-                    message="SATSGATE_API_KEY in .env does not match a usable key.",
+                    message="SATSGATE_API_KEY in .env does not work with this API. It was not changed. "
+                    "Run satsgate init --replace-api-key to replace it, or remove that line from .env.",
                     exit_code=3,
                     status="env_conflict",
                 )
@@ -828,6 +853,7 @@ def _prepare_env(
                 answer = console.ask("Restrict .env to owner-only? [y/N] ")
                 if answer.strip().lower() in {"y", "yes"}:
                     previous_mode = 0o600
+                    run.warnings.remove("env_is_group_readable")
     replace: set[str] = set(force_replace or ())
     conflicts_first = files.merge_env(existing, updates, replace=replace)[1]
     if conflicts_first:
@@ -836,7 +862,7 @@ def _prepare_env(
                 run,
                 code="env_conflict",
                 step="write_env",
-                message="A SATSGATE_* value in .env differs. It was not changed.",
+                message=_env_conflict_message(conflicts_first),
                 exit_code=3,
                 status="env_conflict",
             )
@@ -964,7 +990,6 @@ def _deliver_connect(run: _Run, root: Path, console: _Console, url: str, expires
             import webbrowser
 
             webbrowser.open(url)
-        return
     path = root / ".satsgate" / "connect-link.txt"
     files.refuse_symlink(path)
     ok = files.atomic_write(path, url if url.endswith("\n") else url + "\n", mode=0o600)
@@ -1074,7 +1099,11 @@ def _probe(
     if response.status_code == 502:
         code = _diagnose(run, settings, sdk_transport, resource, price_sats)
         run.test_402 = {"ok": False, "rail_lightning": False, "rail_x402": False, "debited": False}
-        message = _PROBE_FIX.get(code, "The test 402 failed. No payment was sent. Run satsgate status to check the account.")
+        message = (
+            _PROBE_FIX.get(code)
+            or _payee_message(code, run.payee)
+            or f"The test 402 failed ({code}). No payment was sent. Run satsgate status to check the account."
+        )
         if run.payee_flagged:
             message = "The test 402 failed. No payment was sent. " + _BLOCKED_NEXT_STEP
         _fail(
@@ -1095,6 +1124,38 @@ def _probe(
         status="failed",
     )
     return False
+
+
+_CHANGE_ADDRESS = "satsgate init --lightning-address NEW --replace-lightning-address"
+
+
+def _payee_message(code: str, address: str | None) -> str | None:
+    """The test 402 failed on the payee side: say so and give the exact command."""
+    who = f"the Lightning Address provider for {address}" if address else "the Lightning Address provider"
+    if code in {"payee_fetch_failed", "lnurl_provider_error", "lnurl_invalid_response"}:
+        return (
+            f"The test 402 failed: {who} did not respond. No payment was sent. Your setup is saved. "
+            f"Check the address with its provider and run satsgate init again, or change it: {_CHANGE_ADDRESS}"
+        )
+    if code == "payee_destination_rejected" or code == "invoice_rejected" or code.startswith("lnurl_"):
+        return (
+            f"The test 402 failed: {who} rejected the request or sent an unusable invoice. No payment was sent. "
+            f"Your setup is saved. Change the address: {_CHANGE_ADDRESS}"
+        )
+    return None
+
+
+def _iso(epoch: int | None) -> str | None:
+    """The same instant as an ISO 8601 UTC string, for agents. None when unknown."""
+    if not epoch:
+        return None
+    return datetime.fromtimestamp(int(epoch), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _utc(epoch: int | None) -> str:
+    if not epoch:
+        return "an unknown time"
+    return datetime.fromtimestamp(int(epoch), timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
 _BLOCKED_NEXT_STEP = (
@@ -1320,6 +1381,142 @@ def _legacy(
     )
 
 
+def _edited_data(root: Path, options: InitOptions) -> dict:
+    try:
+        data = yaml.safe_load(files.read_text(_yaml_path(root, options)))
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _edited_kind(root: Path, options: InitOptions) -> str:
+    routes = _edited_data(root, options).get("routes")
+    if isinstance(routes, list) and any(isinstance(r, dict) and isinstance(r.get("mcp"), dict) for r in routes):
+        return "mcp"
+    return options.kind or "api"
+
+
+def _edited_yaml_problem(root: Path, options: InitOptions, name: str) -> str | None:
+    """None when this run can leave the edited YAML alone. Otherwise the message, with what to paste."""
+    data = _edited_data(root, options)
+    if not isinstance(data.get("upstream"), dict) or not isinstance(data.get("routes"), list):
+        # Not a proxy config (another tool's file, or unreadable): never build on it.
+        return _foreign_message(name)
+    upstream = (data.get("upstream") or {}).get("base_url") if isinstance(data.get("upstream"), dict) else None
+    wanted: list[str] = []
+    for target, sats in _all_prices(options):
+        if str(target).startswith("/") and sats == "free":
+            wanted.append(f'free route {target}: add the line - "{target}" under free_paths:')
+        elif str(target).startswith("/"):
+            wanted.append(
+                f'route {target}: add these lines under routes:, above the "/**" route: '
+                f'- name: {str(target).strip("/").replace("/", "-").replace("*", "x") or "root"} / '
+                f'methods: [GET, POST, PUT, PATCH, DELETE] / path: "{target}" / price_sats: {sats} / access: per_request / scope: route'
+            )
+        else:
+            price = "free" if sats == "free" else f"price_sats: {sats}"
+            wanted.append(f"tool {target}: add {target}: with {price} under tools: in the mcp: block")
+    if options.usdc is not None or options.want_usdc:
+        wanted.append("USDC: connect the wallet first, then set x402: true and x402_mode: live (or test) on each route and server.public_base to your public URL")
+    if options.upstream is not None and upstream is not None and options.upstream.rstrip("/") != str(upstream).rstrip("/"):
+        wanted.append(f"upstream: set upstream.base_url to {options.upstream}")
+    if options.public_url is not None:
+        wanted.append(f"public URL: set server.public_base to {options.public_url}")
+    if options.path is not None or options.redetect or options.mcp_path != "/mcp":
+        wanted.append("--path, --redetect, and --mcp-path rewrite the file, so they need it moved aside")
+    if not wanted:
+        return None
+    return (
+        f"{name} was edited by hand, so init does not change it. Nothing else was changed either. "
+        + "This run needs it changed. Edit it yourself: " + "; ".join(wanted) + ". Then restart the proxy. "
+        f"Or move it aside (mv {name} {name}.bak) and run the same command again: init writes a new one, the keys are reused, "
+        "and manual edits to the YAML are lost."
+    )
+
+
+def _env_conflict_message(keys: list[str]) -> str:
+    """Name the differing keys and the exact way out for each kind."""
+    text = f"{', '.join(keys)} in .env differs. It was not changed."
+    if files.API_KEY in keys:
+        text += " Run satsgate init --replace-api-key to replace SATSGATE_API_KEY."
+    others = [key for key in keys if key != files.API_KEY]
+    if others:
+        text += (
+            f" To let init write {', '.join(others)}, remove that line from .env and run satsgate init again"
+            " (a new SATSGATE_ORIGIN_SECRET must also go to your server)."
+            if others == ["SATSGATE_ORIGIN_SECRET"]
+            else f" To let init write {', '.join(others)}, remove those lines from .env and run satsgate init again."
+        )
+    return text
+
+
+def _env_key_ok(run: _Run, root: Path, console: _Console, options: InitOptions, api_url: str, transport: Any) -> bool:
+    """Before a new account is opened: a SATSGATE_API_KEY in .env that this API refuses stops here, not after."""
+    env_path = root / ".env"
+    if options.replace_api_key or not env_path.exists() or env_path.is_symlink():
+        return True
+    current = files.parse_env(files.read_text(env_path)).get(files.API_KEY) or None
+    if not current:
+        return True
+    probe = _client(api_url, current, transport)
+    try:
+        probe.balance()
+        return True
+    except SatsgateError as exc:
+        if exc.status_code not in {401, 403}:
+            return True
+    finally:
+        probe.close()
+    if console.human:
+        answer = console.ask("SATSGATE_API_KEY in .env does not work with this API. Replace it with a new key? [y/N] ")
+        if answer.strip().lower() in {"y", "yes"}:
+            options.replace_api_key = True
+            return True
+    _fail(
+        run,
+        code="env_conflict",
+        step="write_env",
+        message="SATSGATE_API_KEY in .env does not work with this API. No account was opened and nothing was changed. "
+        "Run satsgate init --replace-api-key to replace it, or remove that line from .env.",
+        exit_code=3,
+        status="env_conflict",
+    )
+    return False
+
+
+def _finish_kept_edited(
+    run: _Run, options: InitOptions, console: _Console, root: Path, peeked: dict, transport: Any, existing: _Existing
+) -> None:
+    """The YAML was edited by hand: it stays as it is. Account, address, .env, terms, and snippets are done."""
+    yaml_path = _yaml_path(root, options)
+    _mark(run, root, yaml_path, "unchanged", restricted=True)
+    console.step(f"Prices: {yaml_path.name} was edited by hand and is kept as it is.")
+    run.terms = terms_flow.settle(
+        peeked,
+        api_url=run.api_url,
+        key=run.account_key,
+        transport=transport,
+        accept=options.accept_terms,
+        ask=console.ask if console.human else None,
+        say=console.say if console.human else None,
+        warnings=run.warnings,
+    )
+    run.warnings.append("config_kept_edited")
+    if not _copy_snippets(run, root, console, options.framework or "none"):
+        return
+    if options.docker:
+        compose = _place_file(run, root, root / "docker-compose.satsgate.yml", console, render_compose(yaml_path, root), step="write_compose")
+        if compose is None:
+            return
+    _fill_next_steps(run, options, None, existing)
+    if run.terms and run.terms.get("next_step"):
+        run.next_steps.insert(0, str(run.terms["next_step"]))
+    if run.terms is not None and not run.terms["can_charge"]:
+        run.status = "terms_required"
+    _fill_actions(run, options, human=console.human)
+    _finish_success(run, console)
+
+
 def _foreign_message(name: str) -> str:
     return (
         f"{name} already exists and was not overwritten. It was edited by hand or written by another tool. "
@@ -1421,7 +1618,7 @@ def _wait_for_wallet(console: _Console, client: SatsgateClient, expires: int, ru
     while time.monotonic() < limit:
         if holder["done"].wait(timeout=_CONNECT_POLL_SECONDS):
             console.take(holder)
-            console.say("Going on without USDC. To add it later, connect the wallet and run satsgate init --usdc.")
+            console.say("Going on without USDC for now. After you connect the wallet with the saved link, run satsgate init --usdc.")
             return False
         try:
             body = client.get_client()
@@ -1442,23 +1639,7 @@ def _wait_for_wallet(console: _Console, client: SatsgateClient, expires: int, ru
 
 
 def _rerun_command(options: InitOptions, usdc: str) -> str:
-    parts = ["satsgate", "init", "--json"]
-    if options.api_url:
-        parts += ["--api-url", options.api_url]
-    if options.lightning_address:
-        parts += ["--lightning-address", options.lightning_address.strip()]
-    if options.kind == "mcp":
-        parts += ["--kind", "mcp"]
-        if options.mcp_path != "/mcp":
-            parts += ["--mcp-path", options.mcp_path]
-    if options.path:
-        parts += ["--path", options.path]
-    if options.upstream and options.upstream not in {_API_UPSTREAM, _MCP_UPSTREAM}:
-        parts += ["--upstream", options.upstream]
-    if options.yaml_out:
-        parts += ["--yaml-out", options.yaml_out]
-    parts.append("--usdc" if usdc == "live" else "--usdc=test")
-    return " ".join(parts)
+    return _rerun(options, human=False, usdc=usdc)
 
 
 def _decide_usdc(
@@ -1506,7 +1687,7 @@ def _decide_usdc(
     _deliver_connect(run, root, console, str(link["connect_url"]), int(link["expires_at"]))
     if console.human:
         if run.connect_file:
-            console.say(f"The connect link is in {run.connect_file}. Open it in a browser.")
+            console.say(f"The link is also saved in {run.connect_file} (only you can read it) until it expires at {_utc(run.connect_expires)}.")
         if _wait_for_wallet(console, client, int(link["expires_at"]), run=run):
             run.evm_verified = True
             return desired
@@ -1517,42 +1698,128 @@ def _decide_usdc(
 
 def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog | None, existing: _Existing) -> None:
     config = options.yaml_out or "satsgate-proxy.yaml"
-    steps = [
-        f"Start the proxy: {start_command(config)}",
-        "Add the proxy signature check to your server: it refuses requests that did not come through the proxy. "
-        "--framework fastapi, express, or nginx copies one. Set SATSGATE_ORIGIN_SECRET on the server from .env.",
-        "The packaged Caddy snippet is a note. It does not check the signature by itself.",
-    ]
-    if table is not None:
-        steps.insert(1, _price_summary(table, options))
+    run.start_command = DOCKER_COMMAND if options.docker else start_command(config)
+    steps = [f"Start the proxy: {run.start_command}"]
+    if "env_not_gitignored" in run.warnings:
+        steps.append("Add .env to .gitignore so the keys are not committed: echo .env >> .gitignore")
+    if "env_is_group_readable" in run.warnings:
+        steps.append("Make .env readable only by you, since it holds the proxy key: chmod 600 .env")
+    if run.lud21 and run.lud21.get("supported") is False:
+        steps.append(guide.guide_step("init", replace=True))
+    if run.kept_edited:
+        steps.append(
+            f"{config} was edited by hand, so init kept it as it is and did not run the 402 check. "
+            "Restart the proxy after an edit, then run satsgate status --check-address."
+        )
+    elif table is not None:
+        steps.append(_price_summary(table, options))
     elif existing.state == "legacy":
-        steps.insert(
-            1,
+        steps.append(
             f"{config} was written by an earlier satsgate and is kept as it is. For the price table "
             f"(every path at 10 sats, free /health and /docs, your routes listed), move it aside "
-            f"(mv {config} {config}.bak) and run satsgate init again. The keys are reused.",
+            f"(mv {config} {config}.bak) and run satsgate init again. The keys are reused."
         )
+    framework = options.framework or "none"
+    if framework == "none":
+        steps.append(
+            "Protect the origin: requests that skip the proxy are not charged. Run satsgate init --framework fastapi "
+            "(or express, nginx) to copy a check that refuses them, and give your server SATSGATE_ORIGIN_SECRET from .env."
+        )
+    else:
+        copied = ", ".join(name for name, _source in _SNIPPETS[framework])
+        steps.append(
+            f"Protect the origin: {copied} was copied next to the config. Use it in your server so requests that skip "
+            "the proxy are refused, and give the server SATSGATE_ORIGIN_SECRET from .env (for example uvicorn app:app --env-file .env)."
+        )
+    steps.append(
+        "Behind Caddy: the packaged Caddy snippet forwards requests but does not check the proxy signature. "
+        "Pair it with one of the checks above."
+    )
     if options.kind != "mcp":
         steps.append(
             "A FastAPI or Starlette app can skip the proxy: put @paid(sats=10) under the route decorator of "
             "each priced route and add app = protect(app). Both come from satsgate. protect reads "
-            "SATSGATE_API_KEY from the environment."
+            "SATSGATE_API_KEY from the environment: start the app with it loaded, for example uvicorn app:app --env-file .env."
         )
     else:
         steps.append(
-            "A FastMCP or MCP Python server can charge a tool in process, with no proxy: "
+            "An MCP Python server (MCPServer in mcp 2.x, FastMCP in mcp 1.x) can charge a tool in process, with no proxy: "
             "put @paid_tool(sats=10) under @mcp.tool() and add app = protect(mcp.streamable_http_app()). "
-            "Both come from satsgate. Unmarked tools stay free. protect reads SATSGATE_API_KEY from the environment."
+            "Both come from satsgate. Unmarked tools stay free. protect reads SATSGATE_API_KEY from the environment: "
+            "start the app with it loaded, for example uvicorn server:app --env-file .env."
         )
-    if run.lud21 and run.lud21.get("supported") is False:
-        steps.append(guide.guide_step("init", replace=True))
     steps.extend(_usdc_steps(run, options))
     if run.terms_url:
-        steps.append(f"Terms: {run.terms_url}")
-    if options.docker:
-        steps.append("docker compose -f docker-compose.satsgate.yml up")
+        if run.terms and run.terms.get("accepted"):
+            steps.append(f"Terms: accepted (version {run.terms['version']}). {run.terms_url}")
+        else:
+            steps.append(f"Terms: {run.terms_url}")
     run.next_steps = steps
-    run.start_command = start_command(config)
+
+
+def _rerun(options: InitOptions, *, human: bool, usdc: str | None = None, accept_terms: bool = False) -> str:
+    """The exact command to run init again with the same choices. No --json for a person."""
+    parts = ["satsgate", "init"] + ([] if human else ["--json"])
+    if options.api_url:
+        parts += ["--api-url", options.api_url]
+    if options.lightning_address:
+        parts += ["--lightning-address", normalize_address(options.lightning_address)]
+    if options.kind == "mcp":
+        parts += ["--kind", "mcp"]
+        if options.mcp_path != "/mcp":
+            parts += ["--mcp-path", options.mcp_path]
+    if options.path:
+        parts += ["--path", options.path]
+    if options.upstream and options.upstream not in {_API_UPSTREAM, _MCP_UPSTREAM}:
+        parts += ["--upstream", options.upstream]
+    if options.yaml_out:
+        parts += ["--yaml-out", options.yaml_out]
+    if usdc is not None:
+        parts.append("--usdc" if usdc == "live" else f"--usdc={usdc}")
+    if accept_terms:
+        parts.append("--accept-terms")
+    return " ".join(parts)
+
+
+def _fill_actions(run: _Run, options: InitOptions, *, human: bool) -> None:
+    """Things only the owner can finish. Exit codes do not change; agents read this list."""
+    actions: list[dict[str, str]] = []
+    if run.terms is not None and not run.terms.get("can_charge"):
+        actions.append(
+            {
+                "reason": "terms_not_accepted",
+                "detail": f"This account cannot charge buyers until the owner accepts the Satsgate terms (version {run.terms['version']}). "
+                f"Read them first: {run.terms_url or terms_flow.DEFAULT_URL}",
+                "command": _rerun(options, human=human, usdc=options.usdc, accept_terms=True),
+            }
+        )
+    if run.usdc_status == "pending":
+        where = run.connect_file or ".satsgate/connect-link.txt"
+        actions.append(
+            {
+                "reason": "usdc_pending",
+                "detail": f"USDC is not on yet. The wallet owner opens the link in {where} in a browser and connects the wallet "
+                f"before {_utc(run.connect_expires)}. Lightning works meanwhile.",
+                "command": _rerun(options, human=human, usdc=run.usdc_mode or "live"),
+            }
+        )
+    if "env_not_gitignored" in run.warnings:
+        actions.append(
+            {
+                "reason": "env_not_gitignored",
+                "detail": ".env holds the proxy key and the origin secret, and git does not ignore it.",
+                "command": "echo .env >> .gitignore",
+            }
+        )
+    if "env_is_group_readable" in run.warnings:
+        actions.append(
+            {
+                "reason": "env_is_group_readable",
+                "detail": ".env holds the proxy key and the origin secret, and other users on this machine can read it.",
+                "command": "chmod 600 .env",
+            }
+        )
+    run.action_required = actions
 
 
 def _price_summary(table: price_table.Catalog, options: InitOptions) -> str:
@@ -1562,6 +1829,8 @@ def _price_summary(table: price_table.Catalog, options: InitOptions) -> str:
     rows = [row for row in table.rows if row is not default]
     free = [row.target for row in rows if price_table.effective(table, row) == "free"]
     priced = [row for row in rows if price_table.effective(table, row) != "free"]
+    default_free = [row.target for row in rows if price_table.effective(table, row) == "free" and row.source == "free_default"]
+    chosen_free = [row.target for row in rows if price_table.effective(table, row) == "free" and row.source != "free_default"]
     if table.kind == "mcp":
         head = f"Point MCP clients at http://127.0.0.1:8080{options.mcp_path}. "
         rest = "Every other tool" if priced or free else "Every tool"
@@ -1571,7 +1840,7 @@ def _price_summary(table: price_table.Catalog, options: InitOptions) -> str:
         if free:
             text += " Free tools: " + ", ".join(free[:10]) + (" and more." if len(free) > 10 else ".")
         return text + f" initialize, tools/list, and other MCP messages stay free. Prices live in {config}; change them there and restart the proxy."
-    if not priced:
+    if not priced and not chosen_free:
         if (table.detection or {}).get("source") == "kept":
             lead = "Prices: no routes are listed in the table"
         else:
@@ -1585,10 +1854,13 @@ def _price_summary(table: price_table.Catalog, options: InitOptions) -> str:
             f"or run satsgate init --price /route=SATS. Prices live in {config}; you can also edit them there "
             "and restart the proxy."
         )
-    count = "1 listed route" if len(priced) == 1 else f"{len(priced)} listed routes"
-    text = f"Prices: {count}, every other path {price_table._price_text(default_value)}."
-    if free:
-        text += " Free: " + ", ".join(free[:10]) + (" and more." if len(free) > 10 else ".")
+    listed = len(priced) + len(chosen_free)
+    count = "1 route listed" if listed == 1 else f"{listed} routes listed"
+    text = f"Prices: {count} ({len(priced)} paid, {len(chosen_free)} free), every other path {price_table._price_text(default_value)}."
+    if chosen_free:
+        text += " Free by your choice: " + ", ".join(chosen_free[:10]) + (" and more." if len(chosen_free) > 10 else ".")
+    if default_free:
+        text += " Always free: " + ", ".join(default_free[:10]) + (" and more." if len(default_free) > 10 else ".")
     return text + f" Prices live in {config}; change them there and restart the proxy."
 
 
@@ -1623,7 +1895,7 @@ def _usdc_steps(run: _Run, options: InitOptions) -> list[str]:
         return steps
     if run.usdc_status == "pending":
         where = f"Open the link in {run.connect_file}" if run.connect_file else "Open the connect link"
-        return [f"{where}, connect the wallet, then run: {_rerun_command(options, run.usdc_mode or 'live')}"]
+        return [f"{where}, connect the wallet, then run: {_rerun(options, human=run.human, usdc=run.usdc_mode or 'live')}"]
     return ["To also accept USDC on Base, run satsgate init --usdc. It gives you a link to connect a wallet."]
 
 
@@ -1636,16 +1908,19 @@ def _finish_success(run: _Run, console: _Console) -> None:
             "reused": run.reused_account,
         }
     if console.human and run.account:
-        console.say(f"Account {run.account['key_preview']} fp {run.account['fingerprint']}")
+        console.say(f"Account {run.account['key_preview']} (fingerprint {run.account['fingerprint']}, the key itself is in .satsgate/account.env)")
         if run.api_key:
-            console.say(f"Proxy key {key_preview(run.api_key)} fp {key_fingerprint(run.api_key)}")
+            console.say(f"Proxy key {key_preview(run.api_key)} (fingerprint {key_fingerprint(run.api_key)}, in .env)")
         if run.payee:
             console.say(f"Lightning Address {run.payee}")
-        if run.lud21:
+        if run.lud21 and run.lud21_shown != str(run.lud21["detail"]):
             console.say(str(run.lud21["detail"]))
-        if run.terms_url:
-            console.say(f"Terms {run.terms_url}")
+        for action in run.action_required:
+            console.say(f"Action needed: {action['detail']} Then run: {action['command']}")
+        guide_line = guide.guide_step("init", replace=True)
         for step in run.next_steps:
+            if run.lud21_shown is not None and step == guide_line:
+                continue
             console.say(step)
 
 
@@ -1662,13 +1937,17 @@ def _offer_other_address(run: _Run, console: _Console, client: SatsgateClient, p
     """Human mode only. After a `false` LUD-21 answer, offer another address. The YAML does not change."""
     tries = 0
     while console.human and run.lud21 and run.lud21.get("supported") is False and tries < _MAX_ADDRESS_RETRIES:
-        console.say("This address works for agents. A person paying the QR may not be able to finish.")
-        for line in guide.guide_lines()[1:]:
-            console.say(line)
+        if run.lud21_shown != str(run.lud21["detail"]):
+            console.say(str(run.lud21["detail"]))
+        if run.lud21_shown is None:
+            console.say("This address works for agents. A person paying the QR may not be able to finish.")
+            for line in guide.guide_lines()[1:]:
+                console.say(line)
+        run.lud21_shown = str(run.lud21["detail"])
         answer = console.ask("Try another Lightning Address? [y/N] ")
         if answer.strip().lower() not in {"y", "yes"}:
             return True
-        new = console.ask("Lightning Address: ").strip()
+        new = normalize_address(console.ask("Lightning Address: "))
         if not looks_like_lightning_address(new):
             console.say("That is not a user@domain name. The current address stays.")
             return True
@@ -1737,10 +2016,19 @@ def _build_table(
 ) -> price_table.Catalog | None:
     """The table for a new config (defaults + detection) or a kept one, with the --price flags on top."""
     kind = options.kind or "api"
-    if existing.state == "own" and existing.table is not None:
+    config = options.yaml_out or "satsgate-proxy.yaml"
+    kept = existing.state == "own" and existing.table is not None
+    if kept and not options.redetect and _has_listed_rows(existing.table):
         table = existing.table
-        console.step(f"Prices: keeping the table in {options.yaml_out or 'satsgate-proxy.yaml'}. Nothing is detected again.")
+        run.table_kept = True
+        console.step(f"Prices: keeping the table in {config}. To read your API again, run satsgate init --redetect.")
     else:
+        if kept:
+            console.step(
+                f"Prices: {config} lists no routes yet, so init reads your API again."
+                if not options.redetect
+                else f"Prices: --redetect replaces the listed rows of {config} with what your API publishes now."
+            )
         table = price_table.new_catalog(kind)
         upstream = options.upstream or (_MCP_UPSTREAM if kind == "mcp" else _API_UPSTREAM)
         if kind == "mcp":
@@ -1755,6 +2043,15 @@ def _build_table(
         price_table.add_detected(table, found, spec_path=detail.get("spec_path"))
         detail.pop("tried", None)
         table.detection = detail
+        if kept and existing.table is not None:
+            if not found and not options.redetect:
+                # Still nothing to list: keep the saved table exactly as it is.
+                table = existing.table
+                run.table_kept = True
+                console.step(f"Prices: still no {what} found, so {config} stays as it is.")
+            else:
+                run.config_state = "redetected"
+                _carry_prices(table, existing.table)
         if found:
             console.step(f"Found {len(found)} {what} at {detail['url']}.")
             if detail.get("detail"):
@@ -1774,7 +2071,33 @@ def _build_table(
     except price_table.CatalogError as exc:
         _fail(run, code="bad_price", step="validate", message=str(exc), exit_code=2, status="usage")
         return None
+    run.catalog = price_table.to_json(table)
+    run.detection = dict(table.detection)
     return table
+
+
+def _carry_prices(table: price_table.Catalog, old: price_table.Catalog) -> None:
+    """A re-read keeps USDC, the default price, owner-made free paths, and the price of every route still published."""
+    table.usdc = old.usdc
+    for row in table.rows:
+        if row.source == "free_default":
+            continue
+        before = old.find(row.target)
+        if before is not None and before.source != "free_default" and before.price is not None:
+            row.price = before.price
+            if row.target != table.default_target:
+                row.source = "kept"
+    for before in old.rows:
+        # A path the owner made free stays free even if the API stopped publishing it.
+        if before.free and before.source == "kept" and table.find(before.target) is None:
+            table.rows.insert(price_table._insert_at(table), price_table.Row(before.target, "free", "kept"))
+
+
+def _has_listed_rows(table: price_table.Catalog | None) -> bool:
+    """A kept table with no row of its own (only the default and the always-free paths) is detected again."""
+    if table is None:
+        return False
+    return any(row.target != table.default_target and row.source != "free_default" for row in table.rows)
 
 
 def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run) -> None:
@@ -1803,8 +2126,13 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     existing = _existing_yaml(root, options, raw_url)
     yaml_name = _yaml_path(root, options).name
     if existing.state == "foreign":
-        _fail(run, code="file_exists", step="write_yaml", message=_foreign_message(yaml_name), exit_code=3, status="file_exists")
-        return
+        problem = _edited_yaml_problem(root, options, yaml_name)
+        if problem:
+            _fail(run, code="file_exists", step="write_yaml", message=problem, exit_code=3, status="file_exists")
+            return
+        run.kept_edited = True
+        run.config_state = "kept_edited"
+        options.kind = _edited_kind(root, options)
     if existing.state in {"own", "legacy"}:
         if options.kind is not None and options.kind != existing.kind:
             _fail(
@@ -1862,16 +2190,32 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     legacy_single = existing.state == "legacy" or (kind == "api" and options.path is not None)
     if options.upstream is None:
         options.upstream = _MCP_UPSTREAM if kind == "mcp" else _API_UPSTREAM
-    address = (options.lightning_address or "").strip()
+    address = normalize_address(options.lightning_address)
+    account_file = _account_path(root)
+    saved_key = _read_account_key(account_file) if account_file.exists() else None
+    stored_address = ""
+    if not address and saved_key and not options.new_account:
+        stored_address = normalize_address((_lookup_client(raw_url, saved_key, sdk_transport) or {}).get("payee_lightning_address"))
     if console.human and not address:
-        console.step("Lightning Address: where buyers pay. Payments go straight to it; Satsgate never holds them.")
-        address = console.ask("Lightning Address (Enter if you don't have one): ").strip()
+        if stored_address:
+            console.step(f"Lightning Address: buyers pay {stored_address}, saved on this account.")
+            typed = normalize_address(console.ask(f"Lightning Address [{stored_address}] (Press Enter to keep it): "))
+            address = typed or stored_address
+        else:
+            console.step("Lightning Address: where buyers pay. Payments go straight to it; Satsgate never holds them.")
+            address = normalize_address(console.ask("Lightning Address (Enter if you don't have one): "))
+    elif not address:
+        address = stored_address
     if not address:
         _fail(
             run,
             code="missing_lightning_address",
             step="validate",
-            message="Lightning Address is required. Pass --lightning-address, for example --lightning-address you@wallet.example.",
+            message=(
+                "A Lightning Address is required to receive payments. Get one below, then run satsgate init again and type it."
+                if console.human
+                else "Lightning Address is required. Pass --lightning-address, for example --lightning-address you@wallet.example."
+            ),
             exit_code=2,
             status="usage",
         )
@@ -1882,7 +2226,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             run,
             code="invalid_lightning_address",
             step="validate",
-            message="Lightning Address is not a user@domain name. Example: --lightning-address you@wallet.example.",
+            message="Lightning Address is not a user@domain name (one @, no spaces). Example: --lightning-address you@wallet.example.",
             exit_code=2,
             status="usage",
         )
@@ -1901,11 +2245,12 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         return
     options.framework = framework
 
-    account_file = _account_path(root)
-    saved_key = _read_account_key(account_file) if account_file.exists() else None
     if not _block_snippets(run, root, framework):
         return
-    console.step("Account: a free Satsgate account (500 free unlocks a month), saved in .satsgate/. Reused on the next run.")
+    if not saved_key and not _env_key_ok(run, root, console, options, raw_url, sdk_transport):
+        return
+    if not saved_key or options.new_account:
+        console.step("Account: a free Satsgate account (500 free unlocks a month), saved in .satsgate/. Reused on the next run.")
     open_new = _confirm_new_account(console, options, saved_key is not None)
     if saved_key and not open_new:
         saved_key_use: str | None = saved_key
@@ -1993,10 +2338,13 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         if not origin:
             origin = secrets.token_hex(32)
         run.origin_secret = origin
-        forced = {files.API_KEY} if run.replacing_account else None
+        forced = {files.API_KEY} if run.replacing_account or options.replace_api_key else None
         if not _prepare_env(run, root, console, api_key, origin, force_replace=forced):
             return
         _git_warning(run, root, console)
+        if run.kept_edited:
+            _finish_kept_edited(run, options, console, root, peeked, sdk_transport, existing)
+            return
 
         table: price_table.Catalog | None = None
         if legacy_single:
@@ -2031,13 +2379,19 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                     if kind == "api"
                     else "Prices: every tool costs 10 sats unless the table says otherwise. initialize and tools/list stay free."
                 )
-                price_table.review(
-                    table,
-                    console.ask,
-                    console.say,
-                    can_toggle_usdc=run.evm_verified,
-                    usdc_on_mode=request if request in {"live", "test"} else (mode if mode != "off" else "live"),
-                )
+                edit = True
+                if run.table_kept:
+                    console.say("\n".join(price_table.table_lines(table, set())))
+                    answer = console.ask("Keep these prices? [Y/n, or e to edit] ").strip().lower()
+                    edit = answer in {"e", "edit", "n", "no"}
+                if edit:
+                    price_table.review(
+                        table,
+                        console.ask,
+                        console.say,
+                        can_toggle_usdc=run.evm_verified,
+                        usdc_on_mode=request if request in {"live", "test"} else (mode if mode != "off" else "live"),
+                    )
                 mode = table.usdc
             yaml_text = _render_table(options, raw_url, table)
         run.x402 = mode != "off"
@@ -2088,6 +2442,8 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 resource=target["resource"],
             ):
                 return False
+            what = "price notice" if target["tool"] else "402"
+            console.step(f"Check OK: an unpaid request got the {target['price']} sats {what}. Nothing was paid.")
             _check_lud21(run, settings, sdk_transport, target["resource"])
             save_last_check(run, root, run.payee or address, (run.lud21 or {}).get("supported"))
             return True
@@ -2140,6 +2496,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             run.next_steps.insert(0, str(run.terms["next_step"]))
         if not charge_ok:
             run.status = "terms_required"
+        _fill_actions(run, options, human=console.human)
         _finish_success(run, console)
     finally:
         client.close()
@@ -2228,7 +2585,7 @@ def run_init(
     stderr = stderr if stderr is not None else sys.stderr
     human = _tty(stdin) and not options.json_mode
     console = _Console(stdin, stdout, stderr, human=human)
-    run = _Run()
+    run = _Run(human=human)
     previous = _quiet_http()
     try:
         _execute(options, console, transport, run)
@@ -2239,5 +2596,8 @@ def run_init(
             _fail(run, code="failed", step="init", message=exc.__class__.__name__, exit_code=1, status="failed")
     finally:
         _restore_http(previous)
+    if run.exit_code != 0 and run.error and not run.next_steps:
+        # A failed run still tells an agent what to do next, in the same words as the error.
+        run.next_steps = [str(run.error["message"])]
     _emit(console, run)
     return run.exit_code

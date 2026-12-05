@@ -73,7 +73,10 @@ def test_t_d_7_2b_agent_mode_env_conflict_does_not_prompt(tmp_path: Path) -> Non
         http.__exit__(None, None, None)
     assert again == 3
     assert again_body["status"] == "env_conflict"
-    assert again_body["error"]["message"] == "A SATSGATE_* value in .env differs. It was not changed."
+    assert again_body["error"]["message"] == (
+        "SATSGATE_ORIGIN_SECRET in .env differs. It was not changed. To let init write SATSGATE_ORIGIN_SECRET, "
+        "remove that line from .env and run satsgate init again (a new SATSGATE_ORIGIN_SECRET must also go to your server)."
+    )
     assert "SATSGATE_ORIGIN_SECRET=\n" in env.read_text(encoding="utf-8")
 
 
@@ -101,7 +104,7 @@ def test_t_d_7_2c_a_challenge_amount_other_than_10_fails_the_probe(tmp_path: Pat
     assert code == 1
     assert body["error"]["step"] == "test_402"
     assert body["error"]["code"] == "paywall_unavailable"
-    assert body["error"]["message"] == "The test 402 failed. No payment was sent. Run satsgate status to check the account."
+    assert body["error"]["message"] == "The test 402 failed (paywall_unavailable). No payment was sent. Run satsgate status to check the account."
     assert body["test_402"]["debited"] is False
 
 

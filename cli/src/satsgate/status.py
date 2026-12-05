@@ -225,6 +225,7 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
         "terms": None,
         "address_options": None,
         "next_steps": [],
+        "action_required": [],
         "warnings": [],
         "error": None,
     }
@@ -294,7 +295,8 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
         body["next_steps"].append(guide.guide_step("try"))
         body["address_options"] = guide.address_options()
     elif lud21 and lud21["supported"] is False:
-        attention.append("lud21_not_supported")
+        # A warning, not attention: agents pay with the preimage. Same exit code as init (0).
+        body["warnings"].append("lud21_not_supported")
         body["next_steps"].append(guide.guide_step("init", replace=True))
         body["address_options"] = guide.address_options()
     if body["account"]["suspended"]:
@@ -304,6 +306,13 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
         body["next_steps"].insert(0, str(terms["next_step"]))
     if terms is not None and not terms["can_charge"]:
         attention.append("terms_not_accepted")
+        body["action_required"].append(
+            {
+                "reason": "terms_not_accepted",
+                "detail": f"This account cannot charge buyers until the owner accepts the Satsgate terms (version {terms['version']}).",
+                "command": "satsgate status --accept-terms",
+            }
+        )
     summary_yaml = _yaml_summary(root, options.config)
     if summary_yaml is not None and summary_yaml.get("readable"):
         body["routes"] = summary_yaml["routes"]
@@ -340,7 +349,7 @@ def _human_lines(body: dict[str, Any]) -> list[str]:
         return [str(body["error"]["message"])]
     lines: list[str] = []
     account = body["account"] or {}
-    lines.append(f"Account {account.get('key_preview')} fp {account.get('fingerprint')}")
+    lines.append(f"Account {account.get('key_preview')} (fingerprint {account.get('fingerprint')})")
     if account.get("suspended"):
         lines.append("The account is suspended.")
     lines.append(f"Lightning Address: {body['payee_lightning_address'] or 'not set'}")
@@ -393,4 +402,9 @@ def _human_lines(body: dict[str, Any]) -> list[str]:
     if sites and sites["count"]:
         lines.append(f"Hosted gate sites: {sites['count']}, live {sites['live']}")
     lines.extend(body["next_steps"])
+    warnings = [w for w in body.get("warnings") or [] if w]
+    if body["exit_code"] == 0:
+        lines.append("Status: OK." + (f" Warnings: {', '.join(warnings)}." if warnings else ""))
+    else:
+        lines.append(f"Status: needs attention ({', '.join(warnings) or body['status']}).")
     return lines
