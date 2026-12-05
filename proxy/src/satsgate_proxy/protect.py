@@ -78,6 +78,7 @@ _UNUSED_SECRET_ENV = "SATSGATE_PROTECT_UNUSED_SECRET"
 _MARK = "__satsgate_paid__"
 _GATED = "__satsgate_gated__"
 _TOOL_MARK = "__satsgate_paid_tool__"
+_SCOPE_TICKET = "satsgate.ticket"
 _USDC = ("off", "test", "live")
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _NAME_CHARS = re.compile(r"[^A-Za-z0-9_-]+")
@@ -231,9 +232,36 @@ def _spec_of(fn: object) -> PaidSpec | None:
     return None
 
 
-def _require_tool(spec: PaidSpec, qualname: str) -> None:
+def _sdk_request_scope() -> dict[str, Any] | None:
+    """The scope of the HTTP request the MCP SDK is answering, when it keeps one (``mcp`` 1.x)."""
+    try:
+        from mcp.server.lowlevel.server import request_ctx
+
+        scope = getattr(request_ctx.get().request, "scope", None)
+    except (ImportError, LookupError, AttributeError):
+        return None
+    return scope if isinstance(scope, dict) else None
+
+
+def _tool_ticket(spec: PaidSpec) -> _Ticket | None:
+    """The ticket of the request that admitted this tool call, or None.
+
+    ``mcp`` 2.x runs the tool in the request's own context. ``mcp`` 1.x runs a session's tools in
+    the task that opened the session, so the context variable still holds the first request's ticket.
+    There the middleware leaves the ticket on the request scope, which the SDK hands to the tool.
+    """
     ticket = _TICKET.get()
-    if ticket is None or ticket.tool_name != spec.name:
+    if ticket is not None and ticket.tool_name == spec.name:
+        return ticket
+    scope = _sdk_request_scope()
+    found = scope.get(_SCOPE_TICKET) if scope is not None else None
+    if isinstance(found, _Ticket) and found.tool_name == spec.name:
+        return found
+    return None
+
+
+def _require_tool(spec: PaidSpec, qualname: str) -> None:
+    if _tool_ticket(spec) is None:
         raise RuntimeError(
             f"{qualname} has @paid_tool but protect() is not active for this call. "
             "Call protect() on the MCP HTTP app. A priced tool does not run over stdio."
@@ -662,7 +690,7 @@ class _Paywall:
     async def _http(self, ticket: _Ticket, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if self._watch and _might_be_mcp(scope):
             body, replay = await _buffer_request(receive)
-            handled = await self._mcp(ticket, scope, body, replay, send)
+            handled = await self._mcp(ticket, scope, body, receive, send)
             if handled:
                 return
             receive = replay
@@ -673,7 +701,7 @@ class _Paywall:
         ticket: _Ticket,
         scope: dict[str, Any],
         body: bytes,
-        replay: Any,
+        receive: Any,
         send: Any,
     ) -> bool:
         decision = self._classify_mcp(scope, body)
@@ -699,6 +727,7 @@ class _Paywall:
         assert isinstance(spec, PaidSpec) and isinstance(call, PaidCall)
         if self.settings is None:
             ticket.tool_name = spec.name
+            scope[_SCOPE_TICKET] = ticket
             return False
         claimed = self._claim_tool(spec)
         if claimed is not None:
@@ -727,6 +756,7 @@ class _Paywall:
             return True
         ticket.grant = (request, engine.state.settings, route, outcome)
         ticket.tool_name = spec.name
+        scope[_SCOPE_TICKET] = ticket
         extensions = scope.get("extensions")
         if isinstance(extensions, dict) and _PATHSEND in extensions:
             scope["extensions"] = {key: value for key, value in extensions.items() if key != _PATHSEND}
@@ -736,7 +766,7 @@ class _Paywall:
         await self._hold_tool(
             ticket,
             replay_scope,
-            _replay(forward),
+            _replay(forward, receive),
             send,
             notice,
             call.request_id,
@@ -1090,20 +1120,25 @@ async def _buffer_request(receive: Any) -> tuple[bytes, Any]:
         chunks.append(message.get("body", b""))
         if not message.get("more_body", False):
             break
-    return b"".join(chunks), _replay(b"".join(chunks))
+    return b"".join(chunks), _replay(b"".join(chunks), receive)
 
 
-def _replay(body: bytes) -> Any:
+def _replay(body: bytes, receive: Any) -> Any:
+    """Hand ``body`` once, then defer to the server's own ``receive``.
+
+    That call waits until the client really disconnects. A streaming (SSE) response
+    listens for it, so answering ``http.disconnect`` here would cut every MCP reply.
+    """
     sent = False
 
-    async def receive() -> dict[str, Any]:
+    async def replayed() -> dict[str, Any]:
         nonlocal sent
         if not sent:
             sent = True
             return {"type": "http.request", "body": body, "more_body": False}
-        return {"type": "http.disconnect"}
+        return await receive()
 
-    return receive
+    return replayed
 
 
 __all__ = ["PaidSpec", "ProtectError", "paid", "paid_tool", "protect"]

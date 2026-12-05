@@ -15,7 +15,7 @@ services:
     build:
       context: ..
       dockerfile: proxy/Dockerfile
-    image: satsgate-proxy:0.17.2
+    image: satsgate-proxy:0.17.3
     ports:
       - "8080:8080"
     environment:
