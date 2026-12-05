@@ -81,12 +81,18 @@ class _Notice:
     request_id: object
 
 
+SELLER_SETUP_DETAIL = "The seller's payment setup is not working right now. Try again later."
+
+
 def _json(status: int, error: str, notice: _Notice | None = None, **extra: object) -> Response:
     headers = {"Cache-Control": "no-store"}
     retry = extra.get("retry_after_seconds")
     if isinstance(retry, int):
         headers["Retry-After"] = str(retry)
     body = {"ok": False, "error": error, **extra}
+    if error == "paywall_unavailable" and "detail" not in body:
+        # Buyers get a generic reason. The proxy log names the cause and the fix for the seller.
+        body["detail"] = SELLER_SETUP_DETAIL
     if notice is None:
         return JSONResponse(body, status_code=status, headers=headers)
     return _in_band_from_classic(body, notice, headers)
@@ -206,7 +212,7 @@ def _price_notice(challenge, reason: str | None, route: PayRoute, notice: _Notic
         if document is None:
             log.warning("core challenge x402 document was not readable")
     if document is None and not lightning:
-        return _in_band_envelope({"error": "paywall_unavailable", "tool": notice.tool}, notice)
+        return _in_band_envelope({"error": "paywall_unavailable", "tool": notice.tool, "detail": SELLER_SETUP_DETAIL}, notice)
     max_uses, access_seconds = route.access.policy()
     structured: dict[str, object] = {}
     if document is not None:

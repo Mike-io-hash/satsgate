@@ -259,7 +259,7 @@ def test_example_config_loads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_versions() -> None:
-    assert __version__ == "0.17.1"
+    assert __version__ == "0.17.2"
     assert 'APP_VERSION = "0.20.11"' in (ROOT / "app" / "config.py").read_text(encoding="utf-8")
     compose = (ROOT / "proxy" / "docker-compose.yml").read_text(encoding="utf-8")
     assert f"image: satsgate-proxy:{__version__}" in compose
@@ -456,7 +456,7 @@ def test_health_and_free_and_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     with _client(settings, world) as client:
         health = client.get("/healthz")
         assert health.status_code == 200
-        assert health.json() == {"ok": True, "component": "satsgate-proxy", "version": "0.17.1"}
+        assert health.json() == {"ok": True, "component": "satsgate-proxy", "version": "0.17.2"}
         assert client.head("/healthz").status_code == 200
         free = client.get("/health", headers={"Authorization": "Bearer keep-me", "X-Satsgate-Payment-Hash": "forged"})
         missing = client.get("/nope")
@@ -708,7 +708,7 @@ def test_upstream_failures_spend_the_use(tmp_path: Path, monkeypatch: pytest.Mon
     assert len(world.core_calls) == 1
 
 
-def test_core_limit_and_merchant_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_core_limit_and_merchant_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     world = World()
     world.challenge = "limited"
     settings = _load(tmp_path, monkeypatch)
@@ -721,11 +721,15 @@ def test_core_limit_and_merchant_error(tmp_path: Path, monkeypatch: pytest.Monke
 
     world = World()
     world.challenge = "revoked"
+    caplog.set_level(logging.WARNING, logger="satsgate_proxy")
     with _client(settings, world) as client:
         revoked = client.get("/blog/a")
     assert revoked.status_code == 502
-    assert revoked.json() == {"ok": False, "error": "paywall_unavailable"}
+    assert revoked.json() == {"ok": False, "error": "paywall_unavailable", "detail": "The seller's payment setup is not working right now. Try again later."}
     assert "api_key_revoked" not in revoked.text
+    logged = [record.getMessage() for record in caplog.records if record.name == "satsgate_proxy"]
+    assert any("error api_key_revoked. The proxy key in .env does not work. Run satsgate init again to mint one" in line for line in logged)
+    assert "satsgate init" not in revoked.text
 
 
 def test_access_modes_and_regex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -19,6 +19,6 @@ Python client for the satsgate API under model B.
 
 from .client import SatsgateClient, SatsgateError, create_account
 
-__version__ = "0.10.2"
+__version__ = "0.10.3"
 
 __all__ = ["SatsgateClient", "SatsgateError", "create_account"]

@@ -62,6 +62,29 @@ MERCHANT_ERRORS = frozenset(
     }
 )
 
+CHANGE_ADDRESS = "satsgate init --lightning-address NEW --replace-lightning-address"
+
+
+def seller_fix(error: str | None) -> str:
+    """One sentence for the seller's log: the cause and the exact fix. Buyers never see it."""
+    code = error or ""
+    if code == "payee_fetch_failed" or code == "lnurl_provider_error" or code == "lnurl_invalid_response":
+        return (
+            ". The Lightning Address provider did not respond, so buyers get a 502. Check the address with its provider, "
+            f"or change it: {CHANGE_ADDRESS}"
+        )
+    if code == "payee_destination_rejected" or code.startswith("lnurl_") or code == "invoice_rejected":
+        return (
+            ". The Lightning Address provider rejected the request or sent an unusable invoice, so buyers get a 502. "
+            f"Change the address: {CHANGE_ADDRESS}"
+        )
+    if code == "terms_not_accepted":
+        return ". This account has not accepted the Satsgate terms. Run satsgate status --accept-terms"
+    if code in {"invalid_api_key", "api_key_revoked"}:
+        return ". The proxy key in .env does not work. Run satsgate init again to mint one"
+    return ""
+
+
 SPENT_NOTE = (
     "The payment was accepted before the origin was called. This use is spent. Credits are not refunded."
 )
@@ -289,7 +312,7 @@ async def create_challenge(
             retry_after=_retry_after(response, body, settings.pending_retry_after),
         )
     if response.status_code != 200:
-        log.warning("core challenge rejected http %s error %s", response.status_code, error or "unavailable")
+        log.warning("core challenge rejected http %s error %s%s", response.status_code, error or "unavailable", seller_fix(error))
         return CoreResult(action="unavailable", error="paywall_unavailable")
 
     macaroon = body.get("macaroon")

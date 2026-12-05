@@ -175,13 +175,29 @@ def _json_body(response: httpx.Response) -> dict:
 _REGION_CODES = frozenset({"region_unavailable", "buyer_region_unavailable"})
 
 
+def _detail_text(value: object) -> str:
+    """A short readable reason from the response ``detail``: a string, or the first validation error."""
+    if isinstance(value, str):
+        text = value.strip()
+    elif isinstance(value, list) and value and isinstance(value[0], dict):
+        first = value[0]
+        loc = ".".join(str(part) for part in first.get("loc") or () if part != "body")
+        msg = str(first.get("msg") or "").strip()
+        text = f"{loc}: {msg}" if loc and msg else msg
+    else:
+        return ""
+    return text if len(text) <= 300 else text[:297] + "..."
+
+
 def _fail(response: httpx.Response, data: dict) -> None:
     code = data.get("error")
     detail = code if isinstance(code, str) else "error"
-    text = data.get("detail")
-    if code in _REGION_CODES and isinstance(text, str) and text and len(text) <= 300:
-        # The region block says why and what to do; keep that in the message.
-        detail = f"{code}: {text}"
+    text = _detail_text(data.get("detail"))
+    if text and text != detail:
+        # The server says why and what to do; keep that in the message.
+        detail = f"{detail}: {text}"
+    if code == "terms_not_accepted":
+        detail += ". Read the terms, then call SatsgateClient.accept_terms() with the account key"
     raise SatsgateError(
         f"request failed ({response.status_code}): {detail}",
         status_code=response.status_code,
@@ -329,6 +345,35 @@ class SatsgateClient:
             f"{self.base_url}/v1/client/payee",
             headers={**self._headers(), "Content-Type": "application/json"},
             json={"payee_lightning_address": lightning_address},
+        )
+        return self._ok_or_raise(r)
+
+    def terms(self) -> dict:
+        """The account's terms fields from GET /v1/client.
+
+        Keys: ``terms_version`` (None when the server does not ask), ``terms_accepted``,
+        ``terms_can_charge``, ``terms_grace_until``, ``terms_next_step``, and ``terms_url``.
+        """
+        body = self.get_client()
+        keys = ("terms_version", "terms_accepted", "terms_can_charge", "terms_grace_until", "terms_next_step", "terms_url")
+        return {key: body.get(key) for key in keys}
+
+    def accept_terms(self, version: str | None = None) -> dict:
+        """Accept the current Satsgate terms with POST /v1/client/terms. Requires the account key.
+
+        ``version`` defaults to the ``terms_version`` the server reports. A server that does not ask
+        for acceptance (``terms_version`` None) is left alone and returns its terms fields.
+        Read the terms at ``terms_url`` first: accepting includes the vendor declaration.
+        """
+        if version is None:
+            current = self.terms()
+            version = current.get("terms_version")
+            if not version:
+                return current
+        r = self._http.post(
+            f"{self.base_url}/v1/client/terms",
+            headers={**self._headers(), "Content-Type": "application/json"},
+            json={"accept_terms": str(version)},
         )
         return self._ok_or_raise(r)
 

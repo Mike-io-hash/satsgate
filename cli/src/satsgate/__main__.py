@@ -83,7 +83,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Buyer-facing proxy URL used for USDC offers. Default: http://127.0.0.1:8080. Buyers need a public URL.",
     )
     init.add_argument("--yaml-out", default=None, help="Config path. Default: satsgate-proxy.yaml.")
-    init.add_argument("--new-account", action="store_true", help="Open another account even if one is saved.")
+    init.add_argument(
+        "--new-account",
+        action="store_true",
+        help="Open another account even if one is saved. Without it, a re-run uses the saved account.",
+    )
+    init.add_argument(
+        "--redetect",
+        action="store_true",
+        help="Read the routes (or MCP tools) the upstream publishes again and rebuild the listed rows. "
+        "A kept table with no listed rows is read again by itself.",
+    )
     init.add_argument("--accept-terms", action="store_true", help="Accept the current Satsgate terms for this account. Needed before it can charge, on servers that ask.")
     init.add_argument(
         "--replace-api-key",
@@ -153,6 +163,7 @@ def options_from(args: argparse.Namespace) -> InitOptions:
         mcp_path=args.mcp_path,
         paid_tools=list(args.parsed_tools),
         accept_terms=bool(args.accept_terms),
+        redetect=bool(args.redetect),
     )
 
 

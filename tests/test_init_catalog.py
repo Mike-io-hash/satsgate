@@ -292,7 +292,7 @@ def test_6b_7_verified_wallet_turns_usdc_on_live(core, work: Path, monkeypatch: 
     code, body, _out, _err = invoke(fresh, transport)
     assert code == 0, body
     assert body["usdc"] == {
-        "enabled": True, "connect_link_file": None, "expires_at": None, "status": "on", "mode": "live", "wallet_verified": True, "payee_flagged": False
+        "enabled": True, "connect_link_file": None, "expires_at": None, "expires_at_iso": None, "status": "on", "mode": "live", "wallet_verified": True, "payee_flagged": False
     }
     assert _yaml(fresh)["routes"][0]["x402_mode"] == "live"
     assert body["test_402"]["rail_x402"] is True
@@ -375,7 +375,7 @@ def test_6b_7e_human_wait_turns_usdc_on_when_the_wallet_connects(monkeypatch: py
 # ---------------------------------------------------------------- re-runs and the human screen
 
 
-def test_6b_8_rerun_keeps_own_table_and_refuses_an_edited_one(core, work: Path) -> None:
+def test_6b_8_rerun_keeps_own_table_and_keeps_an_edited_one(core, work: Path) -> None:
     _module, _http, transport = core
     upstream, _seen = _openapi(SPEC)
     code, body, _out, _err = _run(work, transport, upstream, prices=[("/weather", 15)])
@@ -386,10 +386,15 @@ def test_6b_8_rerun_keeps_own_table_and_refuses_an_edited_one(core, work: Path) 
     assert {item["target"]: item["price_sats"] for item in again_body["catalog"]}["/weather"] == 15
     path = work / "satsgate-proxy.yaml"
     path.write_text(path.read_text(encoding="utf-8").replace("price_sats: 15", "price_sats: 16"), encoding="utf-8")
+    edited_text = path.read_text(encoding="utf-8")
     edited, edited_body, _o, _e = invoke(work, transport)
-    assert edited == 3 and edited_body["error"]["code"] == "file_exists"
-    assert "mv satsgate-proxy.yaml satsgate-proxy.yaml.bak" in edited_body["error"]["message"]
-    assert "price_sats: 16" in path.read_text(encoding="utf-8")
+    assert edited == 0, edited_body
+    assert edited_body["config"] == "kept_edited" and "config_kept_edited" in edited_body["warnings"]
+    assert path.read_text(encoding="utf-8") == edited_text
+    refused, refused_body, _o, _e = invoke(work, transport, prices=[("/weather", 20)])
+    assert refused == 3 and refused_body["error"]["code"] == "file_exists"
+    assert "mv satsgate-proxy.yaml satsgate-proxy.yaml.bak" in refused_body["error"]["message"]
+    assert path.read_text(encoding="utf-8") == edited_text
 
 
 def test_6b_8b_a_0_4_config_is_kept_on_a_plain_rerun(core, work: Path) -> None:
@@ -495,7 +500,7 @@ def test_6b_12b_listed_routes_use_singular_and_plural(core, work: Path) -> None:
     upstream, _seen = _openapi(one)
     code, body, _out, _err = _run(work, transport, upstream)
     assert code == 0, body
-    assert _price_line(body).startswith("Prices: 1 listed route, every other path 10 sats.")
+    assert _price_line(body).startswith("Prices: 1 route listed (1 paid, 0 free), every other path 10 sats.")
     upstream, _seen = _openapi(SPEC)
     two = work.parent / "two"
     (two / ".satsgate").mkdir(parents=True)
@@ -504,7 +509,7 @@ def test_6b_12b_listed_routes_use_singular_and_plural(core, work: Path) -> None:
     assert code == 0, body
     detected = [item for item in body["catalog"] if item["kind"] == "route" and item["price_sats"] is not None and item["target"] != "/**"]
     assert len(detected) == 4
-    assert _price_line(body).startswith("Prices: 4 listed routes, every other path 10 sats.")
+    assert _price_line(body).startswith("Prices: 4 routes listed (4 paid, 0 free), every other path 10 sats.")
 
 
 def test_6b_13_rerun_v04_mcp_without_tools(core, work: Path) -> None:
