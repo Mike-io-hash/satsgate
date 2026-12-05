@@ -65,8 +65,8 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [Package release] - 2026-12-04"
-    terms_packages, after = after.split("## [0.20.11] - 2026-12-04\n", 1)
+    assert heading == "## [Package release] - 2026-12-05"
+    terms_packages, after = after.split("## [0.20.11] - 2026-12-05\n", 1)
     assert "`satsgate` 0.5.2" in terms_packages
     assert "connect page 0.18.3" in terms_packages
     terms_core, after = after.split("## [Package release] - 2026-12-04\n", 1)

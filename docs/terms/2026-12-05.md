@@ -1,6 +1,6 @@
 # Satsgate hosted gate: terms of use
 
-Effective date: 2026-12-04.
+Effective date: 2026-12-05.
 
 These terms cover the hosted gate at `https://gate.satsgate.org` and the prepaid balance a vendor holds with Satsgate. They are the agreement for that service as of the effective date above. If you do not accept a new version, stop using the service.
 

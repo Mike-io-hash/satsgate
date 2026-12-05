@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [Package release] - 2026-12-04
+## [Package release] - 2026-12-05
 
 `satsgate` 0.5.2 and the connect page 0.18.3. Core 0.20.11 goes with them. `satsgate-sdk` 0.10.2, `satsgate-proxy` 0.17.1, `satsgate-mcp` 0.15.0, and the hosted gate 0.15.5 are unchanged.
 
@@ -17,9 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `satsgate status` shows a `Terms:` line. When the account cannot charge yet, it lists `terms_not_accepted` under warnings and exits 3.
 - The connect page shows a second box under the wallet box when the account has not accepted the current terms: "I accept the Satsgate terms" with a link to the terms and the vendor declaration. Continue stays disabled until every box on the screen is checked. One line says whether the account cannot charge yet, can keep charging through the grace date, or is paused. The answer is sent with the signature to `POST /v1/connect/evm/verify`.
 
-## [0.20.11] - 2026-12-04
+## [0.20.11] - 2026-12-05
 
-Core 0.20.11. The terms page is version 2026-12-04; the 2026-11-27 version stays at `/terms/2026-11-27`. See the package release above.
+Core 0.20.11. The terms page is version 2026-12-05; the 2026-11-27 version stays at `/terms/2026-11-27`. See the package release above.
 
 ### Added
 - Account-level terms acceptance. It is enforced only when `SATSGATE_TERMS_VERSION` is the effective date (YYYY-MM-DD) and `SATSGATE_TERMS_GRACE_UNTIL` is set. `SATSGATE_TERMS_GRACE_UNTIL` must be at least 14 days after the effective date, or the core refuses to start.
@@ -31,7 +31,7 @@ Core 0.20.11. The terms page is version 2026-12-04; the 2026-11-27 version stays
 - `GET /v1/admin/compliance` adds `terms_version`, `terms_grace_until`, `terms_grace_days_left`, and `terms_accounts_pending`.
 
 ### Changed
-- The terms page (version 2026-12-04) explains how a vendor accepts, the grace period for existing accounts, the blocked countries and regions including the Crimea, Donetsk, and Luhansk regions of Ukraine, the vendor declaration, and no circumvention with a VPN, a proxy, or Tor.
+- The terms page (version 2026-12-05) explains how a vendor accepts, the grace period for existing accounts, the blocked countries and regions including the Crimea, Donetsk, and Luhansk regions of Ukraine, the vendor declaration, and no circumvention with a VPN, a proxy, or Tor.
 
 ## [Package release] - 2026-12-04
 
