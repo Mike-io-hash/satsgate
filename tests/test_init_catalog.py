@@ -60,7 +60,8 @@ def _openapi(spec: dict | None, *, at: str = "/openapi.json"):
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.path)
-        assert request.method == "GET"
+        if request.method != "GET":
+            return httpx.Response(404)
         if spec is not None and request.url.path == at:
             return httpx.Response(200, json=spec)
         return httpx.Response(404)
@@ -165,7 +166,7 @@ def test_6b_3_no_route_list_falls_back_to_every_path(core, work: Path) -> None:
     upstream, seen = _openapi(None)
     code, body, _out, _err = _run(work, transport, upstream)
     assert code == 0, body
-    assert seen == list(price_table.OPENAPI_PATHS)
+    assert seen == [*price_table.OPENAPI_PATHS, "/mcp"]  # no OpenAPI document: init also asks if this is an MCP server
     assert body["detection"]["source"] == "none" and body["detection"]["detail"] == "HTTP 404"
     assert "catalog_not_detected" in body["warnings"]
     assert [route["path"] for route in _yaml(work)["routes"]] == ["/**"]
@@ -413,7 +414,7 @@ def test_6b_8b_a_0_4_config_is_kept_on_a_plain_rerun(core, work: Path) -> None:
 def test_6b_9_human_edits_the_table_and_confirms_with_enter(core, work: Path) -> None:
     _module, _http, transport = core
     stdin = Scripted(
-        ["\n", "merchant@pay.example\n", "n\n", "weather 5\n", "/** free\n", "/weather 15\n", "/stats free\n", "\n", "n\n"],
+        ["\n", "\n", "merchant@pay.example\n", "n\n", "weather 5\n", "/** free\n", "/weather 15\n", "/stats free\n", "\n", "n\n"],
         tty=True,
     )
     code, _body, out, _err = invoke(

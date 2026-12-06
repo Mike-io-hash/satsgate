@@ -72,7 +72,7 @@ def _assert_compose_service(text: str, source: str) -> None:
         }
     ]
     assert "build" not in service
-    assert service["image"] == "ghcr.io/mike-io-hash/satsgate-proxy:0.18.1"
+    assert service["image"] == "ghcr.io/mike-io-hash/satsgate-proxy:0.18.2"
     assert service["ports"] == ["127.0.0.1:8080:8080"]
     assert service["read_only"] is True
     assert service["user"] == "65532:65532"
@@ -377,8 +377,8 @@ def test_t_c_3_7_start_command_and_docker_compose_keep_secrets_out(tmp_path: Pat
     assert START_COMMAND not in out
     compose = (work / "docker-compose.satsgate.yml").read_text(encoding="utf-8")
     assert "env_file: .env" in compose
-    assert "satsgate-proxy:0.18.1" in compose
-    assert "ghcr.io/mike-io-hash/satsgate-proxy:0.18.1" in compose
+    assert "satsgate-proxy:0.18.2" in compose
+    assert "ghcr.io/mike-io-hash/satsgate-proxy:0.18.2" in compose
     assert "dockerfile:" not in compose
     assert "Until that image is published" not in compose
     assert "Do not publish from this repo" not in compose
@@ -576,8 +576,8 @@ def test_t_c_4_2_human_tty_prints_the_link_once_and_both_save_the_file(tmp_path:
     tty_dir.mkdir()
     pipe_dir.mkdir()
     # kind, address, open-in-browser (tty only), Enter to stop waiting for the wallet, Enter on the price table, LUD-21 retry.
-    tty_in = Scripted(["\n", "merchant@pay.example\n", "n\n", "\n", "\n", "n\n"], tty=True)
-    pipe_in = Scripted(["\n", "merchant@pay.example\n", "\n", "\n", "n\n"], tty=True)
+    tty_in = Scripted(["\n", "\n", "merchant@pay.example\n", "n\n", "\n", "\n", "n\n"], tty=True)
+    pipe_in = Scripted(["\n", "\n", "merchant@pay.example\n", "\n", "\n", "n\n"], tty=True)
     try:
         tty_code, _tty_body, tty_out, tty_err = invoke(
             tty_dir,

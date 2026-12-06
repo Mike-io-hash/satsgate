@@ -18,7 +18,7 @@ import yaml
 from satsgate_proxy.config import key_fingerprint
 from satsgate_sdk import SatsgateError
 
-from satsgate import files, guide
+from satsgate import files, guide, modes
 from satsgate import terms as terms_flow
 from satsgate.init import (
     _LAST_CHECK,
@@ -134,6 +134,24 @@ def _proxy_health(summary: dict[str, Any] | None, transport: Any) -> dict[str, A
     return out
 
 
+def _prices_block(root: Path, name: str | None, warnings: list[str]) -> dict[str, Any]:
+    prices, raw, problem = modes.load_prices(root, name)
+    file_name = name or modes.PRICES_FILE
+    if prices is None or raw is None:
+        warnings.append("prices_file_unreadable")
+        return {"file": file_name, "readable": False, "problem": problem}
+    usdc = str(raw.get("usdc") or "off")
+    return {
+        "file": file_name,
+        "readable": True,
+        "summary": modes.prices_summary(prices, file_name, usdc),
+        "default_sats": raw.get("default_sats", 0),
+        "prices": raw.get("prices") or {},
+        "free": raw.get("free") if raw.get("free") is not None else list(prices.free),
+        "usdc": usdc,
+    }
+
+
 def _live_check(api_url: str, key: str, transport: Any) -> bool | None:
     """Mint one unpaid challenge with the account key and read its status once. Nothing is paid or debited."""
     client = _client(api_url, key, transport)
@@ -171,7 +189,21 @@ def _sites(api_url: str, key: str, transport: Any) -> dict[str, Any] | None:
         return None
     sites = body.get("sites") or []
     live = [s for s in sites if isinstance(s, dict) and (s.get("activation") or {}).get("live")]
-    return {"count": len(sites), "live": len(live)}
+    items = []
+    for site in sites:
+        if not isinstance(site, dict):
+            continue
+        activation = site.get("activation") or {}
+        reasons = [r for r in activation.get("reasons") or [] if isinstance(r, dict)]
+        items.append(
+            {
+                "slug": site.get("slug"),
+                "gate_url": site.get("gate_url"),
+                "live": bool(activation.get("live")),
+                "why_not_live": [{"code": r.get("code"), "detail": r.get("detail")} for r in reasons],
+            }
+        )
+    return {"count": len(sites), "live": len(live), "items": items}
 
 
 def run_status(
@@ -216,6 +248,10 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
         "lud21": None,
         "quota": None,
         "balance_sats": None,
+        "balance_msat": None,
+        "mode": None,
+        "kind": None,
+        "prices": None,
         "usage_24h": None,
         "usdc": None,
         "proxy": None,
@@ -271,6 +307,12 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
     )
     body["quota"] = {"free_unlocks_left": info.get("quota_remaining"), "resets_at": info.get("quota_resets_at")}
     body["balance_sats"] = info.get("balance_sats")
+    body["balance_msat"] = info.get("balance_msat") if isinstance(info.get("balance_msat"), int) else None
+    recorded = modes.read_mode(root, options.config)
+    if recorded is not None:
+        body["mode"], body["kind"] = recorded["mode"], recorded["kind"]
+        if recorded["mode"] in {"protect", "sdk"}:
+            body["prices"] = _prices_block(root, recorded["prices_file"], body["warnings"])
     summary = usage.get("summary") if isinstance(usage, dict) else None
     if isinstance(summary, dict):
         body["usage_24h"] = {"paid_unlocks": summary.get("verify_events"), "credits_out": summary.get("credits_out")}
@@ -344,6 +386,33 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
     return body
 
 
+def _mode_lines(body: dict[str, Any]) -> list[str]:
+    mode, kind, prices = body["mode"], body["kind"] or "api", body.get("prices") or {}
+    label = {"protect": "protect (inside your Python app)", "sdk": "SDK (your own code)"}[mode]
+    lines = [f"Mode: {label}" + (", MCP server" if kind == "mcp" and mode == "protect" else "")]
+    if not prices.get("readable"):
+        lines.append(f"Prices: {prices.get('problem')}")
+        return lines
+    lines.append(f"Prices: {prices['summary']}")
+    for target, sats in (prices.get("prices") or {}).items():
+        lines.append(f"  {target:<24}{sats} sats")
+    for target in prices.get("free") or []:
+        if kind == "mcp":
+            lines.append(f"  {target:<24}free")
+    if mode == "protect":
+        if kind == "mcp":
+            check = "Start it and make an unpaid call to a priced tool: it must answer 402."
+        else:
+            check = "Start it and make an unpaid request to a priced route: it must answer 402."
+        lines.append(f"Your app: status cannot see it from here. {check}")
+    else:
+        lines.append(
+            f"Your code: price = PriceList.load(\"{prices['file']}\").lookup(method, path) gives the price "
+            "of a request, or None when it is free."
+        )
+    return lines
+
+
 def _human_lines(body: dict[str, Any]) -> list[str]:
     if body["error"]:
         return [str(body["error"]["message"])]
@@ -372,18 +441,26 @@ def _human_lines(body: dict[str, Any]) -> list[str]:
         lines.append(f"LUD-21: {state}{when}")
     quota = body["quota"] or {}
     lines.append(f"Free unlocks left this month: {quota.get('free_unlocks_left')} (resets {quota.get('resets_at')})")
-    lines.append(f"Prepaid balance: {body['balance_sats']} sats")
+    lines.append(f"Prepaid balance: {modes.balance_text(body.get('balance_msat'), body.get('balance_sats'))}")
     usage = body["usage_24h"]
     if usage:
         lines.append(f"Paid unlocks in the last 24 h: {usage.get('paid_unlocks')}")
-    proxy = body["proxy"]
-    if proxy is None:
-        lines.append("Proxy config: not found")
+    mode = body.get("mode")
+    if mode in {"protect", "sdk"}:
+        lines.extend(_mode_lines(body))
+        proxy = None
+    else:
+        proxy = body["proxy"]
+    if mode in {"protect", "sdk"}:
+        pass
+    elif proxy is None:
+        if not (body["sites"] and body["sites"]["count"]):  # a hosted-gate-only folder has no proxy by design
+            lines.append("Proxy config: not found")
     else:
         running = {True: "running", False: "not running", None: "not checked"}[proxy["running"]]
         lines.append(f"Proxy {proxy['listen']}: {running}")
     usdc_word = "paused" if (body.get("usdc") or {}).get("payee_flagged") else None
-    for route in body["routes"] or []:
+    for route in [] if mode in {"protect", "sdk"} else body["routes"] or []:
         route_usdc = usdc_word or ("on" if route["usdc"] else "off")
         if route.get("kind") == "mcp":
             tools = ", ".join(f"{name} {price} sats" for name, price in (route.get("tools") or {}).items())
@@ -396,11 +473,19 @@ def _human_lines(body: dict[str, Any]) -> list[str]:
             lines.append(
                 f"Route {route['name']} {route['path']}: {route.get('price_sats')} sats, USDC {route_usdc}"
             )
-    if body.get("free_paths"):
+    if body.get("free_paths") and mode not in {"protect", "sdk"}:
         lines.append("Free paths: " + ", ".join(body["free_paths"]))
     sites = body["sites"]
     if sites and sites["count"]:
-        lines.append(f"Hosted gate sites: {sites['count']}, live {sites['live']}")
+        lines.append(f"Hosted gate: {sites['count']} {'site' if sites['count'] == 1 else 'sites'}, {sites['live']} live")
+        for item in sites.get("items") or []:
+            if item["live"]:
+                lines.append(f"  {item['slug']}: live at {item['gate_url']}")
+            else:
+                why = (item["why_not_live"] or [{}])[0]
+                lines.append(
+                    f"  {item['slug']}: not live yet. {why.get('detail') or 'Ask for the reason with satsgate status --json.'}"
+                )
     lines.extend(body["next_steps"])
     warnings = [w for w in body.get("warnings") or [] if w]
     if body["exit_code"] == 0:

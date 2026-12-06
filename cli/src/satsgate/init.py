@@ -13,6 +13,7 @@ import secrets
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from importlib.resources import files as resource_files
@@ -26,10 +27,10 @@ from satsgate_proxy import __version__ as proxy_version
 from satsgate_proxy.app import build_app
 from satsgate_proxy.config import ConfigError, Settings, key_fingerprint, load_settings
 from satsgate_proxy.match import match_request
-from satsgate_sdk import SatsgateClient, SatsgateError, create_account
+from satsgate_sdk import PriceList, PricesError, SatsgateClient, SatsgateError, create_account
 
 from satsgate import catalog as price_table
-from satsgate import files, guide
+from satsgate import files, guide, modes
 from satsgate import terms as terms_flow
 
 DEFAULT_API = "https://api.satsgate.org"
@@ -105,6 +106,8 @@ class InitOptions:
     prices: list[tuple[str, int | str]] = field(default_factory=list)
     accept_terms: bool = False
     redetect: bool = False
+    mode: str | None = None
+    prices_out: str | None = None
 
 
 @dataclass
@@ -152,6 +155,11 @@ class _Run:
     kept_edited: bool = False
     human: bool = False
     table_kept: bool = False
+    mode: str = "proxy"
+    prices_file: str | None = None
+    snippet: str | None = None
+    kind_locked: bool = False
+    kind_detected_note: str | None = None
 
 
 class _Console:
@@ -322,6 +330,7 @@ def _payload(run: _Run) -> dict[str, Any]:
         "status": run.status,
         "exit_code": run.exit_code,
         "api_url": run.api_url,
+        "mode": run.mode,
         "kind": run.kind,
         "account": run.account,
         "payee_lightning_address": run.payee,
@@ -350,6 +359,9 @@ def _payload(run: _Run) -> dict[str, Any]:
         "warnings": list(run.warnings),
         "error": error,
     }
+    if run.mode in {"protect", "sdk"}:
+        body["prices_file"] = run.prices_file
+        body["snippet"] = run.snippet
     if error and "retry_after_seconds" in error:
         body["retry_after_seconds"] = error["retry_after_seconds"]
     return body
@@ -359,7 +371,7 @@ def _emit(console: _Console, run: _Run) -> None:
     if console.human:
         if run.exit_code == 0 and run.status == "terms_required" and run.terms:
             console.say(str(run.terms["next_step"]))
-        elif run.exit_code == 0:
+        elif run.exit_code == 0 and run.mode not in {"protect", "sdk"}:
             console.say("Ready.")
         elif run.error:
             console.say(run.error["message"])
@@ -833,13 +845,18 @@ def _prepare_env(
     root: Path,
     console: _Console,
     api_key: str,
-    origin_secret: str,
+    origin_secret: str | None,
     *,
     force_replace: set[str] | None = None,
+    extra: dict[str, str] | None = None,
 ) -> bool:
     path = root / ".env"
     files.refuse_symlink(path)
-    updates = {files.API_KEY: api_key, files.ORIGIN_SECRET: origin_secret}
+    updates = {files.API_KEY: api_key}
+    if origin_secret is not None:
+        updates[files.ORIGIN_SECRET] = origin_secret
+    if extra:
+        updates.update(extra)
     existing = ""
     created = not path.exists()
     previous_mode = 0o600
@@ -927,6 +944,7 @@ def _place_file(
     step: str,
     mode: int = 0o644,
     allow_update_from: str | None = None,
+    prices_mode: str | None = None,
 ) -> Path | None:
     files.refuse_symlink(path)
     if path.exists():
@@ -938,29 +956,30 @@ def _place_file(
             files.atomic_write(path, text, mode=mode)
             _mark(run, root, path, "updated", restricted=True)
             return path
+        if prices_mode:
+            prompt = modes.PRICES_EXISTS_PROMPT.format(name=path.name)
+            exists_message = modes.PRICES_EXISTS_ERROR.format(name=path.name, mode=prices_mode, alt="my-prices.json")
+        else:
+            prompt = f"{path.name} exists and will not be overwritten. New path, or empty to stop: "
+            exists_message = f"{path.name} already exists and was not overwritten."
         if not console.human:
-            _fail(
-                run,
-                code="file_exists",
-                step=step,
-                message=f"{path.name} already exists and was not overwritten.",
-                exit_code=3,
-                status="file_exists",
-            )
+            _fail(run, code="file_exists", step=step, message=exists_message, exit_code=3, status="file_exists")
             return None
-        answer = console.ask(f"{path.name} exists and will not be overwritten. New path, or empty to stop: ")
+        answer = console.ask(prompt)
         chosen = answer.strip()
         if not chosen:
-            _fail(
-                run,
-                code="file_exists",
-                step=step,
-                message=f"{path.name} already exists and was not overwritten.",
-                exit_code=3,
-                status="file_exists",
-            )
+            _fail(run, code="file_exists", step=step, message=exists_message, exit_code=3, status="file_exists")
             return None
-        return _place_file(run, root, Path(chosen) if Path(chosen).is_absolute() else root / chosen, console, text, step=step, mode=mode)
+        return _place_file(
+            run,
+            root,
+            Path(chosen) if Path(chosen).is_absolute() else root / chosen,
+            console,
+            text,
+            step=step,
+            mode=mode,
+            prices_mode=prices_mode,
+        )
     files.atomic_write(path, text, mode=mode)
     _mark(run, root, path, "created", restricted=True)
     return path
@@ -1049,6 +1068,19 @@ def _probe_send(
         return pool.submit(lambda: asyncio.run(once())).result()
 
 
+def _fail_probe(run: _Run, code: str) -> None:
+    """The unpaid check failed. Same codes and sentences for the proxy probe and the in-app challenge."""
+    run.test_402 = {"ok": False, "rail_lightning": False, "rail_x402": False, "debited": False}
+    message = (
+        _PROBE_FIX.get(code)
+        or _payee_message(code, run.payee)
+        or f"The test 402 failed ({code}). No payment was sent. Run satsgate status to check the account."
+    )
+    if run.payee_flagged:
+        message = "The test 402 failed. No payment was sent. " + _BLOCKED_NEXT_STEP
+    _fail(run, code=code, step="test_402", message=message, exit_code=1, status="failed")
+
+
 def _probe(
     run: _Run,
     settings: Settings,
@@ -1097,23 +1129,7 @@ def _probe(
             run.probe_payment_hash = payment_hash
         return True
     if response.status_code == 502:
-        code = _diagnose(run, settings, sdk_transport, resource, price_sats)
-        run.test_402 = {"ok": False, "rail_lightning": False, "rail_x402": False, "debited": False}
-        message = (
-            _PROBE_FIX.get(code)
-            or _payee_message(code, run.payee)
-            or f"The test 402 failed ({code}). No payment was sent. Run satsgate status to check the account."
-        )
-        if run.payee_flagged:
-            message = "The test 402 failed. No payment was sent. " + _BLOCKED_NEXT_STEP
-        _fail(
-            run,
-            code=code,
-            step="test_402",
-            message=message,
-            exit_code=1,
-            status="failed",
-        )
+        _fail_probe(run, _diagnose(run, settings, sdk_transport, resource, price_sats))
         return False
     _fail(
         run,
@@ -1729,7 +1745,8 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
         copied = ", ".join(name for name, _source in _SNIPPETS[framework])
         steps.append(
             f"Protect the origin: {copied} was copied next to the config. Use it in your server so requests that skip "
-            "the proxy are refused, and give the server SATSGATE_ORIGIN_SECRET from .env (for example uvicorn app:app --env-file .env)."
+            "the proxy are refused, and give the server SATSGATE_ORIGIN_SECRET from .env "
+            "(for example uvicorn app:app --env-file .env, which needs pip install python-dotenv)."
         )
     steps.append(
         "Behind Caddy: the packaged Caddy snippet forwards requests but does not check the proxy signature. "
@@ -1739,14 +1756,14 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
         steps.append(
             "A FastAPI or Starlette app can skip the proxy: put @paid(sats=10) under the route decorator of "
             "each priced route and add app = protect(app). Both come from satsgate. protect reads "
-            "SATSGATE_API_KEY from the environment: start the app with it loaded, for example uvicorn app:app --env-file .env."
+            "SATSGATE_API_KEY from the environment or from ./.env: start the app from this folder, for example uvicorn app:app."
         )
     else:
         steps.append(
             "An MCP Python server (MCPServer in mcp 2.x, FastMCP in mcp 1.x) can charge a tool in process, with no proxy: "
             "put @paid_tool(sats=10) under @mcp.tool() and add app = protect(mcp.streamable_http_app()). "
-            "Both come from satsgate. Unmarked tools stay free. protect reads SATSGATE_API_KEY from the environment: "
-            "start the app with it loaded, for example uvicorn server:app --env-file .env."
+            "Both come from satsgate. Unmarked tools stay free. protect reads SATSGATE_API_KEY from the environment "
+            "or from ./.env: start the app from this folder, for example uvicorn server:app."
         )
     steps.extend(_usdc_steps(run, options))
     if run.terms_url:
@@ -1754,6 +1771,8 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
             steps.append(f"Terms: accepted (version {run.terms['version']}). {run.terms_url}")
         else:
             steps.append(f"Terms: {run.terms_url}")
+    if run.kind_detected_note:
+        steps.append(run.kind_detected_note)
     run.next_steps = steps
 
 
@@ -2040,6 +2059,8 @@ def _build_table(
             console.step(f"Routes: reading the route list your API publishes at {upstream}, so you review prices instead of typing them.")
             found, detail = price_table.detect_openapi(upstream, _upstream_transport(transport))
             what = "routes"
+            if _switch_to_detected_mcp(run, options, console, existing, transport, detail):
+                return _build_table(run, options, console, existing, transport)
         price_table.add_detected(table, found, spec_path=detail.get("spec_path"))
         detail.pop("tried", None)
         table.detection = detail
@@ -2100,6 +2121,474 @@ def _has_listed_rows(table: price_table.Catalog | None) -> bool:
     return any(row.target != table.default_target and row.source != "free_default" for row in table.rows)
 
 
+_PRICES_OUT_NEEDS_MODE = "--prices-out needs --mode protect or --mode sdk"
+_PROXY_ONLY_FLAGS = (
+    "--docker and --framework are for the proxy. With --mode protect or sdk there is no proxy to run."
+)
+_YAML_OUT_APP = "--yaml-out is for the proxy. With --mode protect or sdk, use --prices-out."
+
+
+def _prices_path(root: Path, options: InitOptions) -> Path:
+    name = options.prices_out or modes.PRICES_FILE
+    path = Path(name)
+    if not path.is_absolute():
+        path = root / path
+    return path
+
+
+def _mode_flag_problem(options: InitOptions) -> str | None:
+    if options.prices_out and options.mode == "proxy":
+        return _PRICES_OUT_NEEDS_MODE
+    if options.mode in {"protect", "sdk"}:
+        if options.docker or options.framework not in {None, "none"}:
+            return _PROXY_ONLY_FLAGS
+        if options.yaml_out:
+            return _YAML_OUT_APP
+    return None
+
+
+def _reject_mode_flags(run: _Run, options: InitOptions, console: _Console) -> bool:
+    if options.prices_out and options.mode is None and not console.human:
+        _fail(run, code="bad_mode_flags", step="validate", message=_PRICES_OUT_NEEDS_MODE, exit_code=2, status="usage")
+        return False
+    problem = _mode_flag_problem(options)
+    if problem:
+        _fail(run, code="bad_mode_flags", step="validate", message=problem, exit_code=2, status="usage")
+        return False
+    return True
+
+
+def _take_recorded_mode(options: InitOptions, run: _Run, root: Path) -> None:
+    """A previous protect or sdk run recorded the mode. A proxy folder is recognized from its YAML."""
+    if options.mode is not None:
+        return
+    path = root / ".satsgate" / modes.MODE_FILE
+    if path.is_file() and not path.is_symlink():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict) and data.get("mode") in modes.MODES:
+            options.mode = str(data["mode"])
+            if options.kind is None and data.get("kind") in {"api", "mcp"}:
+                options.kind = str(data["kind"])
+                run.kind_locked = True
+            saved_prices = data.get("prices_file")
+            if options.prices_out is None and isinstance(saved_prices, str) and saved_prices:
+                options.prices_out = saved_prices
+            return
+    yaml_path = _yaml_path(root, options)
+    if yaml_path.exists() and not yaml_path.is_symlink():
+        options.mode = "proxy"
+
+
+def _ask_mode(console: _Console) -> str:
+    """Enter or 1 is the proxy. EOF is the proxy. Anything else is asked again."""
+    while True:
+        raw = console.ask(modes.MODE_PROMPT)
+        if raw == "":
+            return "proxy"
+        choice = raw.strip().lower()
+        if choice in {"", "1"}:
+            return "proxy"
+        if choice == "2":
+            return "protect"
+        if choice == "3":
+            return "sdk"
+
+
+def _ask_charge_per_tool(console: _Console, url: str) -> bool:
+    prompt = modes.KIND_DETECTED_PROMPT.format(url=url)
+    while True:
+        raw = console.ask(prompt)
+        if raw == "":
+            return True
+        choice = raw.strip().lower()
+        if choice in {"", "y", "yes"}:
+            return True
+        if choice in {"n", "no"}:
+            return False
+
+
+def _mcp_initialize_answered(detail: dict[str, Any]) -> bool:
+    """``detect_tools`` got past initialize. It lists tools; it does not call one."""
+    if detail.get("source") == "tools_list":
+        return True
+    return str(detail.get("detail") or "").startswith("tools/list")
+
+
+def _switch_to_detected_mcp(
+    run: _Run,
+    options: InitOptions,
+    console: _Console,
+    existing: _Existing,
+    transport: Any,
+    openapi: dict[str, Any],
+) -> bool:
+    """True when the upstream spoke MCP initialize and this run will price tools instead of routes."""
+    if run.kind_locked or options.kind == "mcp" or existing.state in {"own", "legacy"}:
+        return False
+    if openapi.get("source") == "openapi":
+        return False
+    upstream = options.upstream or _API_UPSTREAM
+    url = upstream.rstrip("/") + (options.mcp_path or "/mcp")
+    try:
+        _found, detail = price_table.detect_tools(url, _upstream_transport(transport))
+    except Exception:
+        # A probe that cannot be completed is not an MCP server. Init keeps pricing HTTP routes.
+        return False
+    if not _mcp_initialize_answered(detail):
+        return False
+    if console.human:
+        switch = _ask_charge_per_tool(console, url)
+    else:
+        switch = True
+        if "kind_detected_mcp" not in run.warnings:
+            run.warnings.append("kind_detected_mcp")
+        run.kind_detected_note = modes.KIND_DETECTED_WARNING.format(url=url)
+    if not switch:
+        run.kind_locked = True
+        return False
+    options.kind = "mcp"
+    run.kind = "mcp"
+    run.kind_locked = True
+    return True
+
+
+def _prices_document(table: price_table.Catalog) -> dict[str, Any]:
+    """The prices file: version 1, the kind, the default, free paths or tools, listed prices, USDC."""
+    free: list[str] = []
+    prices: dict[str, int] = {}
+    default = price_table.DEFAULT_SATS
+    for row in table.rows:
+        value = price_table.effective(table, row)
+        if row.target == table.default_target:
+            default = 0 if value == "free" else int(value)
+            continue
+        if value == "free":
+            target = price_table.to_glob(row.target) if table.kind == "api" else row.target
+            if target not in free:
+                free.append(target)
+        elif row.price is not None:
+            target = price_table.to_glob(row.target) if table.kind == "api" else row.target
+            prices[target] = int(value)
+    usdc = table.usdc if table.usdc in {"off", "test", "live"} else "off"
+    return {
+        "version": 1,
+        "kind": table.kind,
+        "default_sats": default,
+        "free": free,
+        "prices": prices,
+        "usdc": usdc,
+    }
+
+
+def _priced_target(options: InitOptions, table: price_table.Catalog, price_list: PriceList) -> dict[str, Any]:
+    """The first priced route or tool the unpaid challenge asks for."""
+    if table.kind == "mcp":
+        for row in table.rows:
+            if row.target == price_table.MCP_DEFAULT:
+                continue
+            value = price_table.effective(table, row)
+            if value == "free":
+                continue
+            looked = price_list.lookup_tool(row.target)
+            return {
+                "path": options.mcp_path,
+                "tool": row.target,
+                "price": int(value),
+                "resource": looked.resource if looked is not None else f"route:{row.target}",
+            }
+        looked = price_list.lookup_tool(_MCP_CHECK_TOOL)
+        return {
+            "path": options.mcp_path,
+            "tool": _MCP_CHECK_TOOL,
+            "price": looked.sats if looked is not None else price_list.default_sats,
+            "resource": looked.resource if looked is not None else f"route:{_MCP_CHECK_TOOL}",
+        }
+    for row in table.rows:
+        if row.target == price_table.CATCH_ALL:
+            continue
+        value = price_table.effective(table, row)
+        if value == "free":
+            continue
+        sample = price_table._sample(price_table.to_glob(row.target))
+        looked = price_list.lookup("GET", sample)
+        return {
+            "path": sample,
+            "tool": None,
+            "price": int(value),
+            "resource": looked.resource if looked is not None else "route:default",
+        }
+    looked = price_list.lookup("GET", "/satsgate-check")
+    return {
+        "path": "/satsgate-check",
+        "tool": None,
+        "price": looked.sats if looked is not None else price_list.default_sats,
+        "resource": looked.resource if looked is not None else "route:default",
+    }
+
+
+def _app_route(
+    options: InitOptions, table: price_table.Catalog, price_list: PriceList, target: dict[str, Any], api_key: str
+) -> dict[str, Any]:
+    keys = {
+        "x402": price_list.usdc != "off",
+        "key_preview": key_preview(api_key),
+        "fingerprint": key_fingerprint(api_key),
+        "x402_mode": price_list.usdc if price_list.usdc != "off" else None,
+    }
+    if table.kind == "mcp":
+        tools: dict[str, int | str] = {}
+        default: int | str = price_list.default_sats
+        for row in table.rows:
+            if row.target == price_table.MCP_DEFAULT:
+                value = price_table.effective(table, row)
+                default = "free" if value == "free" else int(value)
+                continue
+            value = price_table.effective(table, row)
+            if row.price is None and value != "free":
+                continue
+            tools[row.target] = "free" if value == "free" else int(value)
+        return {
+            "name": _MCP_ROUTE,
+            "kind": "mcp",
+            "path": options.mcp_path,
+            "default": default,
+            "tools": tools,
+            "resource": target["resource"],
+            **keys,
+        }
+    return {
+        "name": str(target["resource"]).removeprefix("route:"),
+        "kind": "api",
+        "path": target["path"],
+        "price_sats": target["price"],
+        "access": "per_request",
+        "resource": target["resource"],
+        **keys,
+        "routes": len(price_list.prices) + 1,
+        "free_paths": len(price_list.free),
+        "methods": sorted(price_table.API_METHODS),
+    }
+
+
+def _probe_in_app(run: _Run, client: SatsgateClient, options: InitOptions, target: dict[str, Any]) -> bool:
+    """One unpaid challenge from the SDK. Nothing is paid or charged."""
+    kwargs: dict[str, Any] = {"resource": target["resource"], "amount_sats": target["price"]}
+    if run.x402:
+        kwargs["usdc"] = run.usdc_mode or "test"
+        kwargs["resource_url"] = _public_url(options).rstrip("/") + str(target["path"])
+    try:
+        challenge = client.paywall_challenge(**kwargs)
+    except SatsgateError as exc:
+        _fail_probe(run, _error_code(exc))
+        return False
+    if int(challenge.amount_sats) != int(target["price"]):
+        _fail(
+            run,
+            code="test_402",
+            step="test_402",
+            message=f"The test challenge was not {target['price']} sats.",
+            exit_code=1,
+            status="failed",
+        )
+        return False
+    rail_x402 = False
+    if run.x402 and challenge.usdc_offered:
+        problem = x402_offer_problem(challenge.payment_required or "", run.usdc_mode or "test")
+        if problem is not None:
+            code, message = problem
+            _fail(run, code=code, step="test_402", message=message, exit_code=1, status="failed")
+            return False
+        rail_x402 = True
+    run.test_402 = {"ok": True, "rail_lightning": True, "rail_x402": rail_x402, "debited": False}
+    if challenge.macaroon and challenge.payment_hash:
+        run.probe_macaroon = challenge.macaroon
+        run.probe_payment_hash = challenge.payment_hash
+    return True
+
+
+def _remember_mode(run: _Run, root: Path, mode: str, kind: str, prices_file: str) -> None:
+    path = root / ".satsgate" / modes.MODE_FILE
+    existed = path.exists() and not path.is_symlink()
+    modes.record_mode(root, mode, kind, prices_file)
+    _mark(run, root, path, "updated" if existed else "created", restricted=True)
+
+
+def _fill_app_steps(run: _Run, options: InitOptions, price_list: PriceList, prices_name: str) -> None:
+    summary = modes.prices_summary(price_list, prices_name, price_list.usdc)
+    steps = modes.closing_lines(options.mode or run.mode, run.kind, summary, prices_file=prices_name)
+    if "env_not_gitignored" in run.warnings:
+        steps.append("Add .env to .gitignore so the keys are not committed: echo .env >> .gitignore")
+    if "env_is_group_readable" in run.warnings:
+        steps.append("Make .env readable only by you, since it holds the proxy key: chmod 600 .env")
+    if run.lud21 and run.lud21.get("supported") is False:
+        steps.append(guide.guide_step("init", replace=True))
+    steps.extend(_usdc_steps(run, options))
+    if run.terms_url:
+        if run.terms and run.terms.get("accepted"):
+            steps.append(f"Terms: accepted (version {run.terms['version']}). {run.terms_url}")
+        else:
+            steps.append(f"Terms: {run.terms_url}")
+    if run.kind_detected_note:
+        steps.append(run.kind_detected_note)
+    run.next_steps = steps
+    run.prices_file = prices_name
+    if options.mode == "sdk":
+        run.snippet = modes.SNIPPET_SDK
+        run.start_command = None
+    elif run.kind == "mcp":
+        run.snippet = modes.SNIPPET_MCP
+        run.start_command = modes.START_MCP
+    else:
+        run.snippet = modes.SNIPPET_PROTECT
+        run.start_command = modes.START_PROTECT
+
+
+def _finish_in_app(
+    run: _Run,
+    options: InitOptions,
+    console: _Console,
+    root: Path,
+    account: SatsgateClient,
+    peeked: dict[str, Any],
+    sdk_transport: Any,
+    transport: Any,
+    existing: _Existing,
+    request: str | None,
+    raw_url: str,
+) -> None:
+    """Protect and SDK: the same account and price table, then a prices file instead of a proxy."""
+    table = _build_table(run, options, console, existing, transport)
+    if table is None:
+        return
+    _kept_prices, kept_raw, _prices_problem = modes.load_prices(root, options.prices_out)
+    kept_prices = _kept_prices is not None and isinstance(kept_raw, dict)
+    if kept_prices and kept_raw.get("usdc") in {"off", "test", "live"}:
+        table.usdc = str(kept_raw["usdc"])
+    mode = _decide_usdc(
+        run,
+        root,
+        console,
+        account,
+        options,
+        request,
+        table.usdc,
+        automatic=not kept_prices or request is not None,
+    )
+    if mode is None:
+        return
+    table.usdc = mode
+    if console.human:
+        console.step(
+            "Prices: every request costs 10 sats unless the table says otherwise. Free paths never charge."
+            if table.kind == "api"
+            else "Prices: every tool costs 10 sats unless the table says otherwise. initialize and tools/list stay free."
+        )
+        price_table.review(
+            table,
+            console.ask,
+            console.say,
+            can_toggle_usdc=run.evm_verified,
+            usdc_on_mode=request if request in {"live", "test"} else (mode if mode != "off" else "live"),
+        )
+        mode = table.usdc
+    run.x402 = mode != "off"
+    if run.x402:
+        run.usdc_mode = mode
+        run.usdc_status = "on"
+        if not _prepare_env(
+            run, root, console, run.api_key, None, extra={"SATSGATE_PUBLIC_URL": _public_url(options)}
+        ):
+            return
+    elif run.usdc_status != "pending":
+        run.usdc_mode = None
+        run.usdc_status = "off"
+    document = _prices_document(table)
+    text = json.dumps(document, indent=2) + "\n"
+    prices_path = _place_file(
+        run,
+        root,
+        _prices_path(root, options),
+        console,
+        text,
+        step="write_prices",
+        prices_mode=options.mode or run.mode,
+    )
+    if prices_path is None:
+        return
+    try:
+        price_list = PriceList.load(prices_path)
+    except PricesError as exc:
+        _fail(run, code="prices_file_invalid", step="write_prices", message=str(exc), exit_code=1, status="failed")
+        return
+    prices_name = _rel(root, prices_path)
+    run.terms = terms_flow.settle(
+        peeked,
+        api_url=raw_url,
+        key=run.account_key,
+        transport=sdk_transport,
+        accept=options.accept_terms,
+        ask=console.ask if console.human else None,
+        say=console.say if console.human else None,
+        warnings=run.warnings,
+    )
+    charge_ok = run.terms is None or bool(run.terms["can_charge"])
+    target = _priced_target(options, table, price_list)
+    probe = _client(raw_url, run.api_key, sdk_transport)
+
+    def probe_and_check() -> bool:
+        if not _probe_in_app(run, probe, options, target):
+            return False
+        console.step(f"Check OK: an unpaid request got the {target['price']} sats 402. Nothing was paid.")
+        settings = SimpleNamespace(core_base_url=raw_url, api_key=run.api_key)
+        _check_lud21(run, settings, sdk_transport, target["resource"])
+        save_last_check(run, root, run.payee or "", (run.lud21 or {}).get("supported"))
+        return True
+
+    try:
+        if charge_ok:
+            console.step("Check: one unpaid request, to see the 402 a buyer gets. Nothing is paid.")
+        if charge_ok and not probe_and_check():
+            if not (
+                run.error
+                and run.error.get("code") == "x402_mainnet_disabled"
+                and request is None
+                and existing.state != "own"
+            ):
+                return
+            run.exit_code, run.status, run.error, run.test_402 = 0, "ready", None, None
+            run.warnings.append("usdc_live_unavailable")
+            table.usdc = "off"
+            run.x402, run.usdc_mode, run.usdc_status = False, None, "off"
+            document = _prices_document(table)
+            text = json.dumps(document, indent=2) + "\n"
+            files.atomic_write(prices_path, text, mode=0o644)
+            _mark(run, root, prices_path, "updated", restricted=True)
+            price_list = PriceList.load(prices_path)
+            target = _priced_target(options, table, price_list)
+            if not probe_and_check():
+                return
+        if charge_ok and not _offer_other_address(run, console, account, probe_and_check):
+            return
+    finally:
+        probe.close()
+    if run.lud21 and run.lud21.get("supported") is False and not console.human:
+        run.address_options = guide.address_options()
+    run.route = _app_route(options, table, price_list, target, run.api_key)
+    run.catalog = price_table.to_json(table)
+    run.detection = dict(table.detection)
+    _fill_app_steps(run, options, price_list, prices_name)
+    if run.terms and run.terms.get("next_step"):
+        run.next_steps.insert(0, str(run.terms["next_step"]))
+    if not charge_ok:
+        run.status = "terms_required"
+    _fill_actions(run, options, human=console.human)
+    _remember_mode(run, root, options.mode or run.mode, run.kind, prices_name)
+    _finish_success(run, console)
+
+
 def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run) -> None:
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     sdk_transport, proxy_transport = _split_transport(transport)
@@ -2109,7 +2598,20 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     if problem:
         _fail(run, code="bad_api_url", step="validate", message=problem + "." + _API_URL_FIX, exit_code=2, status="usage")
         return
-    for path in (_account_path(root), root / ".env", _yaml_path(root, options)):
+    if options.mode:
+        run.mode = options.mode
+    if options.kind is not None:
+        run.kind_locked = True
+    if not _reject_mode_flags(run, options, console):
+        return
+    _take_recorded_mode(options, run, root)
+    if options.mode:
+        run.mode = options.mode
+    if not _reject_mode_flags(run, options, console):
+        return
+    checked = [_account_path(root), root / ".env"]
+    checked.append(_prices_path(root, options) if options.mode in {"protect", "sdk"} else _yaml_path(root, options))
+    for path in checked:
         if path.is_symlink():
             _fail(
                 run,
@@ -2123,7 +2625,8 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     ok, request = _usdc_request(run, options)
     if not ok:
         return
-    existing = _existing_yaml(root, options, raw_url)
+    app_mode = options.mode in {"protect", "sdk"}
+    existing = _Existing() if app_mode else _existing_yaml(root, options, raw_url)
     yaml_name = _yaml_path(root, options).name
     if existing.state == "foreign":
         problem = _edited_yaml_problem(root, options, yaml_name)
@@ -2133,6 +2636,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.kept_edited = True
         run.config_state = "kept_edited"
         options.kind = _edited_kind(root, options)
+        run.kind_locked = True
     if existing.state in {"own", "legacy"}:
         if options.kind is not None and options.kind != existing.kind:
             _fail(
@@ -2157,6 +2661,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             )
             return
         options.kind = existing.kind
+        run.kind_locked = True
         run.config_state = "kept" if existing.state == "own" else "kept_legacy"
         if options.upstream is None:
             options.upstream = existing.upstream
@@ -2174,9 +2679,27 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         "Satsgate puts a paywall in front of your API or MCP server. Buyers pay your Lightning Address directly. "
         "No KYC and non-custodial."
     )
+    if options.mode is None and console.human:
+        console.step(modes.MODE_QUESTION)
+        options.mode = _ask_mode(console)
+    elif options.mode is None:
+        options.mode = "proxy"
+    run.mode = options.mode
+    if not _reject_mode_flags(run, options, console):
+        return
+    if options.mode in {"protect", "sdk"} and not app_mode:
+        # The answer came after the proxy-config read. A fresh folder has no config to keep.
+        existing = _Existing()
+        app_mode = True
     kind = options.kind
     if kind is None and console.human:
-        kind = console.ask("What are you charging for? [api/mcp] (Enter for api): ").strip().lower() or "api"
+        typed = console.ask("What are you charging for? [api/mcp] (Enter for api): ")
+        if typed == "":
+            kind = "api"
+        else:
+            kind = typed.strip().lower() or "api"
+            if typed.strip():
+                run.kind_locked = True
     kind = kind or "api"
     if kind not in {"api", "mcp"}:
         _fail(run, code="bad_kind", step="validate", message="--kind must be api or mcp. Example: --kind mcp.", exit_code=2, status="usage")
@@ -2334,14 +2857,24 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         if api_key is None:
             return
         run.api_key = api_key
-        origin = current_env.get(files.ORIGIN_SECRET, "").strip()
-        if not origin:
-            origin = secrets.token_hex(32)
-        run.origin_secret = origin
         forced = {files.API_KEY} if run.replacing_account or options.replace_api_key else None
-        if not _prepare_env(run, root, console, api_key, origin, force_replace=forced):
-            return
+        if options.mode in {"protect", "sdk"}:
+            extra: dict[str, str] = {}
+            if options.api_url:
+                extra["SATSGATE_API_URL"] = options.api_url
+            if not _prepare_env(run, root, console, api_key, None, force_replace=forced, extra=extra):
+                return
+        else:
+            origin = current_env.get(files.ORIGIN_SECRET, "").strip()
+            if not origin:
+                origin = secrets.token_hex(32)
+            run.origin_secret = origin
+            if not _prepare_env(run, root, console, api_key, origin, force_replace=forced):
+                return
         _git_warning(run, root, console)
+        if options.mode in {"protect", "sdk"}:
+            _finish_in_app(run, options, console, root, client, peeked, sdk_transport, transport, existing, request, raw_url)
+            return
         if run.kept_edited:
             _finish_kept_edited(run, options, console, root, peeked, sdk_transport, existing)
             return

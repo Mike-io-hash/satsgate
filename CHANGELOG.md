@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-06
 
+`satsgate-proxy` 0.18.2 (PyPI and GHCR) and `satsgate` 0.6.0. `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate-proxy` first, then `satsgate`.
+
+### Added
+- `satsgate init --mode proxy|protect|sdk` chooses how you charge. On a new folder, a person is asked once. Enter keeps the proxy. `--mode protect` writes `satsgate-prices.json` and prints one block to paste plus `uvicorn main:app` (or `uvicorn server:app` for an MCP server). `--mode sdk` prints a `paywall()` function that covers free paths, Lightning, and USDC. `--prices-out` sets the prices file. The folder remembers protect and sdk in `.satsgate/mode.json`, so the next run does not ask again. A proxy folder is left as it was.
+- When the server you point at answers like an MCP server and you did not pass `--kind`, init prices tools. A person is asked. An agent gets warning `kind_detected_mcp` and the command `satsgate init --kind api`.
+- `satsgate status` reads the mode. A protect or sdk folder shows the prices and what to check, and does not say the proxy config is missing. A folder that only uses the hosted gate lists each site. `--json` adds `mode`, `kind`, `prices`, `balance_msat`, and `sites.items`. Existing fields keep their values.
+
+### Changed
+- The prepaid balance is written so the decimal point cannot be read as a thousands separator: `0 sats`, `1 sat`, `1152.248 sats (1152 sats and 248 millisats)`. The API fields are unchanged.
+- The in-app hint no longer tells you to start with `--env-file`. `protect` reads `SATSGATE_API_KEY` from the environment or from `./.env`. The origin-check hint still names `--env-file` and says it needs `python-dotenv`.
+- The README says what to install next to `satsgate` for a FastAPI app and for an MCP server.
+
+### Fixed
+- A `protect` setup error that nothing catches now ends the process with the one `ERROR:` line and exit code 3. There is no traceback. `except ProtectError`, `ValueError`, and `Exception` still catch it. In an interactive session or another thread it stays a plain `ProtectError`.
+- A seller problem that fails every buyer request (a bad key, a timeout, a network error, or any other non-200 challenge) is logged once, then again after 5 minutes with a count of the repeats. Buyers still get the 502 each time.
+- Next to `mcp` with `rich` installed, the Satsgate startup lines stay on one line.
+
+Upgrade with `pip install -U satsgate`. An app that only uses the proxy package upgrades with `pip install -U satsgate-proxy`.
+
+## [Package release] - 2026-12-06
+
 `satsgate-sdk` 0.11.1 and `satsgate-proxy` 0.18.1 (PyPI and GHCR). `satsgate` 0.5.4, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. `satsgate` 0.5.4 already accepts both (`satsgate-sdk>=0.11.0,<0.12`, `satsgate-proxy>=0.18.0,<0.19`), so a fresh `pip install satsgate` or `uvx satsgate` gets them. If you already installed `satsgate` 0.5.4, run `pip install -U satsgate-proxy satsgate-sdk` (`pip install -U satsgate` does not upgrade dependencies that already fit). No new environment variable and no new dependency.
 
 ### Fixed

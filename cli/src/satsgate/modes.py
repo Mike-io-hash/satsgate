@@ -1,0 +1,206 @@
+"""Install modes (proxy, protect, SDK), what ``init`` prints for each, and amounts shown to people.
+
+Every text a seller reads about a mode lives here, so ``init``, ``status`` and the docs say the same thing.
+"""
+
+from __future__ import annotations
+
+import json
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+
+from satsgate_sdk import PriceList, PricesError
+
+MODES = ("proxy", "protect", "sdk")
+MODE_FILE = "mode.json"
+PRICES_FILE = "satsgate-prices.json"
+
+MODE_QUESTION = (
+    "How will you charge?\n"
+    "  1) A proxy in front of your API. No code changes; you run one extra process.  [Enter]\n"
+    "  2) Inside your Python app (FastAPI, Starlette or an MCP server): one line, protect().\n"
+    "  3) From your own code, with the Python SDK."
+)
+MODE_PROMPT = "Choose 1, 2 or 3 [1]: "
+
+KIND_DETECTED_PROMPT = "{url} answers like an MCP server. Charge per tool? [Y/n] "
+KIND_DETECTED_WARNING = (
+    "{url} answered like an MCP server, so init priced it per tool. "
+    "To price HTTP routes instead, run satsgate init --kind api. "
+    'error=kind_detected_mcp fix="satsgate init --kind api"'
+)
+PRICES_EXISTS_PROMPT = (
+    "{name} already exists, so init will not overwrite it. "
+    "Type another file name to write there instead, or press Enter to stop and keep it: "
+)
+PRICES_EXISTS_ERROR = (
+    "{name} already exists and was not overwritten. "
+    "Write the new prices to another file, or delete {name} to start over. "
+    'error=file_exists fix="satsgate init --mode {mode} --prices-out {alt}"'
+)
+
+
+def _unit(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+def format_sats(balance_msat: int) -> str:
+    """An amount for a person: ``0 sats``, ``1 sat``, ``1152.248 sats (1152 sats and 248 millisats)``.
+
+    The API keeps ``balance_msat`` (whole number) and ``balance_sats`` (3 decimals). The dot there is a
+    decimal point, which some readers take for a thousands separator, so the parentheses spell the
+    amount out. No thousands separator is ever added.
+    """
+    sign = "-" if balance_msat < 0 else ""
+    whole, millis = divmod(abs(int(balance_msat)), 1000)
+    whole_text = _unit(whole, "sat", "sats")
+    if millis == 0:
+        return f"{sign}{whole_text}"
+    decimal = f"{whole}.{millis:03d}".rstrip("0")
+    return f"{sign}{decimal} sats ({sign}{whole_text} and {_unit(millis, 'millisat', 'millisats')})"
+
+
+def balance_text(balance_msat: Any = None, balance_sats: Any = None) -> str:
+    """``Prepaid balance`` value. Prefers the exact whole number; falls back to the 3-decimal string."""
+    msat: int | None = None
+    if isinstance(balance_msat, int) and not isinstance(balance_msat, bool):
+        msat = balance_msat
+    elif balance_sats is not None:
+        try:
+            exact = Decimal(str(balance_sats)) * 1000
+        except (InvalidOperation, ValueError):
+            exact = None
+        if exact is not None and exact.is_finite() and exact == exact.to_integral_value():
+            msat = int(exact)
+    return "not available" if msat is None else format_sats(msat)
+
+
+def record_mode(root: Path, mode: str, kind: str, prices_file: str | None) -> None:
+    directory = root / ".satsgate"
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = {"mode": mode, "kind": kind, "prices_file": prices_file}
+    (directory / MODE_FILE).write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def read_mode(root: Path, config: str = "satsgate-proxy.yaml") -> dict[str, Any] | None:
+    """The recorded mode, else what the files in this folder show, else None."""
+    path = root / ".satsgate" / MODE_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("mode") in MODES:
+            return {"mode": data["mode"], "kind": data.get("kind") or "api", "prices_file": data.get("prices_file")}
+    except (OSError, ValueError):
+        pass
+    if (root / config).exists():
+        return {"mode": "proxy", "kind": "api", "prices_file": None}
+    return None
+
+
+def load_prices(root: Path, name: str | None) -> tuple[PriceList | None, dict[str, Any] | None, str | None]:
+    """The prices file as a list, its raw JSON, and a problem sentence when it cannot be read."""
+    target = root / (name or PRICES_FILE)
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+        return PriceList.from_dict(raw), raw, None
+    except OSError:
+        return None, None, f"{target.name} was not found in this folder. Run satsgate init --mode protect to write it."
+    except (PricesError, ValueError) as exc:
+        return None, None, f"{target.name} cannot be used: {exc}."
+
+
+def prices_summary(prices: PriceList, name: str, usdc: str) -> str:
+    # The file name is already in "Prices are in {name}:" / the status Prices line, so do not repeat it here.
+    return f"{prices.ready_clause()}. USDC {usdc}."
+
+
+SNIPPET_PROTECT = 'from satsgate import protect\napp = protect(app, prices="satsgate-prices.json")'
+SNIPPET_MCP = 'from satsgate import protect\napp = protect(mcp, prices="satsgate-prices.json")'
+START_PROTECT = "uvicorn main:app"
+START_MCP = "uvicorn server:app"
+
+SNIPPET_SDK = '''import os
+from satsgate_sdk import PriceList, SatsgateClient, SatsgateError
+
+prices = PriceList.load("satsgate-prices.json")
+sg = SatsgateClient(
+    base_url="https://api.satsgate.org",
+    api_key=os.environ["SATSGATE_API_KEY"],
+)
+
+
+def paywall(method, path, url, headers, buyer_ip):
+    """None: serve the request. Otherwise (402, headers): answer the buyer with this."""
+    price = prices.lookup(method, path)
+    if price is None:
+        return None  # free path
+    usdc = None if prices.usdc == "off" else prices.usdc
+    if headers.get("Authorization"):  # Lightning: paid, buyer retries
+        try:
+            sg.paywall_verify(
+                authorization_header=headers["Authorization"],
+                expected_resource=price.resource,
+                buyer_ip=buyer_ip,
+            )
+            return None
+        except SatsgateError:
+            pass  # not paid yet: send a fresh 402
+    if usdc and headers.get("PAYMENT-SIGNATURE"):  # USDC: verify, serve, settle
+        args = dict(
+            payment_signature=headers["PAYMENT-SIGNATURE"],
+            expected_resource=price.resource,
+            resource_url=url,
+            buyer_ip=buyer_ip,
+        )
+        if sg.x402_verify(**args).ok:
+            return None  # after your 2xx response, call sg.x402_settle(**args)
+    ch = sg.paywall_challenge(
+        resource=price.resource,
+        amount_sats=price.sats,
+        usdc=usdc,
+        resource_url=url,
+        buyer_ip=buyer_ip,
+    )
+    return 402, ch.headers()
+'''
+
+
+def closing_lines(mode: str, kind: str, summary: str, *, prices_file: str = PRICES_FILE) -> list[str]:
+    """What ``init`` prints last for ``protect`` and ``sdk``. One thing to paste, one command to run."""
+    if mode == "protect":
+        snippet = SNIPPET_MCP if kind == "mcp" else SNIPPET_PROTECT
+        what = "your MCP server object (mcp)" if kind == "mcp" else "your app"
+        start = START_MCP if kind == "mcp" else START_PROTECT
+        install = "pip install mcp" if kind == "mcp" else "pip install fastapi"
+        lines = [
+            f"Ready. Prices are in {prices_file}: {summary}",
+            "",
+            f"Add this to your code, after you create {what}:",
+            "",
+            *[f"    {line}" for line in snippet.splitlines()],
+            "",
+            "Start it from this folder. protect reads the key from .env by itself, so there is no --env-file:",
+            "",
+            f"    {start}  (use your own file and app names)",
+            "",
+            f"Your app also needs its own packages, for example: {install}",
+            (
+                "No proxy to run. A call without payment to a priced tool gets a 402 that carries a Lightning invoice. "
+                "Free tools are untouched."
+                if kind == "mcp"
+                else "No proxy to run. A request without payment to a priced route gets a 402 that carries a Lightning "
+                "invoice. Free routes are untouched."
+            ),
+            f"To change a price, edit {prices_file} and restart your app.",
+        ]
+        return lines
+    return [
+        f"Ready. Prices are in {prices_file}: {summary}",
+        "",
+        "Paste this into your code. It is the whole flow: free paths, Lightning and USDC.",
+        "Call paywall() before you answer a request, and answer with its 402 when it returns one:",
+        "",
+        *[f"    {line}" if line else "" for line in SNIPPET_SDK.rstrip().splitlines()],
+        "",
+        f"No proxy to run. Every price comes from {prices_file}; edit it and restart your code.",
+    ]

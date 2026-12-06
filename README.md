@@ -95,7 +95,7 @@ routes:
 
 ## Charge from inside a Python app
 
-A FastAPI or Starlette app can charge without the proxy: one decorator per priced route and one line per app.
+A FastAPI or Starlette app can charge without the proxy. Install the framework next to Satsgate (`pip install satsgate fastapi`), then add one decorator per priced route and one line per app.
 
 ```python
 from fastapi import FastAPI
@@ -111,7 +111,7 @@ def joke() -> dict:
 app = protect(app)
 ```
 
-The same `protect` prices a tool of an MCP Python server (`MCPServer` in `mcp` 2.x, `FastMCP` in `mcp` 1.x). Unmarked tools stay free, and a tool is charged only after it succeeds.
+The same `protect` prices a tool of an MCP Python server (`MCPServer` in `mcp` 2.x, `FastMCP` in `mcp` 1.x; install it with `pip install satsgate mcp`). Unmarked tools stay free, and a tool is charged only after it succeeds.
 
 ```python
 from mcp.server.mcpserver import MCPServer  # mcp 1.x: from mcp.server.fastmcp import FastMCP as MCPServer
@@ -125,7 +125,7 @@ def deep_search(q: str) -> str:
 app = protect(mcp.streamable_http_app())
 ```
 
-`protect` reads `SATSGATE_API_KEY`, the restricted key that `satsgate init` writes to `.env`, and raises at import when it is missing: start the app with it loaded, for example `uvicorn app:app --env-file .env`. Put `@paid` or `@paid_tool` directly above the function. Buyers get the same 402 as from the proxy, and a payment is charged only after the route returns 2xx or the tool succeeds. Routes and tools without a decorator are not touched. To offer USDC too: `protect(app, usdc="test", public_url="https://api.example.com")`. See [proxy/README.md](proxy/README.md#charge-from-inside-a-python-app).
+`protect` reads `SATSGATE_API_KEY`, the restricted key that `satsgate init` writes to `.env`, from the environment or from `./.env`, and stops the app at startup when it is missing, with an `ERROR` line that says what to do: start it from that folder with `uvicorn app:app`. To price every route from one file instead, run `satsgate init --mode protect` and use `protect(app, prices="satsgate-prices.json")`. Put `@paid` or `@paid_tool` directly above the function. Buyers get the same 402 as from the proxy, and a payment is charged only after the route returns 2xx or the tool succeeds. Routes and tools without a decorator are not touched. To offer USDC too: `protect(app, usdc="test", public_url="https://api.example.com")`. See [proxy/README.md](proxy/README.md#charge-from-inside-a-python-app).
 
 ## How it works
 
@@ -206,9 +206,9 @@ Paying also needs `SATSGATE_MCP_NWC_URI` or the USD caps in that env block. Wall
 
 | Package | Where |
 | --- | --- |
-| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.5.4 |
+| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.6.0 |
 | `satsgate-sdk` | [PyPI](https://pypi.org/project/satsgate-sdk/) 0.11.1 |
-| `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.18.1 and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
+| `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.18.2 and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
 | `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) 0.15.0 |
 
 OpenAPI: [https://api.satsgate.org/openapi.json](https://api.satsgate.org/openapi.json). Works with core 0.20.3 or later.

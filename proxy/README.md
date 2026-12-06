@@ -4,7 +4,7 @@ Charge AI agents in Lightning and USDC on the same 402. Payments go straight to 
 
 A reverse proxy a merchant runs beside an existing HTTP API. The buyer hits the proxy. The proxy sells the request through [Satsgate](https://api.satsgate.org) and forwards only a paid request to the origin. The merchant does not write paywall code.
 
-The proxy is version **0.18.1**. It works with core 0.20.3 or later and with gate 0.15.2 or later. Default `mode: paywall` talks to the Satsgate core paywall (challenge, verify, status, charge, and x402 verify/settle). `mode: receipt` does not call core and does not use an API key. It checks `Satsgate-Receipt` with the site secret and forwards a successful check to the origin. The proxy does not sell prepaid balance and does not call the facilitator. Top up on the core with `POST /v1/topup/lightning` or `POST /v1/topup/usdc`. On api.satsgate.org a USDC top-up is Base mainnet USDC (a self-hosted core needs `SATSGATE_X402_CDP=1`; see [self-hosting](https://github.com/Mike-io-hash/satsgate/blob/main/docs/self-hosting.md)). The hosted gate is a separate program and only sells receipts. Buyer USDC on a proxied paywall route goes to the merchant's verified `payTo`. In receipt mode the buyer already paid the gate.
+The proxy is version **0.18.2**. It works with core 0.20.3 or later and with gate 0.15.2 or later. Default `mode: paywall` talks to the Satsgate core paywall (challenge, verify, status, charge, and x402 verify/settle). `mode: receipt` does not call core and does not use an API key. It checks `Satsgate-Receipt` with the site secret and forwards a successful check to the origin. The proxy does not sell prepaid balance and does not call the facilitator. Top up on the core with `POST /v1/topup/lightning` or `POST /v1/topup/usdc`. On api.satsgate.org a USDC top-up is Base mainnet USDC (a self-hosted core needs `SATSGATE_X402_CDP=1`; see [self-hosting](https://github.com/Mike-io-hash/satsgate/blob/main/docs/self-hosting.md)). The hosted gate is a separate program and only sells receipts. Buyer USDC on a proxied paywall route goes to the merchant's verified `payTo`. In receipt mode the buyer already paid the gate.
 
 ## Install
 
@@ -21,7 +21,7 @@ uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 or
 
 ```bash
-docker pull ghcr.io/mike-io-hash/satsgate-proxy:0.18.1
+docker pull ghcr.io/mike-io-hash/satsgate-proxy:0.18.2
 ```
 
 `satsgate init --docker` writes a compose file for that image. The minor tag is `ghcr.io/mike-io-hash/satsgate-proxy:0.16`.
@@ -66,7 +66,7 @@ Satsgate never custodies, receives, forwards, or refunds buyer funds. The USDC m
    uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
    ```
 
-   Buyers use the proxy's published port. `GET /healthz` is the proxy (`{"ok":true,"component":"satsgate-proxy","version":"0.18.1"}`). It is not forwarded.
+   Buyers use the proxy's published port. `GET /healthz` is the proxy (`{"ok":true,"component":"satsgate-proxy","version":"0.18.2"}`). It is not forwarded.
 
    Startup logs `key fp` and 12 hex characters. That is the start of SHA-256 of the API key. It is not a prefix of the key, and the key itself is not written to the log.
 
@@ -112,7 +112,7 @@ app = protect(app)
 - The buyer gets the same 402 as from the proxy: L402, and x402 when USDC is on. A payment is confirmed before the function runs and charged only after its response is 2xx. A 4xx, a 5xx, a redirect, or an exception is not charged, and the same token can be sent again. Until it is charged, the paid response is held in memory (`max_response_bytes`, default 10 MiB) and gets `Cache-Control: no-store`. A response larger than that is a 502 and is not charged.
 - USDC: `protect(app, usdc="test")` offers Base Sepolia, `usdc="live"` offers Base. Both need the public URL buyers call, `public_url=` or `SATSGATE_PUBLIC_URL`, with no path. Until the USDC wallet is verified, buyers are offered Lightning only and the log says once `error=payee_evm_not_verified fix="satsgate init --usdc"` (the proxy does the same).
 - Since 0.18.1, `HEAD` on a priced route costs the same as `GET`: it runs the same handler and returns the same headers. An unpaid `HEAD` gets the 402 headers and the handler does not run. In the proxy, a route that lists `GET` also answers `HEAD`, and `Allow` says so.
-- Since 0.18.1, a setup problem stops the app with one `ERROR:` line before the traceback, for example `ERROR:    The app did not start: SATSGATE_API_KEY is not set, and ./.env does not have it. ... error=missing_api_key fix="satsgate init"`. `ProtectError` is still raised, with `.error` (a stable code) and `.fix`, so a program can catch it. A key the API refuses is logged as `... the restricted key in SATSGATE_API_KEY (read from ./.env) does not work ... error=invalid_api_key fix="satsgate init --replace-api-key"`, naming where the key came from. If you installed `satsgate` 0.5.4 before this release, `pip install -U satsgate-proxy satsgate-sdk` brings it.
+- Since 0.18.1, a setup problem stops the app with one `ERROR:` line; since 0.18.2 nothing else is printed and the exit code is 3 (as uvicorn and gunicorn use for a failed boot), for example `ERROR:    The app did not start: SATSGATE_API_KEY is not set, and ./.env does not have it. ... error=missing_api_key fix="satsgate init"`. `ProtectError` is still raised, with `.error` (a stable code) and `.fix`, and `except ProtectError`, `ValueError` or `Exception` still catch it. In an interactive session or another thread it is a plain `ProtectError`. A key the API refuses is logged as `... the restricted key in SATSGATE_API_KEY (read from ./.env) does not work ... error=invalid_api_key fix="satsgate init --replace-api-key"`, naming where the key came from. If you installed `satsgate` 0.5.4 before this release, `pip install -U satsgate-proxy satsgate-sdk` brings it.
 - Behind a reverse proxy, `trusted_proxies=` lists the addresses whose `X-Forwarded-For` is used for the buyer IP, as `server.trusted_proxies` does.
 - The function sees the request as the buyer sent it, `Authorization` included. Sync functions run in the thread pool, as usual. Generator functions and WebSocket routes cannot be paid. In unit tests that call a paid function directly, call `function.__wrapped__`.
 - Middleware added with `add_middleware`, before or after `protect`, wraps the 402 too, so CORS headers reach the buyer. Serverless hosts work: the API client is made on the first paid request.
@@ -435,7 +435,7 @@ A retry of the same token takes another use when the bundle still has one. A `pe
 
 ## Contributors' note
 
-From a checkout: `pip install -e proxy`. Build the image from the repo root with `docker build -f proxy/Dockerfile -t satsgate-proxy:0.18.1 .`, or `docker compose -f proxy/docker-compose.yml up --build`.
+From a checkout: `pip install -e proxy`. Build the image from the repo root with `docker build -f proxy/Dockerfile -t satsgate-proxy:0.18.2 .`, or `docker compose -f proxy/docker-compose.yml up --build`.
 
 ## Mainnet check with a small payment
 

@@ -38,6 +38,17 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--want-usdc", action="store_true", help="Old name of --usdc=test. Still works.")
     init.add_argument("--docker", action="store_true", help="Also write docker-compose.satsgate.yml.")
     init.add_argument(
+        "--mode",
+        choices=("proxy", "protect", "sdk"),
+        default=None,
+        help="How you will charge: proxy (default; no code changes), protect (inside a FastAPI, Starlette or MCP Python app) or sdk (your own code).",
+    )
+    init.add_argument(
+        "--prices-out",
+        default=None,
+        help="Prices file for --mode protect or sdk. Default: satsgate-prices.json.",
+    )
+    init.add_argument(
         "--framework",
         choices=("fastapi", "express", "nginx", "none"),
         default=None,
@@ -164,6 +175,8 @@ def options_from(args: argparse.Namespace) -> InitOptions:
         paid_tools=list(args.parsed_tools),
         accept_terms=bool(args.accept_terms),
         redetect=bool(args.redetect),
+        mode=args.mode,
+        prices_out=args.prices_out,
     )
 
 
