@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -10,13 +11,50 @@ from typing import Any
 import httpx
 
 
-class SatsgateError(RuntimeError):
-    """Raised when satsgate returns a non-OK response."""
+log = logging.getLogger("satsgate_sdk")
 
-    def __init__(self, message: str, *, status_code: int | None = None, data: dict | None = None) -> None:
+# What to run to solve an error code, the same commands the proxy and protect print in their logs.
+FIXES = {
+    "invalid_api_key": "satsgate init --replace-api-key",
+    "api_key_revoked": "satsgate init --replace-api-key",
+    "payee_evm_not_verified": "satsgate init --usdc",
+    "terms_not_accepted": "satsgate status --accept-terms",
+}
+_SENTENCES = {
+    "invalid_api_key": "the API key does not work",
+    "api_key_revoked": "the API key was revoked",
+    "payee_evm_not_verified": "this account has no verified USDC wallet",
+}
+USDC_UNVERIFIED = "payee_evm_not_verified"
+# After payee_evm_not_verified, challenges skip USDC for this long, so a seller with an unverified
+# wallet costs one API call per 402, not two. Shared by every client in the process, keyed by a hash
+# of the API key (as the proxy does), so a client per request does not repeat the double call.
+USDC_RETRY_SECONDS = 60.0
+_usdc_paused: dict[str, float] = {}
+# The warning is logged once per process, like the proxy and protect.
+_usdc_warned = False
+
+
+class SatsgateError(RuntimeError):
+    """Raised when satsgate returns a non-OK response.
+
+    ``error`` is the error code the API sent and ``fix`` the command that solves it, when there is one.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        data: dict | None = None,
+        error: str | None = None,
+        fix: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.data = data
+        self.error = error
+        self.fix = fix
 
 
 @dataclass(frozen=True)
@@ -43,6 +81,10 @@ class Challenge:
     buyer_ip_accepted: bool = False
     payment_required: str | None = None
     x402: dict | None = None
+    # True when the 402 offers USDC as well as Lightning. When USDC was asked for and could not be
+    # offered, it is False and ``notice`` says why and what to run.
+    usdc_offered: bool = False
+    notice: str | None = None
 
     def headers(self) -> dict[str, str]:
         """The headers of the 402 to send the buyer: Lightning, and USDC when it was asked for."""
@@ -184,6 +226,34 @@ def _policy_limited(data: dict) -> bool:
     return data.get("max_uses") is not None or data.get("access_seconds") is not None
 
 
+def _lightning_only(body: dict) -> dict:
+    return {key: value for key, value in body.items() if key not in {"x402", "x402_mode", "resource_url"}}
+
+
+def _is_unverified(response: httpx.Response) -> bool:
+    """A 400 whose error is exactly ``payee_evm_not_verified``. Flagged, region and terms errors never match."""
+    if response.status_code != 400:
+        return False
+    try:
+        data = response.json()
+    except Exception:
+        return False
+    return isinstance(data, dict) and data.get("error") == USDC_UNVERIFIED
+
+
+def _usdc_notice() -> str:
+    """What the seller reads when USDC was asked for and could not be offered. Logged once per process."""
+    global _usdc_warned
+    text = (
+        "USDC is on but this account has no verified USDC wallet, so buyers are offered Lightning only. "
+        f'error={USDC_UNVERIFIED} fix="{FIXES[USDC_UNVERIFIED]}"'
+    )
+    if not _usdc_warned:
+        _usdc_warned = True
+        log.warning("Satsgate: %s", text)
+    return text
+
+
 def _json_body(response: httpx.Response) -> dict:
     try:
         data = response.json()
@@ -228,10 +298,16 @@ def _fail(response: httpx.Response, data: dict) -> None:
         detail = f"{detail}: {text}"
     if code == "terms_not_accepted":
         detail += ". Read the terms, then call SatsgateClient.accept_terms() with the account key"
+    fix = FIXES.get(code) if isinstance(code, str) else None
+    sentence = _SENTENCES.get(code) if isinstance(code, str) else None
+    if sentence and fix:
+        detail = f"{sentence}. error={code} fix=\"{fix}\""
     raise SatsgateError(
         f"request failed ({response.status_code}): {detail}",
         status_code=response.status_code,
         data=data,
+        error=code if isinstance(code, str) else None,
+        fix=fix,
     )
 
 
@@ -542,11 +618,25 @@ class SatsgateClient:
             # Honored only when this connection's peer is a trusted proxy.
             headers["X-Satsgate-Buyer-Ip"] = str(buyer_ip)
 
+        notice: str | None = None
+        key_id = hashlib.sha256(self.api_key.encode("utf-8")).hexdigest()
+        if usdc is not None and time.monotonic() < _usdc_paused.get(key_id, 0.0):
+            body = _lightning_only(body)
+            notice = _usdc_notice()
         r = self._http.post(
             f"{self.base_url}/v1/paywall/challenge",
             headers=headers,
             json=body,
         )
+        if usdc is not None and notice is None and _is_unverified(r):
+            # The wallet for USDC is not verified yet. Sell with Lightning now and say how to finish.
+            _usdc_paused[key_id] = time.monotonic() + USDC_RETRY_SECONDS
+            notice = _usdc_notice()
+            r = self._http.post(
+                f"{self.base_url}/v1/paywall/challenge",
+                headers=headers,
+                json=_lightning_only(body),
+            )
         data = self._ok_or_raise(r)
 
         return Challenge(
@@ -572,6 +662,8 @@ class SatsgateClient:
             buyer_ip_accepted=bool(data.get("buyer_ip_accepted")),
             payment_required=data.get("payment_required") if isinstance(data.get("payment_required"), str) else None,
             x402=data.get("x402") if isinstance(data.get("x402"), dict) else None,
+            usdc_offered=isinstance(data.get("payment_required"), str),
+            notice=notice,
         )
 
     def _x402(self, path: str, payment_signature: str, expected_resource: str, resource_url: str, buyer_ip: str | None) -> X402Result:

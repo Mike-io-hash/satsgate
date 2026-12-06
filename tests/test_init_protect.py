@@ -155,14 +155,14 @@ def test_pr_1_5_account_key_is_refused_and_never_echoed(monkeypatch: pytest.Monk
     monkeypatch.setenv(KEY_ENV, "sg_accountkeyvalue1234")
     with pytest.raises(ProtectError) as caught:
         protect(_fastapi())
-    assert "must be a restricted sgr_ key. Never give the app the account key." in str(caught.value)
+    assert "is not a restricted key: it must start with sgr_. Use the key that satsgate init writes to .env, and never put your account key in an app." in str(caught.value)
     assert "sg_accountkeyvalue1234" not in str(caught.value)
 
 
 def test_pr_1_6_usdc_needs_a_mode_and_a_public_url(scripted: ScriptedCore, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ProtectError, match="public URL"):
         protect(_fastapi(), usdc="test", transport=scripted)
-    with pytest.raises(ProtectError, match="off, test, or live"):
+    with pytest.raises(ProtectError, match='usdc must be "off", "test" or "live"'):
         protect(_fastapi(), usdc="maybe", transport=scripted)
     with pytest.raises(ProtectError, match="public_base"):
         protect(_fastapi(), usdc="test", public_url="https://shop.example/api", transport=scripted)

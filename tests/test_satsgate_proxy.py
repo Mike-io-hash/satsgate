@@ -259,7 +259,7 @@ def test_example_config_loads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_versions() -> None:
-    assert __version__ == "0.18.0"
+    assert __version__ == "0.18.1"
     assert 'APP_VERSION = "0.20.11"' in (ROOT / "app" / "config.py").read_text(encoding="utf-8")
     compose = (ROOT / "proxy" / "docker-compose.yml").read_text(encoding="utf-8")
     assert f"image: satsgate-proxy:{__version__}" in compose
@@ -456,7 +456,7 @@ def test_health_and_free_and_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     with _client(settings, world) as client:
         health = client.get("/healthz")
         assert health.status_code == 200
-        assert health.json() == {"ok": True, "component": "satsgate-proxy", "version": "0.18.0"}
+        assert health.json() == {"ok": True, "component": "satsgate-proxy", "version": "0.18.1"}
         assert client.head("/healthz").status_code == 200
         free = client.get("/health", headers={"Authorization": "Bearer keep-me", "X-Satsgate-Payment-Hash": "forged"})
         missing = client.get("/nope")
@@ -471,7 +471,7 @@ def test_health_and_free_and_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert missing.status_code == 404
     assert missing.json()["error"] == "not_found"
     assert wrong.status_code == 405
-    assert wrong.headers["allow"] == "GET, POST"
+    assert wrong.headers["allow"] == "GET, HEAD, POST"  # HEAD is served (and charged) like GET
 
 
 def test_unpaid_402_and_buyer_ip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -729,8 +729,9 @@ def test_core_limit_and_merchant_error(tmp_path: Path, monkeypatch: pytest.Monke
     assert "api_key_revoked" not in revoked.text
     logged = [record.getMessage() for record in caplog.records if record.name == "satsgate_proxy"]
     assert any(
-        "buyers get a 502 because the restricted key in .env does not work. Mint a new one. "
-        'error=api_key_revoked fix="satsgate init"' in line
+        "buyers get a 502 because the restricted key in SATSGATE_API_KEY does not work. "
+        "Create a new one and set it in SATSGATE_API_KEY. "
+        'error=api_key_revoked fix="satsgate init --replace-api-key"' in line
         for line in logged
     )
     assert "satsgate init" not in revoked.text

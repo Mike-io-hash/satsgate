@@ -34,10 +34,10 @@ def _check_tag():
 def test_rl_1_1_release_tags_match_the_tree() -> None:
     check_tag = _check_tag()
     expected = {
-        "proxy-v0.18.0": ("satsgate-proxy", "0.18.0"),
+        "proxy-v0.18.1": ("satsgate-proxy", "0.18.1"),
         "mcp-v0.15.0": ("satsgate-mcp", "0.15.0"),
         "satsgate-v0.5.4": ("satsgate", "0.5.4"),
-        "sdk-v0.11.0": ("satsgate-sdk", "0.11.0"),
+        "sdk-v0.11.1": ("satsgate-sdk", "0.11.1"),
     }
     for tag, (dist, version) in expected.items():
         fields = check_tag.evaluate(tag, ROOT)
@@ -65,7 +65,11 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [Package release] - 2026-12-05"
+    assert heading == "## [Package release] - 2026-12-06"
+    d2a_packages, after = after.split("## [Package release] - 2026-12-05\n", 1)
+    assert "`satsgate-sdk` 0.11.1 and `satsgate-proxy` 0.18.1" in d2a_packages
+    assert "pip install -U satsgate-proxy satsgate-sdk" in d2a_packages
+    assert "## [" not in d2a_packages
     d1_packages, after = after.split("## [Package release] - 2026-12-05\n", 1)
     assert "`satsgate-proxy` 0.18.0, `satsgate-sdk` 0.11.0, and `satsgate` 0.5.4" in d1_packages
     assert "## [" not in d1_packages

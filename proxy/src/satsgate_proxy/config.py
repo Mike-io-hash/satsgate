@@ -183,6 +183,9 @@ class Settings:
     receipt_gate_base: str = "https://gate.satsgate.org"
     receipt_store: str = ""
     previous_secrets: tuple[str, ...] = ()
+    # Where the restricted key came from, so a log line can name the real source.
+    api_key_env: str = "SATSGATE_API_KEY"
+    key_from_dotenv: bool = False
 
     def __repr__(self) -> str:
         return (
@@ -771,8 +774,10 @@ def settings_from_mapping(data: Mapping[str, object], *, environ: Mapping[str, s
             raw_previous = _env_value(_env_name(receipt["previous_secrets_env"], "previous_secrets_env"), environ)
             previous_secrets = tuple(part for part in raw_previous.split(",") if part)
         api_key = ""
+        api_key_env = "SATSGATE_API_KEY"
     else:
-        api_key = _api_key(_env_name(core.get("api_key_env", "SATSGATE_API_KEY"), "api_key_env"), environ)
+        api_key_env = _env_name(core.get("api_key_env", "SATSGATE_API_KEY"), "api_key_env")
+        api_key = _api_key(api_key_env, environ)
     secret, secret_warning = _origin_secret(
         _env_name(origin.get("secret_env", "SATSGATE_ORIGIN_SECRET"), "secret_env"), environ
     )
@@ -846,4 +851,5 @@ def settings_from_mapping(data: Mapping[str, object], *, environ: Mapping[str, s
         receipt_gate_base=receipt_gate_base,
         receipt_store=receipt_store,
         previous_secrets=previous_secrets,
+        api_key_env=api_key_env,
     )

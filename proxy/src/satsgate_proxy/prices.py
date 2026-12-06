@@ -8,6 +8,7 @@ dependencies, so ``satsgate-proxy`` and ``satsgate-sdk`` ship the same file byte
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -19,7 +20,8 @@ DEFAULT_FILE = "satsgate-prices.json"
 DEFAULT_SATS = 10
 MAX_SATS = 10_000_000
 FREE_DEFAULTS = ("/health", "/docs", "/openapi.json", "/robots.txt", "/favicon.ico")
-PAID_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+# HEAD is charged like GET: it runs the same handler and returns the same headers.
+PAID_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"})
 DEFAULT_ROUTE = "default"
 KINDS = ("api", "mcp")
 USDC_MODES = ("off", "test", "live")
@@ -141,7 +143,10 @@ class PriceList:
             with open(path, encoding="utf-8") as handle:
                 text = handle.read()
         except FileNotFoundError:
-            raise PricesError(f"{os.fspath(path)} was not found. Run satsgate init to write it, or pass the right path") from None
+            raise PricesError(
+                f"{os.fspath(path)} was not found in the folder where the app starts. "
+                f"Check the file name, or pass the right path to prices=. The usual name is {DEFAULT_FILE}. The format is in the README."
+            ) from None
         except OSError as exc:
             raise PricesError(f"{os.fspath(path)} could not be read ({exc.__class__.__name__})") from None
         try:
@@ -156,7 +161,11 @@ class PriceList:
             raise PricesError("the prices file must be a JSON object")
         unknown = sorted(str(key) for key in data if key not in _KEYS)
         if unknown:
-            raise PricesError(f"unknown field {unknown[0]!r} in the prices file. Allowed: {', '.join(sorted(_KEYS))}")
+            close = difflib.get_close_matches(unknown[0], sorted(_KEYS), n=1)
+            hint = f" Did you mean {close[0]!r}?" if close else ""
+            raise PricesError(
+                f"unknown field {unknown[0]!r} in the prices file.{hint} Allowed fields: {', '.join(sorted(_KEYS))}"
+            )
         if data.get("version", FORMAT_VERSION) != FORMAT_VERSION:
             raise PricesError(f"version must be {FORMAT_VERSION}. Update satsgate to read a newer prices file")
         kind = data.get("kind", "api")
@@ -239,13 +248,20 @@ class PriceList:
         """The prices part of the protect startup line. ``source`` is the file path, if one was passed."""
         unit = "tool" if self.kind == "mcp" else "route"
         units = unit + "s"
-        rest = f"other {units} {self.default_sats} sats" if self.default_sats else f"other {units} free"
+        free_unit = "tool" if self.kind == "mcp" else "path"
+        n_free = len(self.free)
+        free = f"{n_free} free {free_unit if n_free == 1 else free_unit + 's'}"
+        if self.default_sats:
+            others = f"every other {unit} {self.default_sats} sats" if self.prices else f"every {unit} {self.default_sats} sats"
+        else:
+            others = f"every other {unit} free" if self.prices else f"every {unit} free"
         n = len(self.prices)
         if n == 0:
-            return f"{rest}, {len(self.free)} free"
-        by = f" by {source}" if source else ""
+            return f"{others}, {free}"
+        own = "its own price" if n == 1 else "their own price"
+        where = f" in {source}" if source else ""
         word = unit if n == 1 else units
-        return f"{n} {word} priced{by}, {rest}, {len(self.free)} free"
+        return f"{n} {word} with {own}{where}, {others}, {free}"
 
     def summary(self) -> str:
         rest = f"the rest {self.default_sats} sats" if self.default_sats else "the rest free"

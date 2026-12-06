@@ -21,7 +21,9 @@
       ["GET", "/docs", null, null, null],
       ["GET", "/anything", 10, "route:default", false],
       ["GET", "/", 10, "route:default", false],
-      ["HEAD", "/weather", null, null, null],
+      ["HEAD", "/weather", 15, "route:weather", true],
+      ["HEAD", "/anything", 10, "route:default", false],
+      ["HEAD", "/health", null, null, null],
       ["OPTIONS", "/weather", null, null, null]
     ]
   },

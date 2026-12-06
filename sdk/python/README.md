@@ -128,6 +128,8 @@ if price is not None:
 
 `x402_verify` moves no money; serve only when `ok`. `x402_settle` goes after your response was 2xx, never before. When `ok` is False, `error` says why: answer with a new 402. `PriceList` applies the same rules as the proxy and `protect`. Without `usdc`, `paywall_challenge` is unchanged.
 
+Since 0.11.1, when USDC is on and the account has no verified USDC wallet yet, `paywall_challenge` still returns a Lightning-only challenge: `ch.usdc_offered` is False, `ch.notice` says what to run, and the `satsgate_sdk` logger warns once with `error=payee_evm_not_verified fix="satsgate init --usdc"`. A flagged account, a region refusal, or terms not accepted still raise. Every `SatsgateError` has `.error` (the API error code) and `.fix` (the command that solves it, when there is one), for example `fix="satsgate init --replace-api-key"` for a key that does not work. `PriceList.lookup("HEAD", path)` returns the `GET` price.
+
 ## Buyer IP
 
 `paywall_challenge(..., buyer_ip="203.0.113.10")` sends `X-Satsgate-Buyer-Ip`. The server applies per-buyer challenge limits and may reuse a pending invoice only when the TCP peer is a trusted proxy. `buyer_ip_accepted` on the result says whether it did. `reused` is true when the response is an invoice that buyer already has.
