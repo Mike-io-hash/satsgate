@@ -104,6 +104,30 @@ print(sg.ledger(limit=50))
 # sg.revoke_api_key(created["key"]["id"])
 ```
 
+## USDC and the prices file (0.11.0)
+
+```python
+from satsgate_sdk import PriceList, SatsgateClient
+
+prices = PriceList.load("satsgate-prices.json")  # written by satsgate init
+sg = SatsgateClient(base_url="https://api.satsgate.org", api_key="sgr_...")
+
+price = prices.lookup("GET", "/weather")  # None when the request is free
+if price is not None:
+    url = "https://shop.example/weather"  # the full URL the buyer called
+    signature = request_headers.get("PAYMENT-SIGNATURE")
+    if signature:
+        checked = sg.x402_verify(payment_signature=signature, expected_resource=price.resource, resource_url=url, buyer_ip=ip)
+        if checked.ok:
+            body = serve()  # your response
+            settled = sg.x402_settle(payment_signature=signature, expected_resource=price.resource, resource_url=url, buyer_ip=ip)
+            # only after a 2xx; add settled.headers() (PAYMENT-RESPONSE) to it
+    ch = sg.paywall_challenge(resource=price.resource, amount_sats=price.sats, usdc="live", resource_url=url, buyer_ip=ip)
+    # answer HTTP 402 with ch.headers(): WWW-Authenticate (Lightning) and PAYMENT-REQUIRED (USDC)
+```
+
+`x402_verify` moves no money; serve only when `ok`. `x402_settle` goes after your response was 2xx, never before. When `ok` is False, `error` says why: answer with a new 402. `PriceList` applies the same rules as the proxy and `protect`. Without `usdc`, `paywall_challenge` is unchanged.
+
 ## Buyer IP
 
 `paywall_challenge(..., buyer_ip="203.0.113.10")` sends `X-Satsgate-Buyer-Ip`. The server applies per-buyer challenge limits and may reuse a pending invoice only when the TCP peer is a trusted proxy. `buyer_ip_accepted` on the result says whether it did. `reused` is true when the response is an invoice that buyer already has.

@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-05
 
+`satsgate-proxy` 0.18.0, `satsgate-sdk` 0.11.0, and `satsgate` 0.5.4. `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate-sdk` first, then `satsgate-proxy`, then `satsgate`: `satsgate` 0.5.4 only changes its pins to `satsgate-sdk>=0.11.0,<0.12` and `satsgate-proxy>=0.18.0,<0.19`. Until it is out, `satsgate` 0.5.3 keeps installing `satsgate-proxy` 0.17.3 and `satsgate-sdk` 0.10.3. Everything that worked with 0.17.3 works the same: the new arguments are optional.
+
+### Added
+- `satsgate-prices.json`, one JSON file for the price of each route or MCP tool: `{"version": 1, "kind": "api", "default_sats": 10, "free": [...], "prices": {"/weather": 15, "/forecast/*": 12}, "usdc": "off"}`. The rules are the proxy's: free paths first, then the most specific listed path (`*` is one segment, a trailing `/**` is a prefix), then `default_sats` for the rest. For MCP (`"kind": "mcp"`), `prices` and `free` list tool names and `default_sats` prices every other tool. A file with an unknown field, a bad price, or a path that is both free and priced is refused with a message that names the field.
+- `protect(app, prices="satsgate-prices.json")` charges from that file, and `protect(app, sats=10)` charges 10 sats on every route except `/health`, `/docs`, `/openapi.json`, `/robots.txt`, and `/favicon.ico`. A listed path or tool beats `@paid`/`@paid_tool`, and `@paid` beats `default_sats`; each time the file replaces a decorator, startup logs one line. `default_sats` covers the app's own endpoints, not a 404, a 405, or a mounted sub-app (list a mounted path in the file to charge for it), so requests to unknown paths cost no call to the Satsgate API. `protect(mcp, prices=...)` prices every tool of the server the same way. Without `prices=` or `sats=`, `protect` charges only the decorated endpoints and tools, as before.
+- `usdc` in `protect` defaults to the value in the prices file (`off` without a file). `core_timeout` (seconds, default 20) sets how long `protect` waits for the Satsgate API.
+- When `SATSGATE_API_KEY` is not in the environment, `protect` reads `SATSGATE_API_KEY`, `SATSGATE_API_URL`, and `SATSGATE_PUBLIC_URL` from `./.env`, the file `satsgate init` writes, so `uvicorn main:app` works without `--env-file`. Nothing else in `.env` is read, the environment always wins, and no value is logged.
+- `protect` logs one startup line: the API URL, the key fingerprint, and what is priced. It makes no call to the Satsgate API at startup.
+- `satsgate-sdk`: `paywall_challenge(..., usdc="live" or "test", resource_url=...)` adds USDC (x402) to the 402, `Challenge.headers()` returns `WWW-Authenticate` and `PAYMENT-REQUIRED` for it, and `x402_verify(...)` (before serving) and `x402_settle(...)` (after a 2xx) finish a USDC payment against the existing `/v1/paywall/x402/verify` and `/v1/paywall/x402/settle`. `PriceList.load("satsgate-prices.json").lookup(method, path)` returns the price and the resource, or `None` when the request is free, with the same rules as `protect` and the proxy.
+
+### Changed
+- `@paid()` and `@paid_tool()` without `sats`, and the bare `@paid` and `@paid_tool`, charge 10 sats. Before, they raised.
+- `@paid` above the route decorator now stops `protect(app)` with the path and the fix, instead of a 500 at the first request. A route added after `protect` is still answered with a 500 and never served free.
+- With USDC on and a USDC wallet that is not verified yet, the proxy and `protect` sell with Lightning only instead of answering 502, and log once `error=payee_evm_not_verified fix="satsgate init --usdc"`. For 60 seconds after that answer, challenges skip USDC, so it costs one call per 402. A flagged account, a region refusal, or terms not accepted still stop the sale.
+- Log lines about a refused challenge end with `error=<code> fix="<command>"` when there is a command to run. The proxy self-check logs at INFO when it works or has nothing to check and at WARNING only when it fails, and it also checks a config with only MCP routes.
+
+## [Package release] - 2026-12-05
+
 `satsgate-proxy` 0.17.3. `satsgate` 0.5.3, `satsgate-sdk` 0.10.3, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. `satsgate` 0.5.3 already accepts this proxy (`satsgate-proxy>=0.17.2,<0.18`), so a fresh install or an upgrade of `satsgate-proxy` is enough.
 
 ### Fixed

@@ -244,8 +244,8 @@ def test_package_matrix_matches_the_tree() -> None:
         "satsgate-mcp",
         "satsgate",
     ]
-    assert rows[0]["version"] == "0.10.3"
-    assert rows[1]["version"] == "0.17.3"
+    assert rows[0]["version"] == "0.11.0"
+    assert rows[1]["version"] == "0.18.0"
     assert rows[2]["version"] == "0.15.0"
     legacy = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "release" / "package_matrix.py"), "--tag", "v0.2.0"],

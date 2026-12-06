@@ -120,4 +120,4 @@ jobs:
       - name: Run tests
         env:
           SATSGATE_MCP_V1_JOB: "1"
-        run: pytest -q tests/test_proxy_mcp_origin_v1.py tests/test_proxy_mcp_x402_client_v1.py tests/test_init_paid_tool.py tests/test_protect_mcp_live.py
+        run: pytest -q tests/test_proxy_mcp_origin_v1.py tests/test_proxy_mcp_x402_client_v1.py tests/test_init_paid_tool.py tests/test_protect_mcp_live.py tests/test_paso_d1_mcp.py

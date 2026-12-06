@@ -1,0 +1,43 @@
+{
+  "api": {
+    "file": {
+      "version": 1,
+      "kind": "api",
+      "default_sats": 10,
+      "free": ["/health", "/docs", "/openapi.json", "/robots.txt", "/favicon.ico"],
+      "prices": {"/forecast/*": 12, "/weather": 15, "/reports/**": 30, "/reports/daily": 5},
+      "usdc": "live"
+    },
+    "cases": [
+      ["GET", "/weather", 15, "route:weather", true],
+      ["POST", "/weather", 15, "route:weather", true],
+      ["GET", "/weather/extra", 10, "route:default", false],
+      ["GET", "/forecast/paris", 12, "route:forecast-any", true],
+      ["GET", "/forecast/paris/hourly", 10, "route:default", false],
+      ["GET", "/reports", 30, "route:reports-all", true],
+      ["GET", "/reports/2026/12", 30, "route:reports-all", true],
+      ["GET", "/reports/daily", 5, "route:reports-daily", true],
+      ["GET", "/health", null, null, null],
+      ["GET", "/docs", null, null, null],
+      ["GET", "/anything", 10, "route:default", false],
+      ["GET", "/", 10, "route:default", false],
+      ["HEAD", "/weather", null, null, null],
+      ["OPTIONS", "/weather", null, null, null]
+    ]
+  },
+  "api_rest_free": {
+    "file": {"version": 1, "kind": "api", "default_sats": 0, "free": [], "prices": {"/weather": 15}},
+    "cases": [
+      ["GET", "/weather", 15, "route:weather", true],
+      ["GET", "/other", null, null, null]
+    ]
+  },
+  "mcp": {
+    "file": {"version": 1, "kind": "mcp", "default_sats": 10, "free": ["ping"], "prices": {"deep_search": 25}},
+    "cases": [
+      ["TOOL", "deep_search", 25, "route:deep_search", true],
+      ["TOOL", "ping", null, null, null],
+      ["TOOL", "lookup.v2", 10, "route:lookup.v2", false]
+    ]
+  }
+}

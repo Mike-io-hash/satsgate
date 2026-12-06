@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -66,23 +67,85 @@ CHANGE_ADDRESS = "satsgate init --lightning-address NEW --replace-lightning-addr
 
 
 def seller_fix(error: str | None) -> str:
-    """One sentence for the seller's log: the cause and the exact fix. Buyers never see it."""
+    """What happened to buyers and what to do, in one sentence. No error code and no command.
+
+    Those go in ``fix_command``, so a log line never repeats them. Buyers never see this.
+    """
     code = error or ""
     if code == "payee_fetch_failed" or code == "lnurl_provider_error" or code == "lnurl_invalid_response":
         return (
-            ". The Lightning Address provider did not respond, so buyers get a 502. Check the address with its provider, "
-            f"or change it: {CHANGE_ADDRESS}"
+            "buyers get a 502 because the Lightning Address provider did not respond. "
+            "Check the address with its provider, or change it"
         )
     if code == "payee_destination_rejected" or code.startswith("lnurl_") or code == "invoice_rejected":
         return (
-            ". The Lightning Address provider rejected the request or sent an unusable invoice, so buyers get a 502. "
-            f"Change the address: {CHANGE_ADDRESS}"
+            "buyers get a 502 because the Lightning Address provider rejected the request "
+            "or sent an unusable invoice. Change the address"
         )
     if code == "terms_not_accepted":
-        return ". This account has not accepted the Satsgate terms. Run satsgate status --accept-terms"
+        return "buyers get a 502 until this account accepts the Satsgate terms"
     if code in {"invalid_api_key", "api_key_revoked"}:
-        return ". The proxy key in .env does not work. Run satsgate init again to mint one"
+        return "buyers get a 502 because the restricted key in .env does not work. Mint a new one"
+    if code == "payee_evm_not_verified":
+        return "USDC is on but this account has no verified USDC wallet, so buyers are offered Lightning only"
+    if code == "payee_flagged":
+        # Neutral and conservative: no steps that would change a payout address.
+        return (
+            "paid service is paused for this account, so buyers get a 502 and cannot pay. "
+            "Credit top-ups are paused, and the credit balance is kept. Contact Satsgate support (see SUPPORT.md)"
+        )
     return ""
+
+
+_FIXES = {
+    "payee_fetch_failed": CHANGE_ADDRESS,
+    "lnurl_provider_error": CHANGE_ADDRESS,
+    "lnurl_invalid_response": CHANGE_ADDRESS,
+    "payee_destination_rejected": CHANGE_ADDRESS,
+    "invoice_rejected": CHANGE_ADDRESS,
+    "terms_not_accepted": "satsgate status --accept-terms",
+    "invalid_api_key": "satsgate init",
+    "api_key_revoked": "satsgate init",
+    "payee_evm_not_verified": "satsgate init --usdc",
+    "core_unreachable": "check the Satsgate API URL and the network",
+}
+
+
+def fix_command(error: str | None) -> str:
+    """`` error=<code> fix="<command>"`` (leading space) for a seller or an agent, or ``""``."""
+    code = error or ""
+    command = _FIXES.get(code)
+    if command is None and code.startswith("lnurl_"):
+        command = CHANGE_ADDRESS
+    if command is None:
+        return ""
+    return f' error={code} fix="{command}"'
+
+
+def seller_line(error: str | None, *, http: int | None = None) -> str:
+    """Human sentence, then ``error=`` and ``fix=`` when they apply. Starts lowercase (follow ``Satsgate: ``)."""
+    human = seller_fix(error)
+    if not human:
+        human = f"buyers get a 502 (HTTP {http})" if http is not None else "buyers get a 502"
+    tail = fix_command(error)
+    if not tail and error:
+        tail = f" error={error}"
+    return f"{human}.{tail}"
+
+
+_usdc_fallback_logged = False
+# After payee_evm_not_verified, challenges skip USDC for this long, so a seller with an
+# unverified wallet costs one core call per 402, not two. Keyed by the API key.
+USDC_RETRY_SECONDS = 60.0
+_usdc_paused: dict[str, float] = {}
+
+
+def _log_usdc_fallback() -> None:
+    global _usdc_fallback_logged
+    if _usdc_fallback_logged:
+        return
+    _usdc_fallback_logged = True
+    log.warning("Satsgate: %s", seller_line("payee_evm_not_verified"))
 
 
 SPENT_NOTE = (
@@ -280,7 +343,9 @@ async def create_challenge(
         payload["max_uses"] = max_uses
     if access_seconds is not None:
         payload["access_seconds"] = access_seconds
-    if route.x402:
+    paused_until = _usdc_paused.get(settings.api_key, 0.0)
+    offer_usdc = route.x402 and time.monotonic() >= paused_until
+    if offer_usdc:
         payload["x402"] = True
         payload["x402_mode"] = route.x402_mode or "test"
         payload["resource_url"] = _resource_url(settings, request_path)
@@ -292,15 +357,40 @@ async def create_challenge(
     )
     try:
         response = await _send(client, request, settings.core_timeout)
+        body = _json_body(response)
+        error = _error_code(body)
+        if offer_usdc and response.status_code == 400 and error == "payee_evm_not_verified":
+            # Keep selling on Lightning instead of a 502. Only this code: flagged, region and
+            # terms errors still stop the sale.
+            _log_usdc_fallback()
+            _usdc_paused[settings.api_key] = time.monotonic() + USDC_RETRY_SECONDS
+            for name in ("x402", "x402_mode", "resource_url"):
+                payload.pop(name, None)
+            request = client.build_request(
+                "POST",
+                f"{settings.core_base_url}/v1/paywall/challenge",
+                headers=_auth_headers(settings, buyer_ip),
+                json=payload,
+            )
+            response = await _send(client, request, settings.core_timeout)
+            body = _json_body(response)
+            error = _error_code(body)
     except httpx.TimeoutException:
-        log.warning("core challenge timed out")
+        log.warning(
+            "Satsgate at %s did not answer in time (%ss). Buyers get a 502.%s",
+            settings.core_base_url,
+            settings.core_timeout,
+            fix_command("core_unreachable"),
+        )
         return CoreResult(action="unavailable", error="paywall_unavailable")
     except httpx.HTTPError:
-        log.warning("core challenge failed")
+        log.warning(
+            "Satsgate at %s did not answer. Buyers get a 502.%s",
+            settings.core_base_url,
+            fix_command("core_unreachable"),
+        )
         return CoreResult(action="unavailable", error="paywall_unavailable")
 
-    body = _json_body(response)
-    error = _error_code(body)
     region = _region(response, body)
     if region is not None:
         return region
@@ -312,7 +402,7 @@ async def create_challenge(
             retry_after=_retry_after(response, body, settings.pending_retry_after),
         )
     if response.status_code != 200:
-        log.warning("core challenge rejected http %s error %s%s", response.status_code, error or "unavailable", seller_fix(error))
+        log.warning("Satsgate: %s", seller_line(error, http=response.status_code))
         return CoreResult(action="unavailable", error="paywall_unavailable")
 
     macaroon = body.get("macaroon")

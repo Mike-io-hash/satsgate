@@ -147,11 +147,14 @@ def test_6c_5_a_failing_address_provider_names_the_cause_and_the_fix(core, work:
 
 def test_6c_6_proxy_log_and_self_check_name_the_fix() -> None:
     from satsgate_proxy.__main__ import self_check
-    from satsgate_proxy.core_client import seller_fix
+    from satsgate_proxy.core_client import fix_command, seller_fix
 
-    assert "--replace-lightning-address" in seller_fix("payee_fetch_failed")
-    assert "--replace-lightning-address" in seller_fix("payee_destination_rejected")
-    assert "status --accept-terms" in seller_fix("terms_not_accepted")
+    assert "Lightning Address provider did not respond" in seller_fix("payee_fetch_failed")
+    assert "--replace-lightning-address" not in seller_fix("payee_fetch_failed")
+    assert "--replace-lightning-address" in fix_command("payee_fetch_failed")
+    assert "--replace-lightning-address" in fix_command("payee_destination_rejected")
+    assert "status --accept-terms" not in seller_fix("terms_not_accepted")
+    assert "status --accept-terms" in fix_command("terms_not_accepted")
     assert seller_fix("rate_limited") == ""
     route = SimpleNamespace(mcp=None, price_sats=10, resource="weather", name="weather")
     settings = SimpleNamespace(routes=[route], mode="paywall", api_key="sgr_test_only", core_base_url="http://core.test")
@@ -163,10 +166,15 @@ def test_6c_6_proxy_log_and_self_check_name_the_fix() -> None:
 
     line = self_check(settings, httpx.MockTransport(handler))
     assert seen == ["/v1/paywall/challenge"]
-    assert line.startswith("self-check failed: core http 502 error payee_fetch_failed")
-    assert "--replace-lightning-address" in line
+    assert line == (
+        "self-check failed: buyers get a 502 because the Lightning Address provider did not respond. "
+        "Check the address with its provider, or change it. "
+        'error=payee_fetch_failed fix="satsgate init --lightning-address NEW --replace-lightning-address"'
+    )
+    assert line.count("payee_fetch_failed") == 1
+    assert line.count("satsgate init --lightning-address NEW --replace-lightning-address") == 1
     ok = self_check(settings, httpx.MockTransport(lambda _r: httpx.Response(200, json={"ok": True})))
-    assert ok.startswith("self-check ok")
+    assert ok == "self-check ok: Satsgate answered route weather with an unpaid 402. Nothing was paid."
     free = SimpleNamespace(routes=[SimpleNamespace(mcp=None, price_sats=0, resource="x", name="x")], mode="paywall", api_key="k", core_base_url="http://core.test")
     assert self_check(free).startswith("self-check skipped")
 
