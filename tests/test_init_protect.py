@@ -106,7 +106,7 @@ def test_pr_1_1_paid_keeps_the_signature_and_the_route_name(scripted: ScriptedCo
 
 @pytest.mark.parametrize(
     "kwargs",
-    [{"sats": 0}, {"sats": True}, {"sats": "10"}, {"sats": 10_000_001}, {}, {"sats": 1, "access": "uses:0"},
+    [{"sats": 0}, {"sats": True}, {"sats": "10"}, {"sats": 10_000_001}, {"sats": 1, "access": "uses:0"},
      {"sats": 1, "access": "forever"}, {"sats": 1, "name": "bad name"}, {"sats": 1, "description": 5}],
 )
 def test_pr_1_2_paid_rejects_bad_prices_at_import(kwargs: dict) -> None:
@@ -128,7 +128,7 @@ def test_pr_1_3_paid_misuse_is_a_clear_error() -> None:
         pass
 
     with pytest.raises(TypeError, match=r"@paid\(sats=N\)"):
-        paid(endpoint)  # type: ignore[arg-type]
+        paid(10)  # type: ignore[arg-type]
     marked = paid(sats=1)(endpoint)
     with pytest.raises(ProtectError, match="twice"):
         paid(sats=2)(marked)
@@ -234,14 +234,15 @@ def test_pr_1_11_without_protect_a_paid_endpoint_is_a_500_and_never_runs() -> No
 
 
 def test_pr_1_12_paid_above_the_route_decorator_is_a_500_never_free(scripted: ScriptedCore, caplog) -> None:
+    # Since 0.18.0 protect() refuses to start (test_d1_misplaced_paid_stops_protect). A route
+    # added after protect() is still caught at its first request.
     app = FastAPI()
+    protect(app, transport=scripted)
 
     @paid(sats=21)
     @app.get("/wrong")
     def wrong() -> dict:
         return {"secret": "content"}
-
-    protect(app, transport=scripted)
     with caplog.at_level(logging.ERROR, logger="satsgate_proxy"), client(app) as http:
         response = http.get("/wrong")
     assert response.status_code == 500
@@ -791,7 +792,7 @@ def _paywall_of(app):
 def test_pr_5_1_satsgate_exports_protect_and_paid() -> None:
     assert satsgate.protect is protect
     assert satsgate.paid is paid
-    assert satsgate.__version__ == "0.5.3"
+    assert satsgate.__version__ == "0.5.4"
     assert satsgate.paid_tool is protect_module.paid_tool
     with pytest.raises(AttributeError):
         satsgate.nothing_here  # noqa: B018

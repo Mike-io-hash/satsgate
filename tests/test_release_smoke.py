@@ -51,8 +51,8 @@ def test_smoke_install_never_uses_testpypi_as_an_index(tmp_path: Path) -> None:
                 assert "--no-deps" in cmd
         if dist == "satsgate" and mode == "tag":
             joined = " ".join(planned[0])
-            assert "satsgate-sdk==0.10.3" in joined
-            assert "satsgate-proxy==0.17.3" in joined
+            assert "satsgate-sdk==0.11.0" in joined
+            assert "satsgate-proxy==0.18.0" in joined
 
 
 def _project(path: Path, name: str, version: str, deps: list[str]) -> None:
@@ -87,10 +87,10 @@ def test_tag_mode_installs_satsgate_third_party_deps(tmp_path: Path) -> None:
         assert not any(str(arg).endswith(".whl") for arg in owners[0])
     pins = planned[0]
     assert pins[:3] == ["install", "--index-url", smoke.INDEX]
-    assert "satsgate-sdk==0.10.3" in pins
-    assert "satsgate-proxy==0.17.3" in pins
+    assert "satsgate-sdk==0.11.0" in pins
+    assert "satsgate-proxy==0.18.0" in pins
     for arg in pins[3:]:
-        assert arg in {"satsgate-sdk==0.10.3", "satsgate-proxy==0.17.3"}
+        assert arg in {"satsgate-sdk==0.11.0", "satsgate-proxy==0.18.0"}
 
 
 def test_tag_mode_without_third_party_deps_still_plans(tmp_path: Path) -> None:

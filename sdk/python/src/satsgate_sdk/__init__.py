@@ -15,10 +15,24 @@ Python client for the satsgate API under model B.
   ``poll_paywall(..., buyer_ip=)`` send the end buyer's address. The server uses it
   for buyer limits only when the TCP peer is a trusted proxy. With a country list
   set, it is also screened, only to refuse (HTTP 451).
+- ``paywall_challenge(..., usdc="live", resource_url=...)`` adds USDC (x402) to the 402;
+  ``x402_verify`` before serving and ``x402_settle`` after a 2xx finish a USDC payment.
+- ``PriceList.load("satsgate-prices.json").lookup(method, path)`` reads the prices file
+  ``satsgate init`` writes, with the same rules as the proxy and ``protect``.
 """
 
-from .client import SatsgateClient, SatsgateError, create_account
+from .client import Challenge, SatsgateClient, SatsgateError, X402Result, create_account
+from .prices import Price, PriceList, PricesError
 
-__version__ = "0.10.3"
+__version__ = "0.11.0"
 
-__all__ = ["SatsgateClient", "SatsgateError", "create_account"]
+__all__ = [
+    "Challenge",
+    "Price",
+    "PriceList",
+    "PricesError",
+    "SatsgateClient",
+    "SatsgateError",
+    "X402Result",
+    "create_account",
+]

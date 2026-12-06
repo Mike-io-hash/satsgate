@@ -13,36 +13,60 @@ import uvicorn
 from satsgate_proxy import __version__
 from satsgate_proxy.app import build_app
 from satsgate_proxy.config import ConfigError, key_fingerprint, load_settings
-from satsgate_proxy.core_client import seller_fix
+from satsgate_proxy.core_client import fix_command, seller_line
+
+
+def _check_target(settings) -> tuple[object, int] | None:
+    """The first priced HTTP route, else the first priced MCP tool (or the MCP default price)."""
+    for route in settings.routes:
+        if getattr(route, "mcp", None) is None and int(getattr(route, "price_sats", 0) or 0) > 0:
+            return route, int(route.price_sats)
+    for route in settings.routes:
+        policy = getattr(route, "mcp", None)
+        if policy is None:
+            continue
+        for _name, entry in policy.tools:
+            if not entry.free and entry.price_sats > 0:
+                return route, int(entry.price_sats)
+        if not policy.default.free and policy.default.price_sats > 0:
+            return route, int(policy.default.price_sats)
+    return None
 
 
 def self_check(settings, transport=None) -> str:
-    """Ask the core for one unpaid challenge on the first priced HTTP route and return one log line.
+    """Ask the core for one unpaid challenge on the first priced route or tool and return one log line.
 
-    It never pays, never blocks startup, and never raises. MCP-only and receipt configs are skipped.
+    It never pays, never blocks startup, and never raises. Receipt configs are skipped.
     """
     import httpx
 
-    route = next(
-        (r for r in settings.routes if getattr(r, "mcp", None) is None and int(getattr(r, "price_sats", 0) or 0) > 0),
-        None,
-    )
-    if route is None or getattr(settings, "mode", "core") == "receipt" or not settings.api_key:
-        return "self-check skipped: no priced HTTP route"
+    target = _check_target(settings)
+    if target is None or getattr(settings, "mode", "core") == "receipt" or not settings.api_key:
+        return "self-check skipped: no priced route or tool."
+    route, price = target
     try:
         with httpx.Client(timeout=10.0, transport=transport) as http:
             response = http.post(
                 f"{settings.core_base_url.rstrip('/')}/v1/paywall/challenge",
                 headers={"X-Api-Key": settings.api_key},
-                json={"resource": route.resource, "amount_sats": int(route.price_sats)},
+                json={"resource": route.resource, "amount_sats": price},
             )
         body = response.json() if response.content else {}
     except Exception as exc:
-        return f"self-check: the core at {settings.core_base_url} did not answer ({exc.__class__.__name__}). Buyers get a 502 until it does"
+        return (
+            f"self-check failed: Satsgate at {settings.core_base_url} did not answer ({exc.__class__.__name__}). "
+            f"Buyers get a 502 until it does.{fix_command('core_unreachable')}"
+        )
     if response.status_code == 200:
-        return "self-check ok: the core made an unpaid 402 for route " + str(route.name) + ". Nothing was paid"
+        return f"self-check ok: Satsgate answered route {route.name} with an unpaid 402. Nothing was paid."
     error = body.get("error") if isinstance(body, dict) else None
-    return f"self-check failed: core http {response.status_code} error {error or 'unavailable'}{seller_fix(error)}"
+    code = error if isinstance(error, str) and error else None
+    return "self-check failed: " + seller_line(code, http=response.status_code)
+
+
+def log_self_check(log: logging.Logger, line: str) -> None:
+    """INFO when the check passed or had nothing to check, WARNING only when it failed."""
+    (log.warning if line.startswith("self-check failed") else log.info)(line)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -72,7 +96,7 @@ def main(argv: list[str] | None = None) -> None:
         len(settings.routes),
         names,
     )
-    threading.Thread(target=lambda: log.warning(self_check(settings)), daemon=True).start()
+    threading.Thread(target=lambda: log_self_check(log, self_check(settings)), daemon=True).start()
     uvicorn.run(build_app(settings), host=settings.host, port=settings.port, log_level="info")
 
 

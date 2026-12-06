@@ -1,14 +1,16 @@
 """Charge for endpoints of a Starlette or FastAPI app from inside the app.
 
-``@paid(sats=10)`` wraps one endpoint. ``@paid_tool(sats=10)`` prices one MCP tool.
-``protect(app)`` adds a middleware that gives those decorators what they need. A paid
+``protect(app, prices="satsgate-prices.json")`` prices the app's routes, or the tools of an
+MCP server, from one prices file. ``protect(app, sats=10)`` charges 10 sats on every route
+except the usual free paths. ``@paid(sats=10)`` wraps one endpoint and ``@paid_tool(sats=10)``
+prices one MCP tool. ``protect(app)`` adds a middleware that gives those decorators what they need. A paid
 endpoint answers 402 until the request carries a payment the Satsgate API accepts.
 Then the endpoint runs, and the payment is charged only after its response is 2xx.
 A priced ``tools/call`` is charged only after the tool result succeeds. The app's
 router picks the endpoint, so ``include_router``, mounts and prefixes need nothing special.
 
-Requests to endpoints without ``@paid``, and MCP messages that are not a priced
-``tools/call``, are not changed, not buffered, and cost no network call.
+Without a prices file, requests to endpoints without ``@paid``, and MCP messages that are
+not a priced ``tools/call``, are not changed, not buffered, and cost no network call.
 """
 
 from __future__ import annotations
@@ -24,9 +26,12 @@ import logging
 import os
 import re
 import secrets
+import sys
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any, TypeVar
 
 import httpx
@@ -35,6 +40,7 @@ from starlette.datastructures import State
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+from starlette.routing import Match
 
 from satsgate_proxy.app import Admitted, _Notice, _json, admit_payment, settle_payment
 from satsgate_proxy.config import (
@@ -49,6 +55,7 @@ from satsgate_proxy.config import (
     _description,
     _parse_access,
     _routes,
+    key_fingerprint,
     settings_from_mapping,
 )
 from satsgate_proxy.mcp_http import (
@@ -64,6 +71,7 @@ from satsgate_proxy.mcp_http import (
     strip_x402_payment,
     x402_meta_payment,
 )
+from satsgate_proxy.prices import DEFAULT_SATS, PriceList, PricesError
 
 log = logging.getLogger("satsgate_proxy")
 
@@ -71,6 +79,10 @@ API_KEY_ENV = "SATSGATE_API_KEY"
 API_URL_ENV = "SATSGATE_API_URL"
 PUBLIC_URL_ENV = "SATSGATE_PUBLIC_URL"
 DEFAULT_API_URL = "https://api.satsgate.org"
+DEFAULT_CORE_TIMEOUT = 20.0
+# Read from ./.env when the environment does not have them. Nothing else in .env is read.
+_DOTENV_NAMES = (API_KEY_ENV, API_URL_ENV, PUBLIC_URL_ENV)
+_FILE_OWNER = "satsgate-prices"
 
 # Settings needs an origin. protect never calls it: the app serves its own endpoints.
 _UNUSED_ORIGIN = "http://satsgate-app.invalid"
@@ -133,16 +145,21 @@ def paid(
 ) -> Callable[[F], F]:
     """Put a price on one endpoint. ``protect(app)`` must be called on the app.
 
-    ``sats``: price of one unlock (1 to 10,000,000). ``access``: ``per_request``
+    ``sats``: price of one unlock (1 to 10,000,000, default 10). ``access``: ``per_request``
     (default), ``uses:N`` or ``pass:<seconds>``, as in the proxy config.
     ``description``: text on the invoice. ``name``: the name the buyer's token is
     bound to, ``route:<name>`` (default: the function name).
 
     Put ``@paid`` directly above the function, below ``@app.get(...)``. The other
-    order is caught at the first request and answered with a 500, never served free.
+    order stops ``protect(app)`` with an error, or, for a route added later, is answered
+    with a 500 at the first request. It is never served free.
     """
     if func is not None:
-        raise TypeError("use @paid(sats=N), with the price in sats")
+        if not inspect.isfunction(func):
+            raise TypeError("use @paid(sats=N), with the price in sats")
+        return paid()(func)  # type: ignore[return-value]
+    if sats is None:
+        sats = DEFAULT_SATS
     if isinstance(sats, bool) or not isinstance(sats, int) or not 1 <= sats <= MAX_PRICE_SATS:
         raise ProtectError(f"@paid sats must be an integer from 1 to {MAX_PRICE_SATS}")
     try:
@@ -279,7 +296,7 @@ def paid_tool(
 ) -> Callable[[F], F]:
     """Put a price on one MCP tool. ``protect`` must wrap the tool's HTTP app.
 
-    ``sats``: price of one successful call (1 to 10,000,000). ``access``: ``per_request``
+    ``sats``: price of one successful call (1 to 10,000,000, default 10). ``access``: ``per_request``
     (default), ``uses:N`` or ``pass:<seconds>``, as in the proxy config.
     ``description``: text on the invoice. ``name``: the name the buyer's token is
     bound to, ``route:<name>`` (default: the function name).
@@ -288,7 +305,11 @@ def paid_tool(
     with no active ``protect`` — including stdio — raises and does not run the function.
     """
     if func is not None:
-        raise TypeError("use @paid_tool(sats=N), with the price in sats")
+        if not inspect.isfunction(func):
+            raise TypeError("use @paid_tool(sats=N), with the price in sats")
+        return paid_tool()(func)  # type: ignore[return-value]
+    if sats is None:
+        sats = DEFAULT_SATS
     if isinstance(sats, bool) or not isinstance(sats, int) or not 1 <= sats <= MAX_PRICE_SATS:
         raise ProtectError(f"@paid_tool sats must be an integer from 1 to {MAX_PRICE_SATS}")
     try:
@@ -359,59 +380,225 @@ def _open_streamable(server: Any) -> Any:
     return opened
 
 
+def _host(url: str) -> str:
+    """The host (and port) of a Satsgate API URL, for the startup line."""
+    return urlsplit(url).netloc or url.rstrip("/")
+
+
+def _ready_message(settings: Settings, price_list: PriceList | None, *, source: str | None, sats: int | None, usdc: str) -> str:
+    """One readable INFO line: ready, what is priced, USDC, API host, key fingerprint."""
+    tail = f"USDC {usdc}. ({_host(settings.core_base_url)}, key fingerprint {key_fingerprint(settings.api_key)})"
+    if sats is not None:
+        if price_list is not None and price_list.kind == "mcp":
+            clause = f"every tool {sats} sats"
+        else:
+            clause = f"every route {sats} sats except the usual free paths"
+        return f"satsgate protect ready: {clause}. {tail}"
+    if price_list is not None:
+        return f"satsgate protect ready: {price_list.ready_clause(source)}. {tail}"
+    return f"satsgate protect ready: charging @paid routes and @paid_tool tools only. {tail}"
+
+
+def _start_error(message: str) -> ProtectError:
+    """A setup error that stops the app. The message already says what to do."""
+    if message.startswith("The app did not start:"):
+        return ProtectError(message)
+    return ProtectError(f"The app did not start: {message}")
+
+
 def protect(
     app: Any,
     *,
+    prices: str | os.PathLike[str] | dict[str, Any] | PriceList | None = None,
+    sats: int | None = None,
     enabled: bool = True,
-    usdc: str = "off",
+    usdc: str | None = None,
     public_url: str | None = None,
     api_url: str | None = None,
     trusted_proxies: str | list[str] | None = None,
     max_response_bytes: int = DEFAULT_RESPONSE_BYTES,
+    core_timeout: float = DEFAULT_CORE_TIMEOUT,
     transport: httpx.AsyncBaseTransport | None = None,
     mcp: Any = None,
 ) -> Any:
-    """Charge for the ``@paid`` endpoints and ``@paid_tool`` tools of an app. Returns the app.
+    """Charge for an app's routes or MCP tools. Returns the app.
 
-    Reads the restricted key from ``SATSGATE_API_KEY`` (``satsgate init`` writes it
-    to ``.env``) and raises here, before the app serves anything, when it is missing
-    or is not a restricted ``sgr_`` key. ``enabled=False`` serves paid endpoints and
-    priced tools for free, for local development only.
+    ``prices``: the prices file ``satsgate init`` writes (a path, a dict, or a ``PriceList``).
+    Free paths are checked first, then each listed path or tool, then ``default_sats`` for
+    the rest. A listed entry beats ``@paid``/``@paid_tool``; ``@paid`` beats the rest.
+    ``sats=N`` is the same without a file: every route (or tool) at N sats, except the
+    usual free paths. Without ``prices`` or ``sats``, only ``@paid`` endpoints and
+    ``@paid_tool`` tools are charged. "The rest" covers the app's own endpoints, not
+    mounted sub-apps: list a mounted path in the file to charge for it.
+
+    Reads the restricted key from ``SATSGATE_API_KEY``, then from ``./.env`` (which
+    ``satsgate init`` writes), and raises here, before the app serves anything, when it is
+    missing or is not a restricted ``sgr_`` key. ``enabled=False`` serves everything for
+    free, for local development only.
 
     Pass a FastMCP or MCPServer and this calls ``streamable_http_app()`` (or
     ``streamable_http()``). If that app is already built, pass it and ``mcp=server``.
-    ``usdc``: ``off`` (default), ``test`` (Base Sepolia) or ``live`` (Base). USDC needs
-    the app's public URL (``public_url`` or ``SATSGATE_PUBLIC_URL``). ``api_url``
-    defaults to ``SATSGATE_API_URL``, then the public Satsgate API. A paid response
-    is held in memory until it is charged: ``max_response_bytes`` caps it.
+    ``usdc``: ``off``, ``test`` (Base Sepolia) or ``live`` (Base); by default the prices
+    file's value, else ``off``. USDC needs the app's public URL (``public_url`` or
+    ``SATSGATE_PUBLIC_URL``). ``api_url`` defaults to ``SATSGATE_API_URL``, then the
+    public Satsgate API, and ``core_timeout`` is how long to wait for it, in seconds.
+    A paid response is held in memory until it is charged: ``max_response_bytes`` caps it.
     ``transport`` carries the calls to the Satsgate API (tests).
     """
     server = mcp
+    built_from_server = False
     if _is_mcp_server(app):
         server = app
         app = _open_streamable(server)
+        built_from_server = True
     if not _is_starlette(app):
         raise TypeError("protect() takes a Starlette or FastAPI app, or a FastMCP or MCPServer")
     if getattr(app, "middleware_stack", None) is not None:
         raise RuntimeError("call protect() before the app starts")
     if any(getattr(item, "cls", None) is _Paywall for item in app.user_middleware):
         raise ProtectError("protect() was already called on this app")
+    price_list = _price_list(prices, sats, mcp_only=built_from_server)
+    prices_source = os.fspath(prices) if isinstance(prices, (str, os.PathLike)) else None
+    if price_list is not None and price_list.kind == "mcp" and server is None:
+        raise _start_error(
+            'This prices file is for MCP tools ("kind": "mcp"). Pass the server: protect(mcp, prices=...)'
+        )
+    if price_list is not None and price_list.kind == "api" and built_from_server:
+        raise _start_error(
+            'This prices file is for HTTP routes ("kind": "api"). For MCP tools, write "kind": "mcp" '
+            "or run satsgate init again"
+        )
+    misplaced = _misplaced_paths(app.router.routes)
+    if misplaced:
+        raise _start_error(
+            f"@paid is above the route decorator on {misplaced[0]}. Put @paid directly above the function, "
+            "below @app.get(...)"
+        )
+    mode = usdc if usdc is not None else (price_list.usdc if price_list is not None else "off")
     settings: Settings | None = None
+    _visible_logs()
     if enabled:
         settings = _base_settings(
             public_url=public_url,
             api_url=api_url,
             trusted_proxies=trusted_proxies,
             max_response_bytes=max_response_bytes,
-            usdc=usdc,
+            usdc=mode,
+            core_timeout=core_timeout,
         )
+        log.info(_ready_message(settings, price_list, source=prices_source, sats=sats, usdc=mode))
+        if price_list is not None and price_list.kind == "api":
+            _log_overrides(app.router.routes, price_list)
     else:
         log.warning("satsgate protect is disabled: paid endpoints are served without payment")
     # Innermost: the app's own middleware (CORS, compression, logging) also wraps the 402.
     app.user_middleware.append(
-        Middleware(_Paywall, settings=settings, usdc=usdc, transport=transport, mcp_server=server)
+        Middleware(
+            _Paywall,
+            settings=settings,
+            usdc=mode,
+            transport=transport,
+            mcp_server=server,
+            prices=price_list,
+            router=app.router,
+        )
     )
     return app
+
+
+def _price_list(prices: object, sats: object, *, mcp_only: bool) -> PriceList | None:
+    if prices is not None and sats is not None:
+        raise _start_error("pass prices= or sats=, not both")
+    try:
+        if sats is not None:
+            if isinstance(sats, bool) or not isinstance(sats, int) or not 1 <= sats <= MAX_PRICE_SATS:
+                raise _start_error(f"sats must be an integer from 1 to {MAX_PRICE_SATS}")
+            return PriceList.flat(sats, kind="mcp" if mcp_only else "api")
+        if prices is None or isinstance(prices, PriceList):
+            return prices
+        if isinstance(prices, dict):
+            return PriceList.from_dict(prices)
+        if isinstance(prices, (str, os.PathLike)):
+            return PriceList.load(prices)
+    except PricesError as exc:
+        raise _start_error(str(exc)) from exc
+    raise _start_error("prices= takes the path of satsgate-prices.json, a dict, or a PriceList")
+
+
+def _visible_logs() -> None:
+    """Show this package's INFO lines when the app has not set up logging, as uvicorn does for its own."""
+    if log.handlers or logging.getLogger().handlers:
+        return
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    log.propagate = False
+
+
+def _walk_routes(routes: Any, depth: int = 0):
+    if depth > 8:
+        return
+    for route in list(routes or ()):
+        yield route
+        children = getattr(route, "routes", None)
+        if isinstance(children, list):
+            yield from _walk_routes(children, depth + 1)
+
+
+def _misplaced_paths(routes: Any) -> list[str]:
+    return [str(getattr(route, "path", "?")) for route in _walk_routes(routes) if _misplaced(getattr(route, "endpoint", None))]
+
+
+def _log_overrides(routes: Any, price_list: PriceList) -> None:
+    for route in _walk_routes(routes):
+        endpoint = getattr(route, "endpoint", None)
+        spec = getattr(endpoint, _MARK, None)
+        path = getattr(route, "path", None)
+        if not isinstance(spec, PaidSpec) or not isinstance(path, str):
+            continue
+        methods = sorted(getattr(route, "methods", None) or {"GET"})
+        method = next((item for item in methods if item != "HEAD"), "GET")
+        if price_list.is_free(path):
+            log.info(
+                "satsgate protect: %s is free in the prices file; that replaces @paid(sats=%s) on %s",
+                path,
+                spec.sats,
+                spec.name,
+            )
+            continue
+        price = price_list.lookup(method, path)
+        if price is not None and price.explicit:
+            log.info(
+                "satsgate protect: %s is %s sats in the prices file; that replaces @paid(sats=%s) on %s",
+                path,
+                price.sats,
+                spec.sats,
+                spec.name,
+            )
+
+
+def _dotenv() -> dict[str, str]:
+    """``SATSGATE_*`` values from ``./.env``, when the process environment lacks them."""
+    path = Path.cwd() / ".env"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return {}
+    found: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        name, sep, value = line.partition("=")
+        name = name.strip()
+        if not sep or name not in _DOTENV_NAMES or name in found:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        found[name] = value
+    return found
 
 
 def _base_settings(
@@ -421,18 +608,31 @@ def _base_settings(
     trusted_proxies: str | list[str] | None,
     max_response_bytes: int,
     usdc: str,
+    core_timeout: float = DEFAULT_CORE_TIMEOUT,
 ) -> Settings:
-    key = (os.environ.get(API_KEY_ENV) or "").strip()
+    environ = {name: (os.environ.get(name) or "").strip() for name in _DOTENV_NAMES}
+    if not environ[API_KEY_ENV]:
+        used: list[str] = []
+        for name, value in _dotenv().items():
+            if not environ[name] and value.strip():
+                environ[name] = value.strip()
+                used.append(name)
+        if environ[API_KEY_ENV]:
+            log.info("satsgate protect: using %s from ./.env", ", ".join(sorted(used)))
+    key = environ[API_KEY_ENV]
     if not key:
-        raise ProtectError(
-            f"{API_KEY_ENV} is not set. It is the restricted sgr_ key that satsgate init writes to .env. "
-            "Set it in the app's environment, or pass enabled=False for local development."
+        raise _start_error(
+            f"{API_KEY_ENV} is not set and ./.env does not have it. It is the restricted sgr_ key that "
+            "satsgate init writes to .env. Run the app from that folder, set it in the app's environment, "
+            "or pass enabled=False for local development."
         )
     if not key.startswith("sgr_") or len(key) < 12:
-        raise ProtectError(f"{API_KEY_ENV} must be a restricted sgr_ key. Never give the app the account key.")
+        raise _start_error(f"{API_KEY_ENV} must be a restricted sgr_ key. Never give the app the account key.")
     if usdc not in _USDC:
         raise ProtectError("usdc must be off, test, or live")
-    public = (public_url or os.environ.get(PUBLIC_URL_ENV) or "").strip()
+    if isinstance(core_timeout, bool) or not isinstance(core_timeout, (int, float)) or not 0.1 <= core_timeout <= 120:
+        raise ProtectError("core_timeout must be a number of seconds from 0.1 to 120")
+    public = (public_url or environ[PUBLIC_URL_ENV]).strip()
     if usdc != "off" and not public:
         raise ProtectError(f"USDC needs the public URL of the app. Pass public_url= or set {PUBLIC_URL_ENV}.")
     server: dict[str, object] = {}
@@ -442,8 +642,9 @@ def _base_settings(
         server["trusted_proxies"] = trusted_proxies
     data: dict[str, object] = {
         "core": {
-            "base_url": (api_url or os.environ.get(API_URL_ENV) or DEFAULT_API_URL).strip(),
+            "base_url": (api_url or environ[API_URL_ENV] or DEFAULT_API_URL).strip(),
             "api_key_env": API_KEY_ENV,
+            "timeout_seconds": float(core_timeout),
         },
         "upstream": {"base_url": _UNUSED_ORIGIN},
         "origin": {"secret_env": _UNUSED_SECRET_ENV},
@@ -451,10 +652,10 @@ def _base_settings(
         "limits": {"max_response_bytes": max_response_bytes},
         "routes": [_route_mapping(PaidSpec(1, "per_request", None, "satsgate-protect"), usdc)],
     }
-    # The key comes from the environment above. The unused origin secret never leaves memory.
-    environ = {API_KEY_ENV: key, _UNUSED_SECRET_ENV: secrets.token_hex(32)}
+    # The key comes from the environment or ./.env above. The unused origin secret never leaves memory.
+    secret_env = {API_KEY_ENV: key, _UNUSED_SECRET_ENV: secrets.token_hex(32)}
     try:
-        settings = settings_from_mapping(data, environ=environ)
+        settings = settings_from_mapping(data, environ=secret_env)
     except ConfigError as exc:
         raise ProtectError(str(exc)) from exc
     return dataclasses.replace(settings, routes=())
@@ -513,11 +714,16 @@ class _Paywall:
         usdc: str,
         transport: httpx.AsyncBaseTransport | None,
         mcp_server: Any = None,
+        prices: PriceList | None = None,
+        router: Any = None,
     ) -> None:
         self.app = app
         self.settings = settings
         self.usdc = usdc
         self.transport = transport
+        self.prices = prices if prices is not None and prices.kind == "api" else None
+        self.tool_prices = prices if prices is not None and prices.kind == "mcp" else None
+        self.router = router
         self._engines: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _Engine] = weakref.WeakKeyDictionary()
         self._routes: dict[PaidSpec, Route] = {}
         self._owners: dict[str, tuple[Any, ...]] = {}
@@ -548,7 +754,7 @@ class _Paywall:
         known = self._owners.setdefault(spec.name, owner)
         if known != owner:
             log.error(
-                "two @paid endpoints are named %r (%s and %s). Pass name= to @paid on one of them.",
+                "two prices are named %r (%s and %s). Pass name= to @paid on one of them.",
                 spec.name,
                 ".".join(known),
                 ".".join(owner),
@@ -622,10 +828,29 @@ class _Paywall:
             self._bound[tool_name] = spec
             if tool_name != spec.name:
                 self._bound.setdefault(spec.name, spec)
+        if self.tool_prices is not None:
+            for tool_name, spec in self._bound.items():
+                if tool_name in self.tool_prices.free:
+                    log.info(
+                        "satsgate protect: tool %s is free in the prices file; that replaces @paid_tool(sats=%s)",
+                        tool_name,
+                        spec.sats,
+                    )
+                    continue
+                price = self.tool_prices.lookup_tool(tool_name)
+                if price is not None and price.explicit and price.sats != spec.sats:
+                    log.info(
+                        "satsgate protect: tool %s is %s sats in the prices file; that replaces @paid_tool(sats=%s)",
+                        tool_name,
+                        price.sats,
+                        spec.sats,
+                    )
 
     def _tool_route(self, spec: PaidSpec) -> Route:
         route = self._routes.get(spec)
         if route is None:
+            # Any tool name can reach "the rest" of a prices file: cache only the names this app knows.
+            keep = spec.name in self._bound or spec.name in _TOOLS
             access = _parse_access(spec.access)
             x402_on = self.usdc != "off"
             route = Route(
@@ -640,12 +865,41 @@ class _Paywall:
                 x402=x402_on,
                 x402_mode=self.usdc if x402_on else "",
             )
-            self._routes[spec] = route
+            if keep:
+                self._routes[spec] = route
         return route
 
-    def _policy(self) -> McpPolicy:
+    def _tool_spec(self, name: str) -> PaidSpec | None:
+        """The price of one tool: a listed entry in the prices file, then @paid_tool, then the file's rest."""
+        bound = self._bound.get(name)
+        prices = self.tool_prices
+        if prices is None:
+            return bound
+        if name in prices.free:
+            return None
+        price = prices.lookup_tool(name)
+        if price is None or (bound is not None and not price.explicit):
+            return bound
+        if bound is not None:
+            return dataclasses.replace(bound, sats=price.sats)
+        return PaidSpec(sats=price.sats, access="per_request", description=None, name=price.name)
+
+    def _decorated_free(self, name: str) -> PaidSpec | None:
+        """A @paid_tool tool that the prices file lists as free."""
+        if self.tool_prices is None or name not in self.tool_prices.free:
+            return None
+        bound = self._bound.get(name)
+        if bound is not None:
+            return bound
+        reg = _TOOLS.get(name)
+        return reg.spec if reg is not None and not reg.conflict else None
+
+    def _policy(self, names: tuple[str, ...] | list[str] = ()) -> McpPolicy:
         items: list[tuple[str, ToolPrice]] = []
-        for name, spec in self._bound.items():
+        specs = {name: self._tool_spec(name) for name in [*self._bound, *names]}
+        for name, spec in specs.items():
+            if spec is None:
+                continue
             reg = _TOOLS.get(spec.name)
             if reg is not None and reg.conflict:
                 continue
@@ -668,6 +922,11 @@ class _Paywall:
         bound = self._bound.get(name)
         if reg is not None and reg.conflict:
             return "conflict"
+        if self.tool_prices is not None:
+            if name in self.tool_prices.free:
+                return "free"
+            if self.tool_prices.lookup_tool(name) is not None and bound is None and reg is None:
+                return "paid"
         if bound is not None:
             bound_reg = _TOOLS.get(bound.name)
             if bound_reg is not None and bound_reg.conflict:
@@ -678,6 +937,8 @@ class _Paywall:
         return "free"
 
     def _claim_tool(self, spec: PaidSpec) -> Response | None:
+        if spec.name not in self._bound and spec.name not in _TOOLS:
+            return None  # priced by the file's rest: no decorator can share its name
         reg = _TOOLS.get(spec.name)
         origin: Any = reg.origin if reg is not None else spec.name
         owner = ("tool", origin)
@@ -694,7 +955,51 @@ class _Paywall:
             if handled:
                 return
             receive = replay
+        if self.prices is not None:
+            refused = await self._admit_by_file(ticket, scope)
+            if refused is not None:
+                await _send_response(refused, scope, send)
+                return
         await self._http_route(ticket, scope, receive, send)
+
+    async def _admit_by_file(self, ticket: _Ticket, scope: dict[str, Any]) -> Response | None:
+        """Apply the prices file before the endpoint runs. A listed path beats ``@paid``; ``@paid`` beats the rest.
+
+        A request the app answers 404 or 405 gets no 402, so unknown paths cost no API call.
+        """
+        assert self.prices is not None
+        method = str(scope.get("method", "GET"))
+        path = str(scope.get("path", "/"))
+        if self.prices.is_free(path):
+            ticket.entered = True  # a free path stays free, even with @paid
+            return None
+        price = self.prices.lookup(method, path)
+        if price is None:
+            return None
+        matched, endpoint = self._resolve(scope)
+        if not matched:
+            return None
+        if not price.explicit and (endpoint is None or getattr(endpoint, _GATED, False)):
+            return None  # a mounted app or an ASGI endpoint is not "the rest"; @paid sets its own price
+        ticket.entered = True
+        if self.settings is None:
+            return None
+        spec = PaidSpec(sats=price.sats, access="per_request", description=None, name=price.name)
+        return await self.admit(ticket, spec, (_FILE_OWNER, price.name))
+
+    def _resolve(self, scope: dict[str, Any]) -> tuple[bool, Any]:
+        """Whether a route of the app takes this request, and its function endpoint (None for a mount)."""
+        for route in list(getattr(self.router, "routes", None) or ()):
+            try:
+                match, _child = route.matches(scope)
+            except Exception:
+                return False, None
+            if match == Match.FULL:
+                endpoint = getattr(route, "endpoint", None)
+                if inspect.isfunction(endpoint) or inspect.ismethod(endpoint):
+                    return True, endpoint
+                return True, None
+        return False, None
 
     async def _mcp(
         self,
@@ -709,6 +1014,11 @@ class _Paywall:
             return False
         kind = decision[0]
         if kind == "pass":
+            return False
+        if kind == "free_tool":
+            # The prices file lists this @paid_tool tool as free: let its wrapper run it.
+            ticket.tool_name = decision[1].name
+            scope[_SCOPE_TICKET] = ticket
             return False
         if kind == "misconfigured":
             await _send_response(_json(500, "paywall_misconfigured"), scope, send)
@@ -785,12 +1095,16 @@ class _Paywall:
             if not names or all(self._tool_status(name) == "free" for name in names):
                 return None
         names = _call_names(inspected)
+        if len(names) == 1 and not inspected.batch:
+            free_spec = self._decorated_free(names[0])
+            if free_spec is not None:
+                return ("free_tool", free_spec)
         for name in names:
             if self._tool_status(name) in {"conflict", "unbound"}:
                 log.error("priced tool %r is not configured on this app. Nothing is served free.", name)
                 return ("misconfigured",)
         try:
-            outcome = classify(inspected, self._policy(), "tool")
+            outcome = classify(inspected, self._policy(names), "tool")
         except Exception:
             if any(self._tool_status(name) != "free" for name in names):
                 log.error("priced tool call could not be classified. Nothing is served free.")
@@ -800,7 +1114,7 @@ class _Paywall:
             return ("reject", outcome)
         if isinstance(outcome, FreeForward) or not isinstance(outcome, PaidCall):
             return None
-        spec = self._bound.get(outcome.tool_name)
+        spec = self._tool_spec(outcome.tool_name)
         if spec is None:
             return ("misconfigured",)
         forward = body

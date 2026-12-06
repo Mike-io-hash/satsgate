@@ -11,9 +11,9 @@ from satsgate.__main__ import build_parser, run, version_line
 
 def test_init_version_line_names_the_three_packages() -> None:
     text = version_line()
-    assert text.startswith("satsgate 0.5.3\n")
-    assert "satsgate-sdk 0.10.3\n" in text
-    assert text.endswith("satsgate-proxy 0.17.3\n")
+    assert text.startswith("satsgate 0.5.4\n")
+    assert "satsgate-sdk 0.11.0\n" in text
+    assert text.endswith("satsgate-proxy 0.18.0\n")
     stdout = io.StringIO()
     previous = sys.stdout
     sys.stdout = stdout

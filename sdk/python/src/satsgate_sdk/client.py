@@ -41,6 +41,36 @@ class Challenge:
     settled_at: int | None = None
     reused: bool = False
     buyer_ip_accepted: bool = False
+    payment_required: str | None = None
+    x402: dict | None = None
+
+    def headers(self) -> dict[str, str]:
+        """The headers of the 402 to send the buyer: Lightning, and USDC when it was asked for."""
+        out = {"WWW-Authenticate": self.www_authenticate, "Cache-Control": "no-store"}
+        if self.payment_required:
+            out["PAYMENT-REQUIRED"] = self.payment_required
+        return out
+
+
+@dataclass(frozen=True)
+class X402Result:
+    """The answer to ``x402_verify`` or ``x402_settle``.
+
+    ``ok`` is True when the buyer may be served (verify) or the payment was settled (settle).
+    When ``ok`` is False, ``error`` says why (for example ``payment_invalid``): answer the
+    buyer with a new 402. ``headers()`` holds ``PAYMENT-RESPONSE`` for the 2xx after settle.
+    """
+
+    ok: bool
+    http_status: int
+    error: str | None = None
+    reason: str | None = None
+    amount_usd_atomic: int | None = None
+    nonce: str | None = None
+    payment_response: str | None = None
+
+    def headers(self) -> dict[str, str]:
+        return {"PAYMENT-RESPONSE": self.payment_response} if self.payment_response else {}
 
 
 @dataclass(frozen=True)
@@ -481,11 +511,23 @@ class SatsgateClient:
         max_uses: int | None = None,
         access_seconds: int | None = None,
         buyer_ip: str | None = None,
+        usdc: str | None = None,
+        resource_url: str | None = None,
     ) -> Challenge:
+        """Ask for one 402. With ``usdc="live"`` (Base) or ``"test"`` (Base Sepolia) and the
+        full ``resource_url`` the buyer called, the 402 offers USDC too: send ``headers()``."""
         body: dict[str, Any] = {
             "resource": resource,
             "amount_sats": int(amount_sats),
         }
+        if usdc is not None:
+            if usdc not in {"test", "live"}:
+                raise ValueError('usdc must be "test" or "live" (leave it out for Lightning only)')
+            if not resource_url or not str(resource_url).startswith(("https://", "http://")):
+                raise ValueError("usdc needs resource_url, the full URL the buyer called (https://...)")
+            body["x402"] = True
+            body["x402_mode"] = usdc
+            body["resource_url"] = str(resource_url)
         if memo is not None:
             body["memo"] = memo
         if ttl_seconds is not None:
@@ -528,7 +570,50 @@ class SatsgateClient:
             settled_at=_optional_int(data, "settled_at"),
             reused=bool(data.get("reused")),
             buyer_ip_accepted=bool(data.get("buyer_ip_accepted")),
+            payment_required=data.get("payment_required") if isinstance(data.get("payment_required"), str) else None,
+            x402=data.get("x402") if isinstance(data.get("x402"), dict) else None,
         )
+
+    def _x402(self, path: str, payment_signature: str, expected_resource: str, resource_url: str, buyer_ip: str | None) -> X402Result:
+        headers = {**self._headers(), "Content-Type": "application/json"}
+        if buyer_ip is not None:
+            headers["X-Satsgate-Buyer-Ip"] = str(buyer_ip)
+        r = self._http.post(
+            f"{self.base_url}{path}",
+            headers=headers,
+            json={"resource": expected_resource, "resource_url": resource_url, "payment_signature": payment_signature},
+        )
+        data = _json_body(r)
+        if r.status_code in {400, 402, 409} and isinstance(data.get("error"), str):
+            reason = data.get("reason")
+            return X402Result(
+                ok=False, http_status=r.status_code, error=data["error"], reason=reason if isinstance(reason, str) else None
+            )
+        data = self._ok_or_raise(r)
+        header = r.headers.get("payment-response")
+        encoded = header if header else data.get("payment_response")
+        amount = data.get("amount_usd_atomic")
+        nonce = data.get("nonce")
+        serve = data.get("serve") is True
+        return X402Result(
+            ok=serve if path.endswith("/verify") else bool(encoded),
+            http_status=r.status_code,
+            amount_usd_atomic=amount if isinstance(amount, int) and not isinstance(amount, bool) else None,
+            nonce=nonce if isinstance(nonce, str) else None,
+            payment_response=encoded.strip() if isinstance(encoded, str) and encoded.strip() else None,
+        )
+
+    def x402_verify(
+        self, *, payment_signature: str, expected_resource: str, resource_url: str, buyer_ip: str | None = None
+    ) -> X402Result:
+        """Check the buyer's ``PAYMENT-SIGNATURE`` header. No money moves. Serve only when ``ok``."""
+        return self._x402("/v1/paywall/x402/verify", payment_signature, expected_resource, resource_url, buyer_ip)
+
+    def x402_settle(
+        self, *, payment_signature: str, expected_resource: str, resource_url: str, buyer_ip: str | None = None
+    ) -> X402Result:
+        """Settle after your response was 2xx, never before. Add ``headers()`` to that response."""
+        return self._x402("/v1/paywall/x402/settle", payment_signature, expected_resource, resource_url, buyer_ip)
 
     def paywall_verify(
         self,
