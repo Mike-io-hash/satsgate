@@ -203,7 +203,7 @@ def test_d2b_gunicorn_worker_exits_3_and_prints_no_traceback(tmp_path: Path) -> 
             "-k",
             "uvicorn.workers.UvicornWorker",
             "--bind",
-            "127.0.0.1:8765",
+            "127.0.0.1:0",
             "main:app",
         ],
         cwd=tmp_path,
