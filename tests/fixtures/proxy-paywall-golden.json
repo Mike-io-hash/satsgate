@@ -89,7 +89,7 @@
       "headers": [
         [
           "allow",
-          "GET, POST"
+          "GET, HEAD, POST"
         ],
         [
           "content-length",

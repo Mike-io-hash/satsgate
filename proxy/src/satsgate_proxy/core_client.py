@@ -66,7 +66,7 @@ MERCHANT_ERRORS = frozenset(
 CHANGE_ADDRESS = "satsgate init --lightning-address NEW --replace-lightning-address"
 
 
-def seller_fix(error: str | None) -> str:
+def seller_fix(error: str | None, *, key_env: str = "SATSGATE_API_KEY", key_from_dotenv: bool = False) -> str:
     """What happened to buyers and what to do, in one sentence. No error code and no command.
 
     Those go in ``fix_command``, so a log line never repeats them. Buyers never see this.
@@ -85,7 +85,9 @@ def seller_fix(error: str | None) -> str:
     if code == "terms_not_accepted":
         return "buyers get a 502 until this account accepts the Satsgate terms"
     if code in {"invalid_api_key", "api_key_revoked"}:
-        return "buyers get a 502 because the restricted key in .env does not work. Mint a new one"
+        where = f"{key_env} (read from ./.env)" if key_from_dotenv else key_env
+        action = "Create a new one" if key_from_dotenv else f"Create a new one and set it in {key_env}"
+        return f"buyers get a 502 because the restricted key in {where} does not work. {action}"
     if code == "payee_evm_not_verified":
         return "USDC is on but this account has no verified USDC wallet, so buyers are offered Lightning only"
     if code == "payee_flagged":
@@ -104,8 +106,8 @@ _FIXES = {
     "payee_destination_rejected": CHANGE_ADDRESS,
     "invoice_rejected": CHANGE_ADDRESS,
     "terms_not_accepted": "satsgate status --accept-terms",
-    "invalid_api_key": "satsgate init",
-    "api_key_revoked": "satsgate init",
+    "invalid_api_key": "satsgate init --replace-api-key",
+    "api_key_revoked": "satsgate init --replace-api-key",
     "payee_evm_not_verified": "satsgate init --usdc",
     "core_unreachable": "check the Satsgate API URL and the network",
 }
@@ -122,9 +124,11 @@ def fix_command(error: str | None) -> str:
     return f' error={code} fix="{command}"'
 
 
-def seller_line(error: str | None, *, http: int | None = None) -> str:
+def seller_line(
+    error: str | None, *, http: int | None = None, key_env: str = "SATSGATE_API_KEY", key_from_dotenv: bool = False
+) -> str:
     """Human sentence, then ``error=`` and ``fix=`` when they apply. Starts lowercase (follow ``Satsgate: ``)."""
-    human = seller_fix(error)
+    human = seller_fix(error, key_env=key_env, key_from_dotenv=key_from_dotenv)
     if not human:
         human = f"buyers get a 502 (HTTP {http})" if http is not None else "buyers get a 502"
     tail = fix_command(error)
@@ -402,7 +406,15 @@ async def create_challenge(
             retry_after=_retry_after(response, body, settings.pending_retry_after),
         )
     if response.status_code != 200:
-        log.warning("Satsgate: %s", seller_line(error, http=response.status_code))
+        log.warning(
+            "Satsgate: %s",
+            seller_line(
+                error,
+                http=response.status_code,
+                key_env=settings.api_key_env,
+                key_from_dotenv=settings.key_from_dotenv,
+            ),
+        )
         return CoreResult(action="unavailable", error="paywall_unavailable")
 
     macaroon = body.get("macaroon")

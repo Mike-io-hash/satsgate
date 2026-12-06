@@ -100,7 +100,7 @@ def test_d1_prices_file_from_disk_and_paid_response_is_charged(caplog) -> None:
     core = ScriptedCore()
     with caplog.at_level(logging.INFO, logger="satsgate_proxy"):
         app = protect(_app(), prices="satsgate-prices.json", transport=core)
-    assert "satsgate protect ready: 2 routes priced by satsgate-prices.json, other routes 10 sats, 5 free." in caplog.text
+    assert "satsgate protect ready: 2 routes with their own price in satsgate-prices.json, every other route 10 sats, 5 free paths." in caplog.text
     assert "key fingerprint " in caplog.text and KEY not in caplog.text
     with client(app) as http:
         served = http.get("/weather", headers={"Authorization": "L402 bWFjYXJvb24:" + "ab" * 32})
@@ -183,7 +183,7 @@ def test_d1_no_api_call_at_startup_and_a_summary_line(caplog) -> None:
         with client(app):
             pass
     assert core.calls == []
-    assert "satsgate protect ready: 2 routes priced, other routes 10 sats, 5 free. USDC off. (127.0.0.1:9, key fingerprint " in caplog.text
+    assert "satsgate protect ready: 2 routes with their own price, every other route 10 sats, 5 free paths. USDC off. (127.0.0.1:9, key fingerprint " in caplog.text
     assert KEY not in caplog.text
     assert "key fingerprint " in caplog.text
 
@@ -206,11 +206,11 @@ def test_d1_usdc_comes_from_the_file_unless_passed(monkeypatch: pytest.MonkeyPat
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        ({"prices": FILE, "sats": 10}, "pass prices= or sats=, not both"),
-        ({"sats": 0}, "sats must be an integer from 1 to 10000000"),
+        ({"prices": FILE, "sats": 10}, "protect\\(\\) got both prices= and sats=. Pass only one of them"),
+        ({"sats": 0}, "sats must be a whole number from 1 to 10000000"),
         ({"prices": {"kind": "mcp"}}, 'This prices file is for MCP tools \\("kind": "mcp"\\)'),
         ({"prices": {"prices": {"/a": "ten"}}}, "the price of /a must be a whole number"),
-        ({"prices": "nope.json"}, "nope.json was not found. Run satsgate init"),
+        ({"prices": "nope.json"}, "nope.json was not found in the folder where the app starts"),
         ({"prices": 5}, "prices= takes the path of satsgate-prices.json"),
         ({"core_timeout": 0}, "core_timeout must be a number of seconds from 0.1 to 120"),
     ],
@@ -254,7 +254,7 @@ def test_d1_environment_beats_dotenv_and_missing_key_says_where(monkeypatch: pyt
     Path(".env").write_text(f"SATSGATE_API_KEY={KEY}\nSATSGATE_API_URL=http://other.example\n", encoding="utf-8")
     assert protect(_app(), sats=5).user_middleware[-1].kwargs["settings"].core_base_url == API
     Path(".env").write_text("NOTHING=1\n", encoding="utf-8")
-    with pytest.raises(ProtectError, match=r"SATSGATE_API_KEY is not set and ./.env does not have it"):
+    with pytest.raises(ProtectError, match=r"SATSGATE_API_KEY is not set, and ./.env does not have it"):
         protect(_app(), sats=5)
 
 
@@ -347,7 +347,7 @@ def test_d1_fix_command_and_seller_fix() -> None:
     assert fix_command("terms_not_accepted") == ' error=terms_not_accepted fix="satsgate status --accept-terms"'
     assert fix_command("payee_flagged") == ""  # no command: contact support, see SUPPORT.md
     assert fix_command("lnurl_timeout").startswith(' error=lnurl_timeout fix="satsgate init --lightning-address NEW')
-    assert fix_command("api_key_revoked") == ' error=api_key_revoked fix="satsgate init"'
+    assert fix_command("api_key_revoked") == ' error=api_key_revoked fix="satsgate init --replace-api-key"'
     assert fix_command("core_unreachable") == ' error=core_unreachable fix="check the Satsgate API URL and the network"'
     assert fix_command("something_else") == "" and fix_command(None) == ""
     assert "Lightning only" in seller_fix("payee_evm_not_verified")

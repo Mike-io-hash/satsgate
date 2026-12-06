@@ -87,7 +87,7 @@ def test_bad_files_say_what_to_fix(data, message: str) -> None:
 
 
 def test_missing_and_broken_files(tmp_path: Path) -> None:
-    with pytest.raises(sdk_prices.PricesError, match="was not found. Run satsgate init"):
+    with pytest.raises(sdk_prices.PricesError, match="was not found in the folder where the app starts. Check the file name"):
         sdk_prices.PriceList.load(tmp_path / "nope.json")
     broken = tmp_path / "broken.json"
     broken.write_text("{\n  'x': 1\n}", encoding="utf-8")

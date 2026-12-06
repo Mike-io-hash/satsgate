@@ -100,7 +100,19 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 
 class ProtectError(ConfigError):
-    """``protect`` or ``@paid`` cannot be set up safely. Messages never contain a key."""
+    """``protect`` or ``@paid`` cannot be set up safely. Messages never contain a key.
+
+    ``error`` is a stable code and ``fix`` the command or step that solves it, when there is one.
+    The message ends with ``error=<code> fix="<fix>"``, so one line is enough for a person or an agent.
+    """
+
+    def __init__(self, message: str, *, error: str | None = None, fix: str | None = None) -> None:
+        self.error = error
+        self.fix = fix
+        tail = ""
+        if error:
+            tail = f" error={error}" + (f' fix="{fix}"' if fix else "")
+        super().__init__(message.rstrip(".") + "." + tail if tail else message)
 
 
 @dataclass(frozen=True)
@@ -399,11 +411,15 @@ def _ready_message(settings: Settings, price_list: PriceList | None, *, source: 
     return f"satsgate protect ready: charging @paid routes and @paid_tool tools only. {tail}"
 
 
-def _start_error(message: str) -> ProtectError:
-    """A setup error that stops the app. The message already says what to do."""
-    if message.startswith("The app did not start:"):
-        return ProtectError(message)
-    return ProtectError(f"The app did not start: {message}")
+def _start_error(message: str, *, error: str, fix: str | None = None) -> ProtectError:
+    """A setup error that stops the app. The message says what happened and what to do."""
+    if not message.startswith("The app did not start:"):
+        message = f"The app did not start: {message}"
+    err = ProtectError(message, error=error, fix=fix)
+    # The traceback of an uncaught error is long; this line comes first and says what to do.
+    _visible_logs()
+    log.error("%s", err)
+    return err
 
 
 def protect(
@@ -461,18 +477,24 @@ def protect(
     prices_source = os.fspath(prices) if isinstance(prices, (str, os.PathLike)) else None
     if price_list is not None and price_list.kind == "mcp" and server is None:
         raise _start_error(
-            'This prices file is for MCP tools ("kind": "mcp"). Pass the server: protect(mcp, prices=...)'
+            'This prices file is for MCP tools ("kind": "mcp"). Pass the server: protect(mcp, prices=...)',
+            error="prices_kind_mismatch",
+            fix="protect(mcp, prices=...)",
         )
     if price_list is not None and price_list.kind == "api" and built_from_server:
         raise _start_error(
             'This prices file is for HTTP routes ("kind": "api"). For MCP tools, write "kind": "mcp" '
-            "or run satsgate init again"
+            "in the file",
+            error="prices_kind_mismatch",
+            fix='set "kind": "mcp" in the prices file',
         )
     misplaced = _misplaced_paths(app.router.routes)
     if misplaced:
         raise _start_error(
             f"@paid is above the route decorator on {misplaced[0]}. Put @paid directly above the function, "
-            "below @app.get(...)"
+            "below @app.get(...)",
+            error="misplaced_paid",
+            fix="swap the two decorators",
         )
     mode = usdc if usdc is not None else (price_list.usdc if price_list is not None else "off")
     settings: Settings | None = None
@@ -508,11 +530,19 @@ def protect(
 
 def _price_list(prices: object, sats: object, *, mcp_only: bool) -> PriceList | None:
     if prices is not None and sats is not None:
-        raise _start_error("pass prices= or sats=, not both")
+        raise _start_error(
+            "protect() got both prices= and sats=. Pass only one of them",
+            error="prices_and_sats",
+            fix="remove prices= or sats= from protect()",
+        )
     try:
         if sats is not None:
             if isinstance(sats, bool) or not isinstance(sats, int) or not 1 <= sats <= MAX_PRICE_SATS:
-                raise _start_error(f"sats must be an integer from 1 to {MAX_PRICE_SATS}")
+                raise _start_error(
+                    f"sats must be a whole number from 1 to {MAX_PRICE_SATS}",
+                    error="bad_sats",
+                    fix="pass sats=10, for example",
+                )
             return PriceList.flat(sats, kind="mcp" if mcp_only else "api")
         if prices is None or isinstance(prices, PriceList):
             return prices
@@ -521,16 +551,55 @@ def _price_list(prices: object, sats: object, *, mcp_only: bool) -> PriceList | 
         if isinstance(prices, (str, os.PathLike)):
             return PriceList.load(prices)
     except PricesError as exc:
-        raise _start_error(str(exc)) from exc
-    raise _start_error("prices= takes the path of satsgate-prices.json, a dict, or a PriceList")
+        text = str(exc)
+        if "was not found" in text:
+            raise _start_error(text, error="prices_file_not_found", fix="create satsgate-prices.json (format in the README), or fix the path in prices=") from None
+        raise _start_error(text, error="prices_file_invalid", fix="edit satsgate-prices.json, then start the app again") from None
+    raise _start_error(
+        "prices= takes the path of satsgate-prices.json, a dict, or a PriceList",
+        error="bad_prices_argument",
+        fix='protect(app, prices="satsgate-prices.json")',
+    )
+
+
+def _plain_console(handler: logging.Handler) -> bool:
+    """A console handler that prints only the message, with no level: what ``mcp`` sets up without ``rich``.
+
+    Anything else is the app's own choice and is left alone: a file, syslog or JSON handler, a custom
+    formatter, ``RichHandler``, or any format that shows the level.
+    """
+    if type(handler) is not logging.StreamHandler:
+        return False
+    if getattr(handler, "stream", None) not in (sys.stderr, sys.stdout, sys.__stderr__, sys.__stdout__):
+        return False
+    formatter = handler.formatter
+    if formatter is not None and type(formatter) is not logging.Formatter:
+        return False
+    fmt = getattr(formatter, "_fmt", None) or "%(message)s"
+    return "levelname" not in fmt and "levelno" not in fmt
+
+
+class _LevelPrefix(logging.Formatter):
+    """``INFO:     message`` and ``WARNING:  message``: the level and colon padded to 10, like uvicorn."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return f"{record.levelname + ':':<10}{record.getMessage()}"
 
 
 def _visible_logs() -> None:
-    """Show this package's INFO lines when the app has not set up logging, as uvicorn does for its own."""
-    if log.handlers or logging.getLogger().handlers:
+    """Print this package's lines as ``INFO:     message``, as uvicorn does for its own.
+
+    Only when the app has no logging yet, or when every root handler is a plain console handler that
+    prints the message alone (``mcp`` sets one up when ``rich`` is not installed), so a warning would
+    look like an INFO line. A handler on this logger, or any other root handler (one that shows the
+    level, a file, JSON, ``RichHandler``), means the app chose its logging: nothing is added.
+    """
+    if log.handlers:
+        return
+    if not all(_plain_console(handler) for handler in logging.getLogger().handlers):
         return
     handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
+    handler.setFormatter(_LevelPrefix())
     log.addHandler(handler)
     log.setLevel(logging.INFO)
     log.propagate = False
@@ -611,6 +680,7 @@ def _base_settings(
     core_timeout: float = DEFAULT_CORE_TIMEOUT,
 ) -> Settings:
     environ = {name: (os.environ.get(name) or "").strip() for name in _DOTENV_NAMES}
+    from_dotenv = False
     if not environ[API_KEY_ENV]:
         used: list[str] = []
         for name, value in _dotenv().items():
@@ -618,23 +688,39 @@ def _base_settings(
                 environ[name] = value.strip()
                 used.append(name)
         if environ[API_KEY_ENV]:
+            from_dotenv = API_KEY_ENV in used
             log.info("satsgate protect: using %s from ./.env", ", ".join(sorted(used)))
     key = environ[API_KEY_ENV]
     if not key:
         raise _start_error(
-            f"{API_KEY_ENV} is not set and ./.env does not have it. It is the restricted sgr_ key that "
-            "satsgate init writes to .env. Run the app from that folder, set it in the app's environment, "
-            "or pass enabled=False for local development."
+            f"{API_KEY_ENV} is not set, and ./.env does not have it. Run satsgate init in this folder to create the key "
+            "and start the app from here, or set it in the app's environment. "
+            "To run without charging while you develop, pass enabled=False",
+            error="missing_api_key",
+            fix="satsgate init",
         )
     if not key.startswith("sgr_") or len(key) < 12:
-        raise _start_error(f"{API_KEY_ENV} must be a restricted sgr_ key. Never give the app the account key.")
+        raise _start_error(
+            f"{API_KEY_ENV} is not a restricted key: it must start with sgr_. Use the key that satsgate init writes "
+            "to .env, and never put your account key in an app",
+            error="bad_api_key_format",
+            fix="satsgate init --replace-api-key",
+        )
     if usdc not in _USDC:
-        raise ProtectError("usdc must be off, test, or live")
+        raise _start_error('usdc must be "off", "test" or "live"', error="bad_usdc", fix='pass usdc="test", or leave usdc out')
     if isinstance(core_timeout, bool) or not isinstance(core_timeout, (int, float)) or not 0.1 <= core_timeout <= 120:
-        raise ProtectError("core_timeout must be a number of seconds from 0.1 to 120")
+        raise _start_error(
+            "core_timeout must be a number of seconds from 0.1 to 120",
+            error="bad_core_timeout",
+            fix="pass core_timeout=20, or leave it out",
+        )
     public = (public_url or environ[PUBLIC_URL_ENV]).strip()
     if usdc != "off" and not public:
-        raise ProtectError(f"USDC needs the public URL of the app. Pass public_url= or set {PUBLIC_URL_ENV}.")
+        raise _start_error(
+            f"USDC needs the public URL of your app, because buyers pay it. Pass public_url= or set {PUBLIC_URL_ENV}",
+            error="usdc_needs_public_url",
+            fix=f"set {PUBLIC_URL_ENV} in .env",
+        )
     server: dict[str, object] = {}
     if public:
         server["public_base"] = public
@@ -657,8 +743,8 @@ def _base_settings(
     try:
         settings = settings_from_mapping(data, environ=secret_env)
     except ConfigError as exc:
-        raise ProtectError(str(exc)) from exc
-    return dataclasses.replace(settings, routes=())
+        raise _start_error(str(exc), error="config_invalid", fix="correct the value this message names") from None
+    return dataclasses.replace(settings, routes=(), key_from_dotenv=from_dotenv)
 
 
 def _route_mapping(spec: PaidSpec, usdc: str) -> dict[str, object]:

@@ -61,7 +61,12 @@ def self_check(settings, transport=None) -> str:
         return f"self-check ok: Satsgate answered route {route.name} with an unpaid 402. Nothing was paid."
     error = body.get("error") if isinstance(body, dict) else None
     code = error if isinstance(error, str) and error else None
-    return "self-check failed: " + seller_line(code, http=response.status_code)
+    return "self-check failed: " + seller_line(
+        code,
+        http=response.status_code,
+        key_env=getattr(settings, "api_key_env", "SATSGATE_API_KEY"),
+        key_from_dotenv=getattr(settings, "key_from_dotenv", False),
+    )
 
 
 def log_self_check(log: logging.Logger, line: str) -> None:
