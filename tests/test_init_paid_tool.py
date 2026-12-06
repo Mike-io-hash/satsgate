@@ -167,7 +167,7 @@ def test_pt_account_key_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     app = _fake({})
     with pytest.raises(ProtectError) as caught:
         protect(app)
-    assert "must be a restricted sgr_ key. Never give the app the account key." in str(caught.value)
+    assert "is not a restricted key: it must start with sgr_. Use the key that satsgate init writes to .env, and never put your account key in an app." in str(caught.value)
     assert "sg_accountkeyvalue1234" not in str(caught.value)
     built = _server()
     if built is None:
@@ -175,7 +175,7 @@ def test_pt_account_key_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     server, _kind = built
     with pytest.raises(ProtectError) as caught:
         protect(server)
-    assert "must be a restricted sgr_ key. Never give the app the account key." in str(caught.value)
+    assert "is not a restricted key: it must start with sgr_. Use the key that satsgate init writes to .env, and never put your account key in an app." in str(caught.value)
     assert "sg_accountkeyvalue1234" not in str(caught.value)
 
 

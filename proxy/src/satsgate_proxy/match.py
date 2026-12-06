@@ -114,10 +114,14 @@ def match_request(
     path_hits: list[_Route] = []
     for route in routes:
         if route.pattern.fullmatch(path):
-            if method in route.methods:
+            # HEAD is a GET without the body: a route that serves GET serves and charges HEAD too.
+            if method in route.methods or (method == "HEAD" and "GET" in route.methods):
                 return RouteMatch(kind="route", route=route)
             path_hits.append(route)
     if path_hits:
-        allow = tuple(sorted({item for route in path_hits for item in route.methods}))
+        allowed = {item for route in path_hits for item in route.methods}
+        if "GET" in allowed:
+            allowed.add("HEAD")
+        allow = tuple(sorted(allowed))
         return RouteMatch(kind="method", allow=allow)
     return RouteMatch(kind="not_found")

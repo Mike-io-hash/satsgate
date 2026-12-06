@@ -19,7 +19,7 @@ from test_satsgate_proxy import PAYMENT, PREIMAGE, YAML, World, _client, _load, 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "proxy-paywall-golden.json"
 FROZEN_UNIX = 1_700_000_000
-FIXTURE_SHA256 = "583265a39ec276ac361e35957228e34c154f5964978409000649ebd69054c4b5"
+FIXTURE_SHA256 = "2c16b88724c79e7ac871cfe1a400f4e973b55d87e3939f1d1340bb9c1d63c4d8"
 
 GOLDEN_YAML = YAML.replace(
     "  pending_retry_after_seconds: 2\n",

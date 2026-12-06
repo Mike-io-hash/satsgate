@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - 2026-12-06
+
+`satsgate-sdk` 0.11.1 and `satsgate-proxy` 0.18.1 (PyPI and GHCR). `satsgate` 0.5.4, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. `satsgate` 0.5.4 already accepts both (`satsgate-sdk>=0.11.0,<0.12`, `satsgate-proxy>=0.18.0,<0.19`), so a fresh `pip install satsgate` or `uvx satsgate` gets them. If you already installed `satsgate` 0.5.4, run `pip install -U satsgate-proxy satsgate-sdk` (`pip install -U satsgate` does not upgrade dependencies that already fit). No new environment variable and no new dependency.
+
+### Fixed
+- `HEAD` on a priced route is charged like `GET`, in `protect`, in the proxy, and in `PriceList.lookup`. Before, `protect` on a Starlette app ran the handler of a priced route for free on `HEAD` (only the body was dropped), and the proxy answered 405. An unpaid `HEAD` now gets the same 402 headers as `GET`, and the handler does not run. `HEAD` on a free path, a 404, or a 405 still costs no call to the Satsgate API. The proxy's `Allow` header lists `HEAD` next to `GET`.
+- `satsgate-sdk`: `paywall_challenge(..., usdc=...)` with an account that has no verified USDC wallet no longer raises. It returns a Lightning-only `Challenge` (`usdc_offered=False`, and `notice` says what to run) and logs one warning per process with `error=payee_evm_not_verified fix="satsgate init --usdc"`, as `protect` and the proxy already did. For 60 seconds after that answer, challenges for that key skip USDC, so it costs one call per 402. A flagged account, a region refusal, or terms not accepted still raise.
+
+### Changed
+- `protect` startup errors start with one `ERROR:` log line that says what is wrong and what to do, and end with `error=<code> fix="<fix>"`. `ProtectError` is still raised (so `except ProtectError` keeps working), now without the chained second traceback, and has `.error` and `.fix`. The messages for a missing key, a key that is not `sgr_`, a missing or invalid prices file, and `prices=` with `sats=` say the next step.
+- The key error names where the key came from: `SATSGATE_API_KEY` (or the variable in `api_key_env`), plus `(read from ./.env)` when `protect` read it there. For `invalid_api_key` and `api_key_revoked` the fix is now `satsgate init --replace-api-key` (it was `satsgate init`, which stops on an existing key). A script that matched `fix="satsgate init"` for those two codes should match the code instead.
+- `satsgate-sdk`: `SatsgateError` has `.error` (the API error code) and `.fix` (the command, when there is one). For `invalid_api_key` and `api_key_revoked` the message is `the API key does not work. error=... fix="satsgate init --replace-api-key"`. `Challenge` has `usdc_offered` and `notice`. Existing fields and `status_code` are unchanged.
+- In an MCP server without `rich`, the `mcp` package prints log lines without their level, so a Satsgate warning looked like an info line. Satsgate lines now start with `INFO:` or `WARNING:`, like uvicorn's. Nothing is added when the app's logging already shows the level or writes to a file, JSON, or its own formatter.
+- The startup line reads `2 routes with their own price in satsgate-prices.json, every other route 10 sats, 5 free paths.` An unknown field in the prices file suggests the closest field name.
+
 ## [Package release] - 2026-12-05
 
 `satsgate-proxy` 0.18.0, `satsgate-sdk` 0.11.0, and `satsgate` 0.5.4. `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate-sdk` first, then `satsgate-proxy`, then `satsgate`: `satsgate` 0.5.4 only changes its pins to `satsgate-sdk>=0.11.0,<0.12` and `satsgate-proxy>=0.18.0,<0.19`. Until it is out, `satsgate` 0.5.3 keeps installing `satsgate-proxy` 0.17.3 and `satsgate-sdk` 0.10.3. Everything that worked with 0.17.3 works the same: the new arguments are optional.
