@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from satsgate_proxy.config import Route, Settings
+from satsgate_proxy.config import Route, Settings, key_fingerprint
 
 log = logging.getLogger("satsgate_proxy")
 
@@ -150,6 +150,34 @@ def _log_usdc_fallback() -> None:
         return
     _usdc_fallback_logged = True
     log.warning("Satsgate: %s", seller_line("payee_evm_not_verified"))
+
+
+# The same seller problem is not logged again for this long. A bad key or a Lightning Address that does
+# not answer fails every buyer request, so one line per buyer would bury the log and the fix in it.
+QUIET_SECONDS = 300.0
+_QUIET_MAX = 256
+# (key fingerprint, error code) -> [quiet until (monotonic), repeats left out of the log]
+_quiet: dict[tuple[str, str], list[float | int]] = {}
+
+
+def _log_seller_problem(api_key: str, code: str, text: str) -> None:
+    """WARNING for a seller problem: the first time at once, then once every ``QUIET_SECONDS`` with a count."""
+    now = time.monotonic()
+    key = (key_fingerprint(api_key), code)
+    state = _quiet.get(key)
+    if state is not None and now < state[0]:
+        state[1] += 1
+        return
+    repeats = int(state[1]) if state is not None else 0
+    if len(_quiet) >= _QUIET_MAX:
+        for stale in [item for item, value in _quiet.items() if now >= value[0]]:
+            del _quiet[stale]
+        if len(_quiet) >= _QUIET_MAX:
+            _quiet.clear()
+    _quiet[key] = [now + QUIET_SECONDS, 0]
+    if repeats:
+        text += f" ({repeats} more in the last {int(QUIET_SECONDS // 60)} minutes)"
+    log.warning("%s", text)
 
 
 SPENT_NOTE = (
@@ -380,18 +408,18 @@ async def create_challenge(
             body = _json_body(response)
             error = _error_code(body)
     except httpx.TimeoutException:
-        log.warning(
-            "Satsgate at %s did not answer in time (%ss). Buyers get a 502.%s",
-            settings.core_base_url,
-            settings.core_timeout,
-            fix_command("core_unreachable"),
+        _log_seller_problem(
+            settings.api_key,
+            "core_timeout",
+            f"Satsgate at {settings.core_base_url} did not answer in time ({settings.core_timeout}s). "
+            f"Buyers get a 502.{fix_command('core_unreachable')}",
         )
         return CoreResult(action="unavailable", error="paywall_unavailable")
     except httpx.HTTPError:
-        log.warning(
-            "Satsgate at %s did not answer. Buyers get a 502.%s",
-            settings.core_base_url,
-            fix_command("core_unreachable"),
+        _log_seller_problem(
+            settings.api_key,
+            "core_unreachable",
+            f"Satsgate at {settings.core_base_url} did not answer. Buyers get a 502.{fix_command('core_unreachable')}",
         )
         return CoreResult(action="unavailable", error="paywall_unavailable")
 
@@ -406,9 +434,11 @@ async def create_challenge(
             retry_after=_retry_after(response, body, settings.pending_retry_after),
         )
     if response.status_code != 200:
-        log.warning(
-            "Satsgate: %s",
-            seller_line(
+        _log_seller_problem(
+            settings.api_key,
+            error or f"http_{response.status_code}",
+            "Satsgate: "
+            + seller_line(
                 error,
                 http=response.status_code,
                 key_env=settings.api_key_env,

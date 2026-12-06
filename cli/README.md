@@ -163,11 +163,13 @@ Lightning has no test network. A paid Lightning request moves real sats to the m
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-`satsgate` 0.5.4. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.18.1`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
+`satsgate` 0.6.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.18.2`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
 
 ## Inside a Python app
 
-A FastAPI or Starlette app can skip the proxy: put `@paid(sats=10)` under the route decorator of each priced route, and add `app = protect(app)`. An MCP tool (`MCPServer` in `mcp` 2.x, `FastMCP` in `mcp` 1.x) uses `@paid_tool(sats=10)` and `protect(mcp.streamable_http_app())`. Both come from `satsgate`. `protect` reads `SATSGATE_API_KEY` from the environment: start the app with `.env` loaded, for example `uvicorn app:app --env-file .env`. See [Charge from inside a Python app](https://github.com/Mike-io-hash/satsgate/blob/main/proxy/README.md#charge-from-inside-a-python-app).
+A FastAPI or Starlette app can skip the proxy: put `@paid(sats=10)` under the route decorator of each priced route, and add `app = protect(app)`. An MCP tool (`MCPServer` in `mcp` 2.x, `FastMCP` in `mcp` 1.x) uses `@paid_tool(sats=10)` and `protect(mcp.streamable_http_app())`. Both come from `satsgate`. `protect` reads `SATSGATE_API_KEY` from the environment or from `./.env`: start the app from this folder, for example `uvicorn app:app`. See [Charge from inside a Python app](https://github.com/Mike-io-hash/satsgate/blob/main/proxy/README.md#charge-from-inside-a-python-app).
+
+`satsgate init` asks how you will charge when you run it yourself in a new folder. `--mode proxy` (the default) writes the proxy config. `--mode protect` or `--mode sdk` writes `satsgate-prices.json` and ends with one block to paste and, for protect, one command to run (`uvicorn main:app` or `uvicorn server:app`). `--prices-out` chooses another prices file. An agent passes `--mode` and `--json` and is not asked.
 
 ## Contributors' note
 

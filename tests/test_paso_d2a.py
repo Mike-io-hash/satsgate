@@ -178,7 +178,8 @@ def test_d2a_misplaced_paid_has_code_and_fix() -> None:
     assert "@paid is above the route decorator on /wrong." in str(caught.value)
 
 
-def test_d2a_uncaught_startup_error_prints_the_error_line_first_and_one_traceback(tmp_path: Path) -> None:
+def test_d2a_uncaught_startup_error_prints_the_error_line_and_no_traceback(tmp_path: Path) -> None:
+    # D2a printed this line and then one traceback. D2b ends the import after the line (see test_paso_d2b_logs).
     (tmp_path / "main.py").write_text(
         "from fastapi import FastAPI\nfrom satsgate_proxy.protect import protect\napp = protect(FastAPI(), sats=10)\n",
         encoding="utf-8",
@@ -188,13 +189,12 @@ def test_d2a_uncaught_startup_error_prints_the_error_line_first_and_one_tracebac
     done = subprocess.run(
         [sys.executable, "-c", "import main"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60
     )
-    assert done.returncode == 1
+    assert done.returncode == 3
     lines = done.stderr.splitlines()
     assert lines[0].startswith("ERROR:    The app did not start: SATSGATE_API_KEY is not set")
     assert lines[0].endswith('error=missing_api_key fix="satsgate init"')
-    assert lines[1] == "Traceback (most recent call last):"
-    assert done.stderr.count("Traceback (most recent call last):") == 1
-    assert "During handling of the above exception" not in done.stderr
+    assert "Traceback" not in done.stderr
+    assert "direct cause" not in done.stderr
     assert "direct cause" not in done.stderr
 
 

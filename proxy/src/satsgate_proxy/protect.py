@@ -27,6 +27,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -411,15 +412,77 @@ def _ready_message(settings: Settings, price_list: PriceList | None, *, source: 
     return f"satsgate protect ready: charging @paid routes and @paid_tool tools only. {tail}"
 
 
+START_FAILURE_EXIT_CODE = 3
+
+
+class _StartExit(ProtectError, SystemExit):
+    """A ``ProtectError`` that also ends the process when nothing catches it.
+
+    ``except ProtectError``, ``except ValueError`` and ``except Exception`` still catch it, exactly as before.
+    Uncaught while the app is being imported (``uvicorn main:app``, ``python main.py``), Python exits with
+    status 3 (the code uvicorn and gunicorn use for a failed boot) and prints the one-line message, not the
+    50-line traceback of the server's import machinery.
+    """
+
+
+def _can_exit() -> bool:
+    """Only when the error would otherwise end a plain script or server import in the main thread.
+
+    Not in an interactive session (it would close the REPL) and not in another thread (the exit would be
+    swallowed there). A running event loop is fine: ``uvicorn --reload`` and ``--workers`` import the app
+    inside one.
+    """
+    if hasattr(sys, "ps1") or sys.flags.interactive:
+        return False
+    return threading.current_thread() is threading.main_thread()
+
+
+def _stock_rich(handler: logging.Handler) -> bool:
+    """The ``RichHandler`` that ``mcp`` installs on stderr. A subclass is the app's own and does not count."""
+    cls = type(handler)
+    if cls.__name__ != "RichHandler" or cls.__module__ != "rich.logging":
+        return False
+    return getattr(getattr(handler, "console", None), "file", None) in (sys.stderr, sys.__stderr__)
+
+
+def _shows_errors() -> bool:
+    """True when an ERROR line of this package reaches a console, so the exit needs no message of its own."""
+    logger: logging.Logger | None = log
+    while logger is not None:
+        if logger.disabled:
+            return False
+        for handler in logger.handlers:
+            if handler.level > logging.ERROR:
+                continue
+            if _stock_rich(handler):
+                return True
+            stream = getattr(handler, "stream", None)
+            if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
+                if stream in (sys.stderr, sys.stdout, sys.__stderr__, sys.__stdout__):
+                    return True
+        logger = logger.parent if logger.propagate else None
+    return False
+
+
 def _start_error(message: str, *, error: str, fix: str | None = None) -> ProtectError:
     """A setup error that stops the app. The message says what happened and what to do."""
     if not message.startswith("The app did not start:"):
         message = f"The app did not start: {message}"
-    err = ProtectError(message, error=error, fix=fix)
-    # The traceback of an uncaught error is long; this line comes first and says what to do.
+    # The ERROR line comes first. When nothing catches the error, the process exits after it.
     _visible_logs()
-    log.error("%s", err)
-    return err
+    if not _can_exit():
+        err = ProtectError(message, error=error, fix=fix)
+        log.error("%s", err)
+        return err
+    exit_error = _StartExit(message, error=error, fix=fix)
+    log.error("%s", exit_error)
+    if not _shows_errors():
+        # The app's own logging does not reach the console: say it here, so the exit is never silent.
+        print(exit_error, file=sys.stderr)
+    # 3 is what uvicorn and gunicorn use for "the app failed to boot". gunicorn stops on it; any other
+    # code makes it start the worker again, over and over.
+    exit_error.code = START_FAILURE_EXIT_CODE
+    return exit_error
 
 
 def protect(
@@ -591,12 +654,14 @@ def _visible_logs() -> None:
 
     Only when the app has no logging yet, or when every root handler is a plain console handler that
     prints the message alone (``mcp`` sets one up when ``rich`` is not installed), so a warning would
-    look like an INFO line. A handler on this logger, or any other root handler (one that shows the
-    level, a file, JSON, ``RichHandler``), means the app chose its logging: nothing is added.
+    look like an INFO line, or the stock ``rich`` handler that ``mcp`` sets up when ``rich`` is installed
+    (it wraps a long line over several rows and hides the text of the line from ``grep``). A handler on
+    this logger, or any other root handler (one that shows the level, a file, JSON, ``RichHandler``),
+    means the app chose its logging: nothing is added.
     """
     if log.handlers:
         return
-    if not all(_plain_console(handler) for handler in logging.getLogger().handlers):
+    if not all(_plain_console(handler) or _stock_rich(handler) for handler in logging.getLogger().handlers):
         return
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(_LevelPrefix())
