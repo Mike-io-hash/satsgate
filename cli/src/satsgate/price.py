@@ -222,12 +222,17 @@ def run_price(
     *,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
+    transport: Any = None,
 ) -> int:
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
     human = _tty(stdout) and not options.json_mode
     console = _Console(sys.stdin, stdout, stderr, human=human)
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
+    if options.prices is None and (modes.read_mode(root, options.config) or {}).get("mode") == "gate":
+        from satsgate import gate_price
+
+        return gate_price.run(options, root, console, human=human, stdout=stdout, transport=transport)
     body: dict[str, Any] = {
         "schema_version": 1,
         "ok": False,

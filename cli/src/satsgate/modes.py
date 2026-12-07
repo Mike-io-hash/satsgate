@@ -14,7 +14,7 @@ from satsgate_sdk import PriceList, PricesError
 
 from satsgate import catalog as price_table
 
-MODES = ("proxy", "protect", "sdk")
+MODES = ("proxy", "protect", "sdk", "gate")
 MODE_FILE = "mode.json"
 PRICES_FILE = "satsgate-prices.json"
 
@@ -22,9 +22,18 @@ MODE_QUESTION = (
     "How will you charge?\n"
     "  1) A proxy in front of your API. No code changes; you run one extra process.  [Enter]\n"
     "  2) Inside your Python app (FastAPI, Starlette or an MCP server): one line, protect().\n"
-    "  3) From your own code, with the Python SDK."
+    "  3) From your own code, with the Python SDK.\n"
+    "  4) On the hosted gate: buyers pay at gate.satsgate.org, your app checks a receipt. Needs a public https URL. HTTP APIs only."
 )
-MODE_PROMPT = "Choose 1, 2 or 3 [1]: "
+MODE_PROMPT = "Choose 1, 2, 3 or 4 [1]: "
+GATE_MCP_PROTECT_PROMPT = (
+    "The hosted gate sells HTTP routes, not MCP tools. Switch to option 2 (inside your Python app, protect())? [Y/n] "
+)
+GATE_MCP_PROXY_PROMPT = "Use option 1 (a proxy in front of your server) instead? [Y/n] "
+GATE_API_ONLY = (
+    "The hosted gate prices HTTP routes, not MCP tools: it does not read request bodies. "
+    "Use --mode protect or the proxy for an MCP server."
+)
 
 KIND_DETECTED_PROMPT = "{url} answers like an MCP server. Charge per tool? [Y/n] "
 KIND_DETECTED_WARNING = (

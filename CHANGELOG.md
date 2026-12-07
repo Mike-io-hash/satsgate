@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-07
 
+`satsgate` 0.8.0. `satsgate-sdk` 0.11.1, `satsgate-proxy` 0.18.2, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged, and so are the pins.
+
+### Added
+- `satsgate init --mode gate` sets up a site on the hosted gate, for an HTTP API with a public https URL. A person can pick it as option 4 of the first question. It creates the site, saves its secret in `.env` as `SATSGATE_ORIGIN_SECRET` before anything else, sells the routes your API publishes, and writes `satsgate-gate.json`. Paths not listed are not sold, and your server serves them as it does today. Your app checks receipts with two lines: `from satsgate import gate_receipts` and `app = gate_receipts(app)`. The next run checks your server and the site goes live. A re-run never creates a second site. `--site` names the site and `--rotate-secret` makes a new secret. JSON adds `gate`.
+- `satsgate price` changes a price on the hosted gate at once, with nothing to restart, and `satsgate status` shows the site, its routes, and whether `.env` holds the site secret.
+- The hosted gate gets the same USDC on Base question and flags as the other modes (`--usdc`, `--usdc=test`, `--usdc=off`) and the same LUD-21 check.
+- `init` checks LUD-21 verify right after the Lightning Address is typed, before the account is created, by asking the address provider for a test invoice from this machine. Nothing is paid. A person can type another address at once; an agent gets a `lud21_checked` event and `lud21.checked: "at_address"`. The check after the test 402 stays, and says nothing more when it agrees.
+
+### Changed
+- `init` asks for the Satsgate terms right after the account is created, in every mode, and asks once more before the first charge or site if they were not accepted. Agents without `--accept-terms` get an `action_required` event at each point (one JSON line on stderr, repeated in `events`), and the run ends with `status: terms_required` and `fix`, the full command with `--accept-terms`. Nothing is charged and no site is created before the terms are accepted. With `--accept-terms`, nothing changes.
+- Option 4 of the first question says `HTTP APIs only.` When an MCP server is detected or `--kind mcp` is passed with `--mode gate`, a person is offered protect, then the proxy, on the spot, and an agent gets exit 2 `gate_api_only` with the exact `--mode protect` command in `fix`. Nothing is created before that.
+- The rerun command in `action_required` keeps `--mode protect`, `--mode sdk`, and `--prices-out`.
+- The MCP check line reads the same in proxy and protect mode: `Check OK: an unpaid tool call got the N sats 402 (the in-band payment notice of MCP). Nothing was paid.`
+- A person who has not accepted the terms sees one way to accept: `satsgate init … --accept-terms`.
+
+### Fixed
+- `missing_lightning_address` tells a person to get an address from the list above (the list is printed before it).
+
+### Compatibility
+- `gate_receipts` reads the site secret from `SATSGATE_ORIGIN_SECRET`. It also accepts `SATSGATE_SITE_SECRET` as an alias. If both are set and differ, it stops with `origin_secret_conflict`, and so does `init --mode gate`.
+
+Upgrade with `pip install -U satsgate`.
+
+## [Package release] - 2026-12-07
+
 `satsgate` 0.7.0. `satsgate-sdk` 0.11.1, `satsgate-proxy` 0.18.2, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged, and so are the pins.
 
 ### Added

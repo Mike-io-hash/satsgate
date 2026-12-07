@@ -378,12 +378,60 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
     elif usdc_routes and not body["usdc"]["payee_verified"]:
         attention.append("usdc_payee_not_verified")
     body["sites"] = _sites(api_url, key, sdk_transport)
+    if body.get("mode") == "gate":
+        body["gate"] = _gate_block(root, body["sites"], api_url, key, sdk_transport, body)
     body["warnings"].extend(attention)
     if attention:
         body.update(ok=False, status="attention", exit_code=3)
     else:
         body.update(ok=True, status="ok", exit_code=0)
     return body
+
+
+def _gate_block(root: Path, sites: dict[str, Any] | None, api_url: str, key: str, transport: Any, body: dict[str, Any]) -> dict[str, Any]:
+    """Mode gate: the site this folder sells on, its routes, and whether .env holds its secret."""
+    from satsgate import gate as gate_flow
+
+    doc = gate_flow.read_gate_file(root) or {}
+    slug = doc.get("site")
+    item = next((i for i in (sites or {}).get("items") or [] if i.get("slug") == slug), None)
+    try:
+        secret = gate_flow.env_secret(root)
+    except files.FileRefusal as exc:
+        body["warnings"].append(exc.code)
+        body["next_steps"].append(str(exc))
+        secret = ""
+    block: dict[str, Any] = {
+        "site": slug,
+        "gate_url": doc.get("gate_url"),
+        "routes": len(doc.get("routes") or {}),
+        "live": bool(item and item.get("live")),
+        "found": item is not None,
+        "secret_in_env": bool(secret),
+        "secret_matches": None,
+    }
+    if item is not None and secret:
+        try:
+            with httpx.Client(timeout=10.0, transport=transport) as http:
+                response = http.get(f"{api_url.rstrip('/')}/v1/sites/{slug}", headers={"X-Api-Key": key})
+            fp = ((response.json() or {}).get("site") or {}).get("secret_fingerprint")
+            block["secret_matches"] = None if not fp else fp == gate_flow.fingerprint(secret)
+        except (httpx.HTTPError, ValueError, AttributeError):
+            pass
+    if item is None:
+        body["next_steps"].append(f"The site {slug} is not on this account. Run satsgate init --mode gate to set it up again.")
+    elif block["secret_matches"] is False or not secret:
+        body["warnings"].append("gate_secret_not_in_env" if not secret else "gate_secret_mismatch")
+        body["next_steps"].append(
+            "SATSGATE_ORIGIN_SECRET in .env is not this site's secret. Run satsgate init --mode gate --rotate-secret, "
+            "then give your server the new value."
+        )
+    elif not block["live"] and any(r.get("code") in {"origin_not_verified", "recheck_needed"} for r in item.get("why_not_live") or []):
+        body["next_steps"].append(
+            "When your server checks receipts (satsgate init --mode gate printed the two lines), run satsgate init --mode gate: "
+            "it runs the origin check and turns the site on."
+        )
+    return block
 
 
 def _mode_lines(body: dict[str, Any]) -> list[str]:
@@ -446,12 +494,20 @@ def _human_lines(body: dict[str, Any]) -> list[str]:
     if usage:
         lines.append(f"Paid unlocks in the last 24 h: {usage.get('paid_unlocks')}")
     mode = body.get("mode")
+    if mode == "gate":
+        gate = body.get("gate") or {}
+        lines.append(
+            f"Mode: hosted gate, site {gate.get('site')}, {gate.get('routes')} "
+            f"{'route' if gate.get('routes') == 1 else 'routes'} sold (list or change them: satsgate price)"
+        )
+        secret = {True: "in .env, matches the site", False: "in .env, does not match the site", None: "in .env"}[gate.get("secret_matches")]
+        lines.append(f"Site secret: {secret if gate.get('secret_in_env') else 'not in .env'}")
     if mode in {"protect", "sdk"}:
         lines.extend(_mode_lines(body))
         proxy = None
     else:
         proxy = body["proxy"]
-    if mode in {"protect", "sdk"}:
+    if mode in {"protect", "sdk", "gate"}:
         pass
     elif proxy is None:
         if not (body["sites"] and body["sites"]["count"]):  # a hosted-gate-only folder has no proxy by design
@@ -460,7 +516,7 @@ def _human_lines(body: dict[str, Any]) -> list[str]:
         running = {True: "running", False: "not running", None: "not checked"}[proxy["running"]]
         lines.append(f"Proxy {proxy['listen']}: {running}")
     usdc_word = "paused" if (body.get("usdc") or {}).get("payee_flagged") else None
-    for route in [] if mode in {"protect", "sdk"} else body["routes"] or []:
+    for route in [] if mode in {"protect", "sdk", "gate"} else body["routes"] or []:
         route_usdc = usdc_word or ("on" if route["usdc"] else "off")
         if route.get("kind") == "mcp":
             tools = ", ".join(f"{name} {price} sats" for name, price in (route.get("tools") or {}).items())
@@ -483,6 +539,9 @@ def _human_lines(body: dict[str, Any]) -> list[str]:
                 lines.append(f"  {item['slug']}: live at {item['gate_url']}")
             else:
                 why = (item["why_not_live"] or [{}])[0]
+                if mode == "gate" and why.get("code") in {"origin_not_verified", "recheck_needed"}:
+                    lines.append(f"  {item['slug']}: not live yet. The origin check has not passed.")
+                    continue
                 lines.append(
                     f"  {item['slug']}: not live yet. {why.get('detail') or 'Ask for the reason with satsgate status --json.'}"
                 )

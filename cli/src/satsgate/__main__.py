@@ -40,9 +40,20 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--docker", action="store_true", help="Also write docker-compose.satsgate.yml.")
     init.add_argument(
         "--mode",
-        choices=("proxy", "protect", "sdk"),
+        choices=("proxy", "protect", "sdk", "gate"),
         default=None,
-        help="How you will charge: proxy (default; no code changes), protect (inside a FastAPI, Starlette or MCP Python app) or sdk (your own code).",
+        help="How you will charge: proxy (default; no code changes), protect (inside a FastAPI, Starlette or MCP Python app), "
+        "sdk (your own code) or gate (buyers pay on the hosted gate; your app checks a receipt; needs --public-url).",
+    )
+    init.add_argument(
+        "--site",
+        default=None,
+        help="With --mode gate: the site name in https://gate.satsgate.org/<site>/. Default: the folder name, or the site saved here.",
+    )
+    init.add_argument(
+        "--rotate-secret",
+        action="store_true",
+        help="With --mode gate: make a new site secret and save it in .env. Your server needs the new value.",
     )
     init.add_argument(
         "--prices-out",
@@ -92,7 +103,8 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument(
         "--public-url",
         default=None,
-        help="Buyer-facing proxy URL used for USDC offers. Default: http://127.0.0.1:8080. Buyers need a public URL.",
+        help="Buyer-facing proxy URL used for USDC offers. Default: http://127.0.0.1:8080. Buyers need a public URL. "
+        "With --mode gate: the public https URL of your API, where the hosted gate sends paid buyers.",
     )
     init.add_argument("--yaml-out", default=None, help="Config path. Default: satsgate-proxy.yaml.")
     init.add_argument(
@@ -144,7 +156,7 @@ def build_parser() -> argparse.ArgumentParser:
         "price",
         help="Show or change what a route or MCP tool costs, in the file init wrote.",
         description="Without changes it shows the table. With changes it saves them and says how to apply them. "
-        "No network and no account needed.",
+        "No network and no account needed, except on the hosted gate, where the change goes to your site at once.",
     )
     price.add_argument(
         "change",
@@ -202,6 +214,8 @@ def options_from(args: argparse.Namespace) -> InitOptions:
         redetect=bool(args.redetect),
         mode=args.mode,
         prices_out=args.prices_out,
+        site=args.site,
+        rotate_secret=bool(args.rotate_secret),
     )
 
 

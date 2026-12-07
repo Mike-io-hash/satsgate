@@ -59,10 +59,12 @@ def settle(
     ask: Any = None,
     say: Any = None,
     warnings: list[str] | None = None,
+    again: bool = False,
 ) -> dict[str, Any] | None:
     """Ask (person) or use --accept-terms (agent), record, and return the `terms` view.
 
     `ask` is None for an agent: nothing is asked and nothing is recorded without --accept-terms.
+    `again` is the second ask of one run: a shorter text, the same question.
     """
     current = view(info)
     if current is None or current["accepted"]:
@@ -70,7 +72,13 @@ def settle(
     want = bool(accept)
     if not want and ask is not None:
         url = info.get("terms_url") or DEFAULT_URL
-        if say is not None:
+        if say is not None and again:
+            if current["can_charge"] and current.get("grace_until"):
+                say(f"Terms: not accepted yet. Charging continues through {current['grace_until']} UTC.")
+            else:
+                say("Terms: not accepted yet. Buyers cannot pay until you accept.")
+            say(f"Read the terms: {url}")
+        elif say is not None:
             say(f"Terms: {DECLARATION}")
             say(f"Read the terms: {url}")
         answer = ask(f"Accept the Satsgate terms (version {current['version']})? [y/N] ")

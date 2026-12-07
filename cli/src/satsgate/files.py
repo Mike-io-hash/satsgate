@@ -12,6 +12,7 @@ from pathlib import Path
 ACCOUNT_KEY = "SATSGATE_ACCOUNT_KEY"
 API_KEY = "SATSGATE_API_KEY"
 ORIGIN_SECRET = "SATSGATE_ORIGIN_SECRET"
+SITE_SECRET_ALIAS = "SATSGATE_SITE_SECRET"  # accepted, not the name to document
 ENV_KEYS = (API_KEY, ORIGIN_SECRET)
 _ASSIGN = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 
@@ -74,6 +75,22 @@ def atomic_write(path: Path, text: str, *, mode: int = 0o600) -> bool:
 def read_text(path: Path) -> str:
     refuse_symlink(path)
     return path.read_text(encoding="utf-8")
+
+
+def secret_from_mapping(values: dict[str, str]) -> str:
+    """The site secret. The name is SATSGATE_ORIGIN_SECRET; SATSGATE_SITE_SECRET is an alias.
+
+    If both are set and they differ, raises FileRefusal with code origin_secret_conflict.
+    """
+    origin = (values.get(ORIGIN_SECRET) or "").strip()
+    alias = (values.get(SITE_SECRET_ALIAS) or "").strip()
+    if origin and alias and origin != alias:
+        raise FileRefusal(
+            "origin_secret_conflict",
+            "SATSGATE_ORIGIN_SECRET and SATSGATE_SITE_SECRET are both set and they differ. "
+            "Keep one of them. satsgate init --mode gate writes SATSGATE_ORIGIN_SECRET. Unset the other.",
+        )
+    return origin or alias
 
 
 def unquote(value: str) -> str:

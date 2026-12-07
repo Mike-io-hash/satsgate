@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
-__all__ = ["__version__", "paid", "paid_tool", "protect"]
+__all__ = ["__version__", "gate_receipts", "paid", "paid_tool", "protect"]
 
 if TYPE_CHECKING:
     from satsgate_proxy.protect import paid, paid_tool, protect
@@ -18,4 +18,8 @@ def __getattr__(name: str) -> Any:
         import importlib
 
         return getattr(importlib.import_module("satsgate_proxy.protect"), name)
+    if name == "gate_receipts":
+        from satsgate.gate import gate_receipts
+
+        return gate_receipts
     raise AttributeError(f"module 'satsgate' has no attribute {name!r}")

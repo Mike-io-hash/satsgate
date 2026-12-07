@@ -47,7 +47,7 @@ SPECS: tuple[dict[str, str], ...] = (
         "package_dir": "cli",
         "dist_name": "satsgate",
         "module": "satsgate",
-        "tests": "tests/test_init_*.py tests/test_status_modes.py tests/test_paso_e.py tests/test_release_c.py",
+        "tests": "tests/test_init_*.py tests/test_status_modes.py tests/test_paso_e.py tests/test_paso_e2*.py tests/test_release_c.py",
         "commands": "satsgate --version|satsgate init --help",
     },
 )

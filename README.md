@@ -28,7 +28,7 @@ No Lightning Address yet? `satsgate try` and `satsgate init` list providers that
 
 ## Why Satsgate
 
-- No node to run. Payouts go to a Lightning Address. An agent pays and sends the preimage. A person who pays the QR from a wallet that does not show the preimage needs a Lightning Address that advertises LUD-21 verify. `satsgate init` checks yours.
+- No node to run. Payouts go to a Lightning Address. An agent pays and sends the preimage. A person who pays the QR from a wallet that does not show the preimage needs a Lightning Address that advertises LUD-21 verify. `satsgate init` checks yours, right after you type it, by asking the address provider for a test invoice. Nothing is paid; the invoice expires by itself. That request comes from this machine, so the provider sees its IP.
 - No custody. The buyer pays the seller's wallet. Satsgate does not hold, receive, forward, or refund that payment.
 - Lightning and USDC on the same 402, with L402 and x402 v2. Works with Lightning Labs `lnget` and Alby `fetch402`. The client table is in [docs/api.md](docs/api.md).
 - Plug in the proxy, or call the API. The core, the proxy, the SDK, and the buyer MCP are open source.
@@ -49,7 +49,7 @@ satsgate init
 
 `init` reads the route list your API publishes (`/openapi.json` and the other usual places) or the `tools/list` of your MCP server, and shows one price table: every path or tool costs 10 sats, and `/health`, `/docs`, `/openapi.json`, `/robots.txt`, and `/favicon.ico` are free. Type `/weather 15` or `/stats free` to change a row, and press Enter to confirm. Nothing in your code changes. Without a published list, the table starts with every path at 10 sats. An agent passes `--json` and `--lightning-address merchant@pay.example`, and sets prices with `--price /weather=15` or `--price /stats=free` (repeatable). For a remote MCP server, add `--kind mcp`; `--price deep_search=25` prices one tool and `--price ping=free` makes one free. `--paid-tool NAME=SATS` still works.
 
-`satsgate status` shows the account, the Lightning Address check, the free unlocks left, and whether the local proxy answers.
+`satsgate status` shows the account, the Lightning Address check, the free unlocks left, and whether the local proxy answers. Terms: `init` asks once after the account is created, and once more before the first charge or site if you said no; use `--accept-terms` in scripts and agents. `satsgate status --accept-terms` also works.
 
 Start the proxy:
 
@@ -145,13 +145,14 @@ Four ways to integrate:
 1. Self-hosted proxy in front of an HTTP API you already run.
 2. `protect(app)` inside a FastAPI or Starlette app, with no proxy to run.
 3. The Python SDK, if you mint challenges in your own code.
-4. The hosted gate, which sells a signed receipt for an approved site.
+4. The hosted gate, which sells a signed receipt for an approved HTTP API (`satsgate init --mode gate`). HTTP APIs only.
 
 Per-tool pricing for remote MCP servers: put the proxy in front of the server and add `mcp` to the route, or price a tool in process with `@paid_tool` and `protect`. Only `tools/call` is charged, at the price of that tool, and only after the tool succeeds. The handshake, the tool list, and other MCP messages pass free. See [MCP servers](proxy/README.md#mcp-servers).
 
 ### Hosted gate (x402)
 
-The hosted gate at `https://gate.satsgate.org` is open to everyone. A new site goes live by itself after a successful origin check and acceptance of the current terms. The self-hosted proxy needs no approval. The buyer pays the seller's wallet, then repeats the request at the seller with `Satsgate-Receipt`. See [docs/api.md](docs/api.md#hosted-sites).
+Set it up with `satsgate init --mode gate` (option 4) in the folder of your API. It needs the public https URL of your API (`--public-url`). HTTP APIs only: for an MCP server, use option 2 (`protect`) or the proxy. `init` creates the site, saves its secret as `SATSGATE_ORIGIN_SECRET` in `.env` before anything else, sells the routes your API publishes (paths not listed are not sold, and your server serves them as it does today), and writes `satsgate-gate.json`. On your server, `pip install satsgate` and add two lines after you create your FastAPI or Starlette app: `from satsgate import gate_receipts` and `app = gate_receipts(app)`. Deploy it with `SATSGATE_ORIGIN_SECRET` and `satsgate-gate.json`, then run `satsgate init --mode gate` again: it checks your server and the site goes live. `satsgate price /weather=15` changes a price on the hosted gate at once, with nothing to restart. `satsgate status` shows the site, its routes, and whether `.env` holds the site secret. The hosted gate at `https://gate.satsgate.org` is open to everyone. A new site goes live by itself after a successful origin check and acceptance of the current terms. The self-hosted proxy needs no approval. The buyer pays the seller's wallet, then repeats the request at the seller with `Satsgate-Receipt`. See [docs/api.md](docs/api.md#hosted-sites).
+
 ## Pricing
 
 The buyer pays the seller's wallet directly. The seller loads a prepaid service balance (Lightning, or USDC on Base converted at the BTC/USD rate at load time) kept in millisatoshis. Each paid unlock debits the model B service fee. The balance is not money, not transferable, not redeemable, and it does not expire.
@@ -206,7 +207,7 @@ Paying also needs `SATSGATE_MCP_NWC_URI` or the USD caps in that env block. Wall
 
 | Package | Where |
 | --- | --- |
-| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.7.0 |
+| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.8.0 |
 | `satsgate-sdk` | [PyPI](https://pypi.org/project/satsgate-sdk/) 0.11.1 |
 | `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.18.2 and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
 | `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) 0.15.0 |
