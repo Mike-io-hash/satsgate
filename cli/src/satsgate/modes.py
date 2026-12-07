@@ -12,6 +12,8 @@ from typing import Any
 
 from satsgate_sdk import PriceList, PricesError
 
+from satsgate import catalog as price_table
+
 MODES = ("proxy", "protect", "sdk")
 MODE_FILE = "mode.json"
 PRICES_FILE = "satsgate-prices.json"
@@ -58,7 +60,11 @@ def format_sats(balance_msat: int) -> str:
     if millis == 0:
         return f"{sign}{whole_text}"
     decimal = f"{whole}.{millis:03d}".rstrip("0")
-    return f"{sign}{decimal} sats ({sign}{whole_text} and {_unit(millis, 'millisat', 'millisats')})"
+    millis_text = _unit(millis, "millisat", "millisats")
+    # A negative amount under one sat spells out just the millisats: "-0.5 sats (-500 millisats)", never "-0 sats and
+    # 500 millisats". Positive amounts keep the 0.6.0 text byte for byte.
+    spelled = millis_text if (whole == 0 and sign) else f"{whole_text} and {millis_text}"
+    return f"{sign}{decimal} sats ({sign}{spelled})"
 
 
 def balance_text(balance_msat: Any = None, balance_sats: Any = None) -> str:
@@ -116,6 +122,21 @@ def prices_summary(prices: PriceList, name: str, usdc: str) -> str:
 
 SNIPPET_PROTECT = 'from satsgate import protect\napp = protect(app, prices="satsgate-prices.json")'
 SNIPPET_MCP = 'from satsgate import protect\napp = protect(mcp, prices="satsgate-prices.json")'
+
+
+def _named(snippet: str, prices_file: str) -> str:
+    """The paste block with the prices file this run really wrote (--prices-out), as a Python string literal."""
+    if prices_file == PRICES_FILE:
+        return snippet
+    return snippet.replace(json.dumps(PRICES_FILE), json.dumps(prices_file))
+
+
+def snippet_for(mode: str, kind: str, prices_file: str = PRICES_FILE) -> str:
+    if mode == "sdk":
+        return _named(SNIPPET_SDK, prices_file)
+    return _named(SNIPPET_MCP if kind == "mcp" else SNIPPET_PROTECT, prices_file)
+
+
 START_PROTECT = "uvicorn main:app"
 START_MCP = "uvicorn server:app"
 
@@ -168,7 +189,7 @@ def paywall(method, path, url, headers, buyer_ip):
 def closing_lines(mode: str, kind: str, summary: str, *, prices_file: str = PRICES_FILE) -> list[str]:
     """What ``init`` prints last for ``protect`` and ``sdk``. One thing to paste, one command to run."""
     if mode == "protect":
-        snippet = SNIPPET_MCP if kind == "mcp" else SNIPPET_PROTECT
+        snippet = snippet_for("protect", kind, prices_file)
         what = "your MCP server object (mcp)" if kind == "mcp" else "your app"
         start = START_MCP if kind == "mcp" else START_PROTECT
         install = "pip install mcp" if kind == "mcp" else "pip install fastapi"
@@ -191,7 +212,7 @@ def closing_lines(mode: str, kind: str, summary: str, *, prices_file: str = PRIC
                 else "No proxy to run. A request without payment to a priced route gets a 402 that carries a Lightning "
                 "invoice. Free routes are untouched."
             ),
-            f"To change a price, edit {prices_file} and restart your app.",
+            f"To change a price, run satsgate price /path=SATS (or edit {prices_file}), then restart your app.",
         ]
         return lines
     return [
@@ -200,7 +221,35 @@ def closing_lines(mode: str, kind: str, summary: str, *, prices_file: str = PRIC
         "Paste this into your code. It is the whole flow: free paths, Lightning and USDC.",
         "Call paywall() before you answer a request, and answer with its 402 when it returns one:",
         "",
-        *[f"    {line}" if line else "" for line in SNIPPET_SDK.rstrip().splitlines()],
+        *[f"    {line}" if line else "" for line in snippet_for("sdk", kind, prices_file).rstrip().splitlines()],
         "",
-        f"No proxy to run. Every price comes from {prices_file}; edit it and restart your code.",
+        f"No proxy to run. Every price comes from {prices_file}. To change one, run satsgate price /path=SATS (or edit the file), then restart your code.",
     ]
+
+
+def prices_document(table: price_table.Catalog) -> dict[str, Any]:
+    """The prices file: version 1, the kind, the default, free paths or tools, listed prices, USDC."""
+    free: list[str] = []
+    prices: dict[str, int] = {}
+    default = price_table.DEFAULT_SATS
+    for row in table.rows:
+        value = price_table.effective(table, row)
+        if row.target == table.default_target:
+            default = 0 if value == "free" else int(value)
+            continue
+        if value == "free":
+            target = price_table.to_glob(row.target) if table.kind == "api" else row.target
+            if target not in free:
+                free.append(target)
+        elif row.price is not None:
+            target = price_table.to_glob(row.target) if table.kind == "api" else row.target
+            prices[target] = int(value)
+    usdc = table.usdc if table.usdc in {"off", "test", "live"} else "off"
+    return {
+        "version": 1,
+        "kind": table.kind,
+        "default_sats": default,
+        "free": free,
+        "prices": prices,
+        "usdc": usdc,
+    }

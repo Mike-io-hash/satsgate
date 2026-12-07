@@ -6,8 +6,9 @@ import argparse
 import sys
 
 from satsgate import __version__
-from satsgate.catalog import CatalogError, parse_flag
+from satsgate.catalog import CatalogError, parse_flag, parse_price
 from satsgate.init import InitOptions, parse_paid_tool, run_init
+from satsgate.price import PriceOptions, parse_change, run_price
 from satsgate.status import StatusOptions, run_status
 from satsgate.trial import TryOptions, run_try
 from satsgate_proxy import __version__ as proxy_version
@@ -139,6 +140,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Replace a different Lightning Address already saved on the account.",
     )
 
+    price = sub.add_parser(
+        "price",
+        help="Show or change what a route or MCP tool costs, in the file init wrote.",
+        description="Without changes it shows the table. With changes it saves them and says how to apply them. "
+        "No network and no account needed.",
+    )
+    price.add_argument(
+        "change",
+        nargs="*",
+        metavar="TARGET=SATS",
+        help="Price of a route (starts with /) or an MCP tool, in sats, free, or remove. "
+        "Examples: /weather=15 /stats=free deep_search=25 old_tool=remove.",
+    )
+    price.add_argument(
+        "--default",
+        default=None,
+        metavar="SATS",
+        help="Price of everything not listed (the /** row, or * for MCP). Same as /**=SATS without shell quoting.",
+    )
+    price.add_argument("--json", action="store_true", help="Print one JSON object.")
+    price.add_argument("--config", default="satsgate-proxy.yaml", help="Proxy config to edit. Default: satsgate-proxy.yaml.")
+    price.add_argument("--prices", default=None, help="Prices file to edit (protect or SDK). Default: the one init recorded.")
+    price.add_argument("--dry-run", action="store_true", help="Show what would change and write nothing.")
+
     status = sub.add_parser("status", help="Show the account, the Lightning Address check, the quota, and the proxy.")
     status.add_argument("--json", action="store_true", help="Print one JSON object.")
     status.add_argument("--accept-terms", action="store_true", help="Accept the current Satsgate terms for this account. Needed before it can charge, on servers that ask.")
@@ -206,12 +231,42 @@ def status_options_from(args: argparse.Namespace) -> StatusOptions:
     )
 
 
+def price_options_from(args: argparse.Namespace, parser: argparse.ArgumentParser) -> PriceOptions:
+    """A person gets argparse's usage line for a bad TARGET=PRICE. With --json the problem goes into the JSON object."""
+    changes = []
+    default = None
+    problem: str | None = None
+    for value in args.change:
+        try:
+            changes.append(parse_change(value))
+        except CatalogError as exc:
+            problem = problem or str(exc)
+    if args.default is not None:
+        try:
+            default = parse_price(args.default)
+        except CatalogError as exc:
+            problem = problem or f"--default {args.default}: {exc}"
+    if problem is not None and not args.json:
+        parser.error(problem)
+    return PriceOptions(
+        changes=changes,
+        default=default,
+        json_mode=bool(args.json),
+        config=args.config,
+        prices=args.prices,
+        dry_run=bool(args.dry_run),
+        usage_error=problem,
+    )
+
+
 def run(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.version:
         sys.stdout.write(version_line())
         return 0
+    if args.command == "price":
+        return run_price(price_options_from(args, parser))
     if args.command == "try":
         return run_try(try_options_from(args))
     if args.command == "status":

@@ -217,6 +217,25 @@ def test_d2b_gunicorn_worker_exits_3_and_prints_no_traceback(tmp_path: Path) -> 
     assert "The app did not start: SATSGATE_API_KEY is not set" in done.stderr
 
 
+def test_e_hypercorn_prints_one_error_line_and_no_traceback(tmp_path: Path) -> None:
+    """hypercorn ends with code 0 on a failed boot (its own behavior, same before 0.18.2). The line is still one ERROR."""
+    pytest.importorskip("hypercorn")
+    (tmp_path / "main.py").write_text(APP, encoding="utf-8")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("SATSGATE_")}
+    env["PYTHONPATH"] = os.pathsep.join(str(ROOT / part) for part in ("proxy/src", "sdk/python/src"))
+    done = subprocess.run(
+        [sys.executable, "-m", "hypercorn", "--bind", "127.0.0.1:0", "main:app"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "Traceback" not in done.stderr + done.stdout
+    assert (done.stderr + done.stdout).count("The app did not start: SATSGATE_API_KEY is not set") == 1
+    assert done.returncode in (0, 3)
+
+
 class _Revoked(ScriptedCore):
     def _challenge(self, body: dict):
         return httpx.Response(401, json={"ok": False, "error": "invalid_api_key"})

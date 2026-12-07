@@ -143,7 +143,8 @@ def test_6b_2_openapi_routes_prefill_the_table_and_order_exact_first(core, work:
     upstream, seen = _openapi(SPEC)
     code, body, _out, _err = _run(work, transport, upstream, prices=[("/weather/today", 25)])
     assert code == 0, body
-    assert seen == ["/openapi.json"]
+    # Without --upstream init first looks at both default ports (the first answer wins), then reads the spec to build the table.
+    assert seen == ["/openapi.json", "/openapi.json"]
     assert body["detection"] == {
         "source": "openapi", "url": "http://127.0.0.1:3000/openapi.json", "count": 5, "detail": None, "spec_path": "/openapi.json"
     }
@@ -166,7 +167,8 @@ def test_6b_3_no_route_list_falls_back_to_every_path(core, work: Path) -> None:
     upstream, seen = _openapi(None)
     code, body, _out, _err = _run(work, transport, upstream)
     assert code == 0, body
-    assert seen == [*price_table.OPENAPI_PATHS, "/mcp"]  # no OpenAPI document: init also asks if this is an MCP server
+    # No OpenAPI document: init also asks if this is an MCP server. The first look (both default ports are the same fake here) comes before the read.
+    assert seen[-len(price_table.OPENAPI_PATHS) - 1 :] == [*price_table.OPENAPI_PATHS, "/mcp"]
     assert body["detection"]["source"] == "none" and body["detection"]["detail"] == "HTTP 404"
     assert "catalog_not_detected" in body["warnings"]
     assert [route["path"] for route in _yaml(work)["routes"]] == ["/**"]
@@ -262,7 +264,9 @@ def test_6b_6_mcp_tools_list_prefills_and_price_marks_free(core, work: Path, sse
         work, transport, upstream, kind="mcp", paid_tools=[("deep_search", 21)], prices=[("ping", "free")]
     )
     assert code == 0, body
-    assert calls == ["initialize", "notifications/initialized", "tools/list", "DELETE"]
+    # Without --upstream init looks at the default ports first (one MCP handshake), then reads the tools to build the table.
+    handshake = ["initialize", "notifications/initialized", "tools/list", "DELETE"]
+    assert calls[-4:] == handshake and calls == handshake * 2
     assert "tools/call" not in calls
     policy = _yaml(work)["routes"][0]["mcp"]
     assert policy["default"] == {"price_sats": 10, "access": "per_request"}

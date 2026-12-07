@@ -206,7 +206,7 @@ Paying also needs `SATSGATE_MCP_NWC_URI` or the USD caps in that env block. Wall
 
 | Package | Where |
 | --- | --- |
-| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.6.0 |
+| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.7.0 |
 | `satsgate-sdk` | [PyPI](https://pypi.org/project/satsgate-sdk/) 0.11.1 |
 | `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.18.2 and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
 | `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) 0.15.0 |

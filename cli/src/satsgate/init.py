@@ -1822,11 +1822,12 @@ def _fill_actions(run: _Run, options: InitOptions, *, human: bool) -> None:
                 "command": _rerun(options, human=human, usdc=run.usdc_mode or "live"),
             }
         )
+    holds = "the restricted key" if options.mode in {"protect", "sdk"} else "the proxy key and the origin secret"
     if "env_not_gitignored" in run.warnings:
         actions.append(
             {
                 "reason": "env_not_gitignored",
-                "detail": ".env holds the proxy key and the origin secret, and git does not ignore it.",
+                "detail": f".env holds {holds}, and git does not ignore it.",
                 "command": "echo .env >> .gitignore",
             }
         )
@@ -1834,7 +1835,7 @@ def _fill_actions(run: _Run, options: InitOptions, *, human: bool) -> None:
         actions.append(
             {
                 "reason": "env_is_group_readable",
-                "detail": ".env holds the proxy key and the origin secret, and other users on this machine can read it.",
+                "detail": f".env holds {holds}, and other users on this machine can read it.",
                 "command": "chmod 600 .env",
             }
         )
@@ -1929,7 +1930,8 @@ def _finish_success(run: _Run, console: _Console) -> None:
     if console.human and run.account:
         console.say(f"Account {run.account['key_preview']} (fingerprint {run.account['fingerprint']}, the key itself is in .satsgate/account.env)")
         if run.api_key:
-            console.say(f"Proxy key {key_preview(run.api_key)} (fingerprint {key_fingerprint(run.api_key)}, in .env)")
+            label = "Restricted key" if (run.mode in {"protect", "sdk"}) else "Proxy key"
+            console.say(f"{label} {key_preview(run.api_key)} (fingerprint {key_fingerprint(run.api_key)}, in .env)")
         if run.payee:
             console.say(f"Lightning Address {run.payee}")
         if run.lud21 and run.lud21_shown != str(run.lud21["detail"]):
@@ -2197,6 +2199,38 @@ def _ask_mode(console: _Console) -> str:
             return "sdk"
 
 
+_UPSTREAM_CANDIDATES = (_API_UPSTREAM, _MCP_UPSTREAM)
+
+
+def _sniff_upstream(options: InitOptions, transport: Any, kind: str | None) -> tuple[str | None, str | None]:
+    """What answers on this machine: (kind, base URL). OpenAPI wins over MCP. (None, None): nothing answered.
+
+    Without --upstream init reads the two default ports, 3000 (Node) and 8000 (uvicorn, FastAPI, MCP servers), in that order,
+    so the first run finds an app on either. Nothing is written or paid; each probe is the one detection already makes.
+    """
+    candidates = (options.upstream,) if options.upstream else _UPSTREAM_CANDIDATES
+    up = _upstream_transport(transport)
+    if kind in {None, "api"}:
+        for base in candidates:
+            try:
+                _found, detail = price_table.detect_openapi(base, up)
+            except Exception:  # a probe that cannot finish is not an answer
+                continue
+            if detail.get("source") == "openapi":
+                return "api", base
+    if kind in {None, "mcp"}:
+        mcp_first = (_MCP_UPSTREAM, _API_UPSTREAM)
+        for base in candidates if (kind is None or options.upstream) else mcp_first:
+            url = base.rstrip("/") + (options.mcp_path or "/mcp")
+            try:
+                _found, detail = price_table.detect_tools(url, up)
+            except Exception:
+                continue
+            if _mcp_initialize_answered(detail):
+                return "mcp", base
+    return None, None
+
+
 def _ask_charge_per_tool(console: _Console, url: str) -> bool:
     prompt = modes.KIND_DETECTED_PROMPT.format(url=url)
     while True:
@@ -2253,34 +2287,6 @@ def _switch_to_detected_mcp(
     run.kind = "mcp"
     run.kind_locked = True
     return True
-
-
-def _prices_document(table: price_table.Catalog) -> dict[str, Any]:
-    """The prices file: version 1, the kind, the default, free paths or tools, listed prices, USDC."""
-    free: list[str] = []
-    prices: dict[str, int] = {}
-    default = price_table.DEFAULT_SATS
-    for row in table.rows:
-        value = price_table.effective(table, row)
-        if row.target == table.default_target:
-            default = 0 if value == "free" else int(value)
-            continue
-        if value == "free":
-            target = price_table.to_glob(row.target) if table.kind == "api" else row.target
-            if target not in free:
-                free.append(target)
-        elif row.price is not None:
-            target = price_table.to_glob(row.target) if table.kind == "api" else row.target
-            prices[target] = int(value)
-    usdc = table.usdc if table.usdc in {"off", "test", "live"} else "off"
-    return {
-        "version": 1,
-        "kind": table.kind,
-        "default_sats": default,
-        "free": free,
-        "prices": prices,
-        "usdc": usdc,
-    }
 
 
 def _priced_target(options: InitOptions, table: price_table.Catalog, price_list: PriceList) -> dict[str, Any]:
@@ -2422,7 +2428,7 @@ def _fill_app_steps(run: _Run, options: InitOptions, price_list: PriceList, pric
     if "env_not_gitignored" in run.warnings:
         steps.append("Add .env to .gitignore so the keys are not committed: echo .env >> .gitignore")
     if "env_is_group_readable" in run.warnings:
-        steps.append("Make .env readable only by you, since it holds the proxy key: chmod 600 .env")
+        steps.append("Make .env readable only by you, since it holds the restricted key: chmod 600 .env")
     if run.lud21 and run.lud21.get("supported") is False:
         steps.append(guide.guide_step("init", replace=True))
     steps.extend(_usdc_steps(run, options))
@@ -2435,14 +2441,12 @@ def _fill_app_steps(run: _Run, options: InitOptions, price_list: PriceList, pric
         steps.append(run.kind_detected_note)
     run.next_steps = steps
     run.prices_file = prices_name
+    run.snippet = modes.snippet_for(options.mode or run.mode, run.kind, prices_name)
     if options.mode == "sdk":
-        run.snippet = modes.SNIPPET_SDK
         run.start_command = None
     elif run.kind == "mcp":
-        run.snippet = modes.SNIPPET_MCP
         run.start_command = modes.START_MCP
     else:
-        run.snippet = modes.SNIPPET_PROTECT
         run.start_command = modes.START_PROTECT
 
 
@@ -2460,11 +2464,32 @@ def _finish_in_app(
     raw_url: str,
 ) -> None:
     """Protect and SDK: the same account and price table, then a prices file instead of a proxy."""
-    table = _build_table(run, options, console, existing, transport)
-    if table is None:
-        return
     _kept_prices, kept_raw, _prices_problem = modes.load_prices(root, options.prices_out)
     kept_prices = _kept_prices is not None and isinstance(kept_raw, dict)
+    kept_text: str | None = None
+    if kept_prices and not options.redetect and kept_raw.get("kind", "api") == (options.kind or "api"):
+        # A prices file that loads is a table, like satsgate-proxy.yaml: a re-run keeps it, with the --price flags on top.
+        table = price_table.from_prices(kept_raw)
+        run.table_kept = True
+        run.config_state = "kept"
+        kept_text = files.read_text(_prices_path(root, options))
+        name = _prices_path(root, options).name
+        console.step(f"Prices: keeping the table in {name}. To change a price, run satsgate price /route=SATS. To read your API again, run satsgate init --redetect.")
+        try:
+            price_table.apply_flags(table, _all_prices(options))
+        except price_table.CatalogError as exc:
+            _fail(run, code="bad_price", step="validate", message=str(exc), exit_code=2, status="usage")
+            return
+        run.catalog = price_table.to_json(table)
+        run.detection = dict(table.detection)
+    else:
+        table = _build_table(run, options, console, existing, transport)
+        if table is None:
+            return
+        if kept_prices and options.redetect and kept_raw.get("kind", "api") == table.kind:
+            _carry_prices(table, price_table.from_prices(kept_raw))
+            kept_text = files.read_text(_prices_path(root, options))
+            run.config_state = "redetected"
     if kept_prices and kept_raw.get("usdc") in {"off", "test", "live"}:
         table.usdc = str(kept_raw["usdc"])
     mode = _decide_usdc(
@@ -2505,7 +2530,7 @@ def _finish_in_app(
     elif run.usdc_status != "pending":
         run.usdc_mode = None
         run.usdc_status = "off"
-    document = _prices_document(table)
+    document = modes.prices_document(table)
     text = json.dumps(document, indent=2) + "\n"
     prices_path = _place_file(
         run,
@@ -2515,6 +2540,7 @@ def _finish_in_app(
         text,
         step="write_prices",
         prices_mode=options.mode or run.mode,
+        allow_update_from=kept_text,
     )
     if prices_path is None:
         return
@@ -2562,7 +2588,7 @@ def _finish_in_app(
             run.warnings.append("usdc_live_unavailable")
             table.usdc = "off"
             run.x402, run.usdc_mode, run.usdc_status = False, None, "off"
-            document = _prices_document(table)
+            document = modes.prices_document(table)
             text = json.dumps(document, indent=2) + "\n"
             files.atomic_write(prices_path, text, mode=0o644)
             _mark(run, root, prices_path, "updated", restricted=True)
@@ -2692,6 +2718,20 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         existing = _Existing()
         app_mode = True
     kind = options.kind
+    if options.upstream is None or (kind is None and console.human):
+        seen_kind, seen_upstream = _sniff_upstream(options, transport, kind)
+        if seen_upstream is not None and options.upstream is None:
+            options.upstream = seen_upstream
+        if kind is None and seen_kind == "mcp" and console.human:
+            # The approved question of 0.6.0, asked only when something answered like an MCP server.
+            url = (options.upstream or _API_UPSTREAM).rstrip("/") + (options.mcp_path or "/mcp")
+            if _ask_charge_per_tool(console, url):
+                kind = "mcp"
+            else:
+                kind = "api"
+            run.kind_locked = True
+        elif kind is None and seen_kind == "api" and console.human:
+            kind = "api"
     if kind is None and console.human:
         typed = console.ask("What are you charging for? [api/mcp] (Enter for api): ")
         if typed == "":

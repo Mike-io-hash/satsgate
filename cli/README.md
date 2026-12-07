@@ -62,7 +62,7 @@ Without `--path`, `init` writes a price table:
 
 - Every path costs 10 sats (`/**`, methods GET, POST, PUT, PATCH, DELETE, `access: per_request`).
 - `/health`, `/docs`, `/openapi.json`, `/robots.txt`, and `/favicon.ico` are in `free_paths`. Free paths are checked first, so a free path always wins.
-- The routes your API publishes are listed too. `init` reads, in order, `/openapi.json`, `/swagger.json`, `/v3/api-docs`, `/docs/openapi.json`, `/api/openapi.json`, and `/swagger/v1/swagger.json` on the upstream (default `http://127.0.0.1:3000`), with a 3-second timeout per request and 8 seconds in all. It only reads; your code does not change. `/items/{id}` becomes `/items/*`, and the document it found is made free. Up to 500 routes are listed.
+- The routes your API publishes are listed too. `init` reads, in order, `/openapi.json`, `/swagger.json`, `/v3/api-docs`, `/docs/openapi.json`, `/api/openapi.json`, and `/swagger/v1/swagger.json` on the upstream (without `--upstream`, first `http://127.0.0.1:3000`, then `http://127.0.0.1:8000`, the uvicorn default; the first that answers is used), with a 3-second timeout per request and 8 seconds in all. It only reads; your code does not change. `/items/{id}` becomes `/items/*`, and the document it found is made free. Up to 500 routes are listed.
 - Without a published list, the table starts with `/**` only and the warning `catalog_not_detected`. Add routes by hand, or start your API and run `init` again.
 
 Human mode shows the table once. Type `/weather 15` to set a price, `/stats free` to make a route free, `/old remove` to drop a row, `u` to turn USDC on or off, and Enter on an empty line to confirm. `/weather/** 20` prices everything under `/weather` that has no price of its own. Above 30 routes, the table groups them by first segment (`/weather/**  12 routes  10 sats`); type a group number to open it, or `all`. `/**` cannot be free: free paths always win, so nothing would be charged.
@@ -163,13 +163,29 @@ Lightning has no test network. A paid Lightning request moves real sats to the m
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-`satsgate` 0.6.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.18.2`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
+`satsgate` 0.7.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.18.2`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
 
 ## Inside a Python app
 
 A FastAPI or Starlette app can skip the proxy: put `@paid(sats=10)` under the route decorator of each priced route, and add `app = protect(app)`. An MCP tool (`MCPServer` in `mcp` 2.x, `FastMCP` in `mcp` 1.x) uses `@paid_tool(sats=10)` and `protect(mcp.streamable_http_app())`. Both come from `satsgate`. `protect` reads `SATSGATE_API_KEY` from the environment or from `./.env`: start the app from this folder, for example `uvicorn app:app`. See [Charge from inside a Python app](https://github.com/Mike-io-hash/satsgate/blob/main/proxy/README.md#charge-from-inside-a-python-app).
 
-`satsgate init` asks how you will charge when you run it yourself in a new folder. `--mode proxy` (the default) writes the proxy config. `--mode protect` or `--mode sdk` writes `satsgate-prices.json` and ends with one block to paste and, for protect, one command to run (`uvicorn main:app` or `uvicorn server:app`). `--prices-out` chooses another prices file. An agent passes `--mode` and `--json` and is not asked.
+`satsgate init` asks how you will charge when you run it yourself in a new folder. `--mode proxy` (the default) writes the proxy config. `--mode protect` or `--mode sdk` writes `satsgate-prices.json` and ends with one block to paste and, for protect, one command to run (`uvicorn main:app` or `uvicorn server:app`). `--prices-out` chooses another prices file, and the block to paste names it. An agent passes `--mode` and `--json` and is not asked.
+
+A re-run with `--mode protect` or `--mode sdk` keeps a prices file that loads and is of the same kind (`config: kept`): the table starts from your prices, `--price` flags go on top, and `--redetect` reads your API again and keeps USDC, the default price, the paths you made free, and the price of every route still published (`config: redetected`). A prices file that cannot be read, or is for the other kind (`"kind": "mcp"` when this run prices an API, or the reverse), is never overwritten: a person can type another file name, and an agent gets exit 3 `file_exists` with the fix.
+
+## Change a price
+
+```bash
+satsgate price                                   # show the table
+satsgate price /weather=15 /stats=free           # set a price, make a route free
+satsgate price deep_search=25 old_tool=remove    # MCP tools work the same way
+satsgate price --default 12                      # everything not listed (/** or *)
+satsgate price /weather=20 --dry-run --json      # what would change, nothing written
+```
+
+`satsgate price` edits the file `init` wrote in this folder: the prices file for protect and SDK (the one `init` recorded, or `--prices`), or `satsgate-proxy.yaml` for the proxy (or `--config`). It needs no network and no account, and checks the table with the same rules as `init`. A running app or proxy reads prices when it starts, so the last line is the exact command that applies the change: `Restart your app to apply it, for example: uvicorn main:app`, `Restart your code to apply it.`, `Stop the proxy and start it again to apply it: uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml`, or, next to `docker-compose.satsgate.yml`, `Restart the proxy to apply it: docker compose -f docker-compose.satsgate.yml restart`.
+
+It never rewrites a `satsgate-proxy.yaml` you edited by hand: it stops with exit 3 `config_edited` and the file stays as it is. `--json` prints one object: `status` (`shown`, `updated`, `unchanged`, `dry_run`, or on an error `usage`, `not_set_up`, `file_invalid`, `config_edited`, `symlink_refused`), `mode`, `kind`, `file`, `changes` (`target`, `before`, `after`), `catalog`, `restart_required`, `restart_command`, `next_steps`, and `error` (`code`, `message`, and `fix` when there is one). Exit 0 on success, 2 for a price or target that is not valid (`bad_price`, status `usage`; with `--json` it is in the object too), and 3 when nothing is set up (`no_config`, `no_prices`, fix `satsgate init`), the file cannot be used (`prices_file_invalid`, `config_edited`), or it is a symlink.
 
 ## Contributors' note
 
