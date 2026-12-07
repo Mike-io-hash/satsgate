@@ -17,6 +17,9 @@ Core 0.20.12. The hosted gate, the connect page, and every package are unchanged
 ### Changed
 - Balance texts read in sats, the same way as `satsgate status`: the low-balance advice says `It has 0.001 sats (0 sats and 1 millisat) left.`, the low-balance email `Your prepaid balance is low: 12.5 sats (12 sats and 500 millisats).`, and the zero-balance email `Your prepaid balance is 0 sats.` The API fields `balance_msat` and `balance_sats` are unchanged.
 
+### Fixed
+- A Lightning challenge or top-up could fail about once in 67,000 with `invalid macaroon` when the fixed bytes of the token (the payment hash in its identifier) spelled `L402` or `LSAT` in base64, because every retry kept those bytes in place. A retry now also changes the length of the macaroon location, an unsigned hint that no reader checks. The first try is unchanged.
+
 ## [Package release] - 2026-12-07
 
 `satsgate` 0.8.1. `satsgate-sdk` 0.11.1, `satsgate-proxy` 0.18.2, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged, and so are the pins.

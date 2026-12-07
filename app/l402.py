@@ -30,6 +30,9 @@ _DIGITS = re.compile(r"^(0|[1-9][0-9]{0,17})$")
 # Alby's fetch402 strips the first "L402" and the first "LSAT" from the whole
 # header. A macaroon whose base64 contains either substring would be corrupted.
 _ALBY_HEADER_TOKENS = ("L402", "LSAT")
+# Unsigned location hint. Retries use another length so every later byte lands in
+# another base64 group (lengths 8, 10 and 12: shifts 0, 2 and 1 bytes).
+_LOCATIONS = ("satsgate", "satsgate:1", "satsgate:100")
 
 
 @dataclass(frozen=True)
@@ -97,10 +100,11 @@ def _mint_macaroon_b64(
     client_id: int | None,
     payee: str | None,
     exp: int | None = None,
+    location: str = _LOCATIONS[0],
 ) -> str:
     token_id = secrets.token_bytes(32)
     mac = Macaroon(
-        location="satsgate",
+        location=location,
         identifier=_l402_identifier(payment_hash.lower(), token_id),
         key=secret,
         version=MACAROON_V2,
@@ -157,7 +161,11 @@ def make_macaroon(
     if not isinstance(resource, str):
         raise L402Error("resource mismatch")
 
-    for _ in range(8):
+    # The token must not contain L402 or LSAT (wallets split the header on them).
+    # A new token id cannot clear a match in the fixed bytes (the payment hash in
+    # the identifier, the caveats), so a retry also changes the location length.
+    # The first try is unchanged.
+    for attempt in range(8):
         token = _mint_macaroon_b64(
             secret=secret,
             kid=kid,
@@ -170,6 +178,7 @@ def make_macaroon(
             client_id=client_id,
             payee=payee,
             exp=exp,
+            location=_LOCATIONS[attempt % len(_LOCATIONS)],
         )
         if not any(marker in token for marker in _ALBY_HEADER_TOKENS):
             return token

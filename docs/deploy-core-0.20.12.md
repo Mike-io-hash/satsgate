@@ -6,6 +6,7 @@ This note is for a later deploy. It is not an authorization to deploy. Do not ru
 
 - Errors of the site and route API add `detail` and `fix`. Codes and HTTP statuses are unchanged.
 - The low-balance advice and the low and zero balance emails write the balance in sats.
+- A Lightning challenge or top-up no longer fails when the fixed bytes of its macaroon spell `L402` or `LSAT`. Tokens minted before the deploy keep working.
 - No new environment variable, no compose change, no database migration, no new dependency.
 
 ## Steps
