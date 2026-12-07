@@ -261,7 +261,9 @@ def test_prices_out_and_an_existing_prices_file(core: Core, work: Path) -> None:
     assert PriceList.load(work / "other.json").default_sats == 10
     taken = work / "taken"
     taken.mkdir()
-    (taken / "satsgate-prices.json").write_text('{"version": 1, "kind": "api", "default_sats": 3}\n', encoding="utf-8")
+    # A prices file of the other kind is not this run's table, so init still never overwrites it. (A file of the same kind is
+    # kept like satsgate-proxy.yaml: see tests/test_paso_e.py.)
+    (taken / "satsgate-prices.json").write_text('{"version": 1, "kind": "mcp", "default_sats": 3}\n', encoding="utf-8")
     code, body, _out, _err = invoke(taken, core.transport, mode="protect", prices=PRICES, usdc="off")
     assert code == 3 and body["status"] == "file_exists" and body["error"]["code"] == "file_exists"
     assert body["error"]["message"] == PRICES_EXISTS_ERROR.format(name="satsgate-prices.json", mode="protect", alt="my-prices.json")
@@ -277,7 +279,7 @@ def test_prices_out_and_an_existing_prices_file(core: Core, work: Path) -> None:
     assert first["account"]["fingerprint"] == body["account"]["fingerprint"]
     human = work / "human"
     human.mkdir()
-    (human / "satsgate-prices.json").write_text(text.replace("15", "16"), encoding="utf-8")
+    (human / "satsgate-prices.json").write_text(text.replace('"api"', '"mcp"'), encoding="utf-8")
     typed = Scripted(["\n", "alt.json\n", "n\n"], tty=True)
     code, _body, out, err = invoke(
         human,
@@ -293,12 +295,10 @@ def test_prices_out_and_an_existing_prices_file(core: Core, work: Path) -> None:
     assert code == 0, out + err
     assert PRICES_EXISTS_PROMPT.format(name="satsgate-prices.json") in err
     assert PriceList.load(human / "alt.json").default_sats == 10
-    assert not (human / "satsgate-prices.json").read_text(encoding="utf-8").startswith("{") or "16" in (
-        human / "satsgate-prices.json"
-    ).read_text(encoding="utf-8")
+    assert '"mcp"' in (human / "satsgate-prices.json").read_text(encoding="utf-8")
     stopped = work / "stop"
     stopped.mkdir()
-    (stopped / "satsgate-prices.json").write_text('{"version": 1, "kind": "api", "default_sats": 4}\n', encoding="utf-8")
+    (stopped / "satsgate-prices.json").write_text('{"version": 1, "kind": "mcp", "default_sats": 4}\n', encoding="utf-8")
     code, _body, out, err = invoke(
         stopped,
         core.transport,
@@ -420,7 +420,7 @@ def test_an_mcp_server_is_priced_per_tool_when_kind_was_not_chosen(core: Core, w
     assert body["kind"] == "api" and "kind_detected_mcp" not in body["warnings"]
     human = work / "human"
     human.mkdir()
-    yes = Scripted(["\n", "y\n", "\n", "n\n"], tty=True)
+    yes = Scripted(["y\n", "\n", "n\n"], tty=True)
     code, _body, out, err = invoke(
         human,
         core.transport,
@@ -439,7 +439,7 @@ def test_an_mcp_server_is_priced_per_tool_when_kind_was_not_chosen(core: Core, w
     code, _body, out, err = invoke(
         no,
         core.transport,
-        stdin=Scripted(["\n", "n\n", "\n", "n\n"], tty=True),
+        stdin=Scripted(["n\n", "\n", "n\n"], tty=True),
         json_mode=False,
         mode="protect",
         usdc="off",

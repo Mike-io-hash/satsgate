@@ -929,3 +929,25 @@ def from_yaml(data: dict[str, Any]) -> Catalog | None:
             row.price = price
     catalog.detection = {"source": "kept", "url": None, "count": len(kept), "detail": None}
     return catalog
+
+
+def from_prices(raw: dict[str, Any]) -> Catalog:
+    """The table a prices file holds. The reverse of `modes.prices_document`."""
+    kind = raw.get("kind") if raw.get("kind") in {"api", "mcp"} else "api"
+    table = Catalog(kind=str(kind), usdc=str(raw.get("usdc") or "off"))
+    # PriceList treats a missing free list as the built-in free paths. An explicit list, even empty, is kept.
+    if "free" in raw and raw["free"] is not None:
+        free_targets = raw["free"]
+    elif kind == "api":
+        free_targets = FREE_DEFAULTS
+    else:
+        free_targets = []
+    for target in free_targets:
+        source = "free_default" if kind == "api" and target in FREE_DEFAULTS else "kept"
+        table.rows.append(Row(str(target), "free", source))
+    for target, sats in (raw.get("prices") or {}).items():
+        table.rows.append(Row(str(target), int(sats), "kept"))
+    default = raw.get("default_sats", DEFAULT_SATS)
+    table.rows.append(Row(table.default_target, "free" if int(default) == 0 else int(default), "kept"))
+    table.detection = {"source": "kept", "url": None, "count": len(raw.get("prices") or {}), "detail": None}
+    return table

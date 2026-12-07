@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - 2026-12-07
+
+`satsgate` 0.7.0. `satsgate-sdk` 0.11.1, `satsgate-proxy` 0.18.2, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged, and so are the pins.
+
+### Added
+- `satsgate price` shows or changes what a route or an MCP tool costs, in the file `init` wrote: `satsgate price /weather=15 /stats=free deep_search=25 old=remove`, and `--default SATS` for everything not listed. It needs no network and no account, checks the table with the same rules as `init`, and ends with the exact command that applies it (restart your app, your code, or the proxy). `--json` prints one object with `status`, `changes`, `restart_required`, and `restart_command`. It does not rewrite a `satsgate-proxy.yaml` you edited by hand (exit 3, error `config_edited`).
+- Without `--upstream`, `satsgate init` looks for your API or MCP server on `127.0.0.1:3000` and then `127.0.0.1:8000` (the uvicorn default), and uses the first one that answers. A person is asked whether this is an API or an MCP server only when nothing answers.
+
+### Changed
+- Re-running `satsgate init --mode protect` or `--mode sdk` keeps a prices file that loads and is of the same kind, like `satsgate-proxy.yaml`: the table starts from your prices, `--price` flags go on top, and `--redetect` keeps the price of every route your API still publishes. Before, a re-run that did not write the exact same file stopped with `file_exists`. A file that cannot be read, or is for the other kind, still stops with `file_exists` and is never overwritten.
+- In protect and SDK mode the key line says `Restricted key` instead of `Proxy key`. Proxy mode is unchanged.
+- The last line after `satsgate init --mode protect` or `--mode sdk` tells you to run `satsgate price /path=SATS` (or edit the prices file) and then restart.
+
+### Fixed
+- With `--prices-out`, the code to paste names the file that was written. Before, it always said `satsgate-prices.json`.
+- A negative balance under one sat is written `-0.5 sats (-500 millisats)`, not `-0.5 sats (-0 sats and 500 millisats)`. Positive amounts are unchanged.
+
+Upgrade with `pip install -U satsgate`.
+
 ## [Package release] - 2026-12-06
 
 `satsgate-proxy` 0.18.2 (PyPI and GHCR) and `satsgate` 0.6.0. `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate-proxy` first, then `satsgate`.

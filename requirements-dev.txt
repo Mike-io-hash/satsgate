@@ -9,3 +9,6 @@ readme-renderer[md]>=46
 # In-process EVM for the EIP-1271 / ERC-6492 payee test. Not imported by the app.
 eth-tester==0.14.0b1
 py-evm==0.12.1b1
+# Real servers for the start-failure tests (tests/test_paso_d2b_logs.py). Without them those tests are skipped.
+gunicorn>=23
+hypercorn>=0.17
