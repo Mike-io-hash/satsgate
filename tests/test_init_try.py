@@ -649,3 +649,30 @@ def test_try_1_31_interactive_quota_failure_sets_free_unlocks_left_null(core: Co
     assert body["paid"]["origin_response"]["message"] == "Hello from behind the paywall."
     assert set(body["paid"]) == {"seconds", "origin_response", "unlocked", "already_unlocked", "free_unlocks_left"}
     assert _quota(core, work) == 499
+
+
+def test_try_1_10b_missing_address_fix_is_runnable_and_keeps_flags(core: Core, work: Path) -> None:
+    code, body, _out, _err = run(
+        work, core, lightning_address=None, sats=25, no_wait=True, accept_terms=True, no_qr=True, timeout=30
+    )
+    assert code == 2 and body["error"]["code"] == "missing_lightning_address"
+    assert body["error"]["message"] == "A Lightning Address is required. Pass --lightning-address."
+    fix = body["error"]["fix"]
+    assert fix.startswith("satsgate try --json")
+    assert "--lightning-address you@wallet.example" in fix
+    assert "--sats 25" in fix and "--no-wait" in fix and "--accept-terms" in fix and "--no-qr" in fix and "--timeout 30" in fix
+    assert "lightning-address None" not in fix and fix.count("lightning-address") == 1
+    assert core.transport.requests == []
+    assert not (work / ".satsgate").exists()
+
+
+def test_try_1_10c_invalid_address_fix_does_not_echo_the_bad_value(core: Core, work: Path) -> None:
+    code, body, _out, _err = run(work, core, lightning_address="4", sats=25, accept_terms=True)
+    assert code == 2 and body["error"]["code"] == "invalid_lightning_address"
+    assert body["error"]["message"] == "Lightning Address is not a user@domain name."
+    fix = body["error"]["fix"]
+    assert "lightning-address 4" not in fix and " 4" not in fix.split("lightning-address")[-1][:4]
+    assert "--lightning-address you@wallet.example" in fix
+    assert "--sats 25" in fix and "--accept-terms" in fix
+    assert "--no-wait" not in fix  # not passed
+    assert core.transport.requests == []

@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-07
 
+`satsgate` 0.8.1. `satsgate-sdk` 0.11.1, `satsgate-proxy` 0.18.2, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged, and so are the pins.
+
+### Fixed
+- `gate_receipts` makes its `.satsgate/` folder (owner only) when your server has none, so a deploy of the app, `satsgate-gate.json` and `SATSGATE_ORIGIN_SECRET` starts. When the disk cannot be written it stops with `error=receipt_store_unavailable` and the one-line `store=` fix, not a SQLite traceback.
+- When the origin check does not pass, `init` says why in plain words (another secret, not redeployed, not the server you deployed) with one next step, and an agent gets it in `action_required` (also on the first run, while the server is not set up yet: `origin_check_needed`). The warning is `origin_check_failed`; it was `origin_check_origin_check_failed`.
+- A re-run of `init --mode gate` keeps the `free` list and the line "sells N routes and leaves M free" that the first run wrote. `satsgate-gate.json` has a new key, `free_found`.
+- A person who mistypes the Lightning Address is asked again (3 tries). An agent still gets exit 2 with the same message, and now a `fix`: the full command with every other flag and `--lightning-address you@wallet.example`. `satsgate init` and `satsgate try` do this for a missing address too, and `satsgate try` for an invalid one. The invalid value is never repeated.
+
+## [Package release] - 2026-12-07
+
 `satsgate` 0.8.0. `satsgate-sdk` 0.11.1, `satsgate-proxy` 0.18.2, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged, and so are the pins.
 
 ### Added
