@@ -16,10 +16,11 @@ uvx satsgate init
 
 or `pip install satsgate`, then `satsgate init`.
 
-Three commands:
+Four commands:
 
 - `satsgate try` pays a demo paywall once, to your own Lightning Address, so you see a real 402 paid and unlocked before you configure anything of your own.
-- `satsgate init` writes the config for your API or your remote MCP server.
+- `satsgate init` writes the config for your API or your remote MCP server, or sets up a site on the hosted gate (`--mode gate`).
+- `satsgate price` shows or changes a price.
 - `satsgate status` reads the setup back.
 
 ## Try it
@@ -87,9 +88,9 @@ satsgate status --check-address
 
 ## Terms
 
-On a server that asks for terms acceptance, `init`, `try`, and `status` take `--accept-terms`. A person running `satsgate init` or `satsgate try` is asked once, after the account is ready and before the test 402 or the invoice, with the vendor declaration and a link to the terms. An agent is never asked, and nothing is recorded without `--accept-terms`. JSON output adds `terms`: `version`, `accepted`, `can_charge`, `grace_until`, and `next_step` (null on a server that does not ask).
+On a server that asks for terms acceptance, `init`, `try`, and `status` take `--accept-terms`. A person running `satsgate init` is asked right after the account is created, before keys, files, prices, or a site, with the vendor declaration and a link to the terms. If they say no, setup goes on and they are asked once more before the test 402 (on the hosted gate, before the site is created). `satsgate try` asks once, after the account is ready and before the invoice. An agent is never asked, and nothing is recorded without `--accept-terms`: at each of those two points `init --json` adds an `action_required` event (one JSON line on stderr, repeated in `events`) with `reason: terms_not_accepted`, `point` (`after_account`, `before_check`, or `before_site`), the version, the link, and the exact command. JSON output adds `terms`: `version`, `accepted`, `can_charge`, `grace_until`, and `next_step` (null on a server that does not ask).
 
-When the account cannot charge yet, `init` and `try` keep the setup, skip the test 402 or the invoice, and end with exit 0, `status: "terms_required"`, and the next step. `status` lists `terms_not_accepted` under warnings and exits 3. Both add the item to `action_required` with the exact command. An existing account inside the grace period keeps working and sees the date. `satsgate status --accept-terms` accepts for the account in this folder. In a terminal, `status` ends with `Status: OK.` or `Status: needs attention (...)`.
+When the account cannot charge yet, `init` and `try` keep the setup, skip the test 402 or the invoice, and end with exit 0, `status: "terms_required"`, and the next step (`init --json` also sets `fix` to the full command with `--accept-terms`). On the hosted gate no site is created until the terms are accepted. `status` lists `terms_not_accepted` under warnings and exits 3. Both add the item to `action_required` with the exact command. An existing account inside the grace period keeps working and sees the date. `satsgate status --accept-terms` accepts for the account in this folder. In a terminal, `status` ends with `Status: OK.` or `Status: needs attention (...)`.
 
 ## Human and agent
 
@@ -101,9 +102,11 @@ satsgate init --json --lightning-address merchant@pay.example --usdc=test
 satsgate init --docker --framework fastapi
 ```
 
-JSON (`schema_version` 1) includes `ok`, `status`, `exit_code`, `api_url`, `kind`, `account` (`client_id`, `key_preview`, `fingerprint`, `reused`), `payee_lightning_address`, `usdc` (`enabled`, `connect_link_file`, `expires_at`, and since 0.5.0 `status` on, off, or pending, `mode`, `wallet_verified`), `files`, `route`, `config`, `catalog`, `detection`, `test_402`, `lud21`, `address_options`, `start_command`, `next_steps`, `action_required`, `warnings`, and `error`. Since 0.5.3, `usdc` adds `expires_at_iso` (the same time as `expires_at`, in UTC), and `action_required` lists what only the owner can finish, each as `{reason, detail, command}`: `terms_not_accepted`, `usdc_pending`, `env_not_gitignored`, `env_is_group_readable`. Exit codes do not change for them. A failed run keeps `catalog` and `detection`, and its `next_steps` repeat the fix. A key is shown as `sg_…` or `sgr_…` plus the last four characters, and as a fingerprint. The connect link is not a JSON field.
+JSON (`schema_version` 1) includes `ok`, `status`, `exit_code`, `api_url`, `kind`, `account` (`client_id`, `key_preview`, `fingerprint`, `reused`), `payee_lightning_address`, `usdc` (`enabled`, `connect_link_file`, `expires_at`, and since 0.5.0 `status` on, off, or pending, `mode`, `wallet_verified`), `files`, `route`, `config`, `catalog`, `detection`, `test_402`, `lud21`, `address_options`, `start_command`, `next_steps`, `action_required`, `warnings`, and `error`. Since 0.5.3, `usdc` adds `expires_at_iso` (the same time as `expires_at`, in UTC), and `action_required` lists what only the owner can finish, each as `{reason, detail, command}`: `terms_not_accepted`, `usdc_pending`, `env_not_gitignored`, `env_is_group_readable`. Exit codes do not change for them. Since 0.8.0, `events` lists the `lud21_checked` and `action_required` events (each is also one JSON line on stderr), `lud21.checked` is `at_address` when the address was checked as it was typed, and `--mode gate` adds `gate`. A failed run keeps `catalog` and `detection`, and its `next_steps` repeat the fix. A key is shown as `sg_…` or `sgr_…` plus the last four characters, and as a fingerprint. The connect link is not a JSON field.
 
 ## LUD-21 check
+
+Right after the Lightning Address is typed or passed, before any account is created, `init` asks the address provider for a test invoice (LNURL-pay, at the smallest amount it accepts) and reads its LUD-21 `verify` link once. Nothing is paid; the invoice expires by itself. That request comes from this machine, so the provider sees its IP. A person sees the answer at once and can type another address. An agent gets a `lud21_checked` event and `lud21` with `checked: "at_address"`. When the provider does not answer (no network, a timeout), nothing is said here and the check below still runs; it says nothing more when it agrees.
 
 After the test 402, `init` asks the core once for the status of that unpaid test invoice. It is a read: nothing is paid, nothing is debited, and no second invoice is created. The answer shows whether the Lightning Address advertises LUD-21 verify.
 
@@ -130,7 +133,8 @@ Exit codes: 0 done, 1 the API or the network failed, 2 usage, 3 a human has to d
 | `.satsgate/` | 0700 | directory |
 | `.satsgate/account.env` | 0600 | `SATSGATE_ACCOUNT_KEY` |
 | `.satsgate/.gitignore` | | `*` |
-| `.env` | 0600 when created here | `SATSGATE_API_KEY`, `SATSGATE_ORIGIN_SECRET` |
+| `.env` | 0600 when created here | `SATSGATE_API_KEY`, `SATSGATE_ORIGIN_SECRET` (hosted gate: `SATSGATE_ORIGIN_SECRET` only) |
+| `satsgate-gate.json` | | hosted gate: the site, the paths it sells, and the free paths; no secrets |
 | `satsgate-proxy.yaml` | | proxy config, no secrets |
 | `.satsgate/connect-link.txt` | 0600 | wallet link (both modes; a person also sees it once on screen) |
 | `.satsgate/last-check.json` | 0600 | last LUD-21 result for `status`; a cache, not listed in `files` |
@@ -163,7 +167,7 @@ Lightning has no test network. A paid Lightning request moves real sats to the m
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-`satsgate` 0.7.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.18.2`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
+`satsgate` 0.8.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.18.2`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
 
 ## Inside a Python app
 
@@ -172,6 +176,26 @@ A FastAPI or Starlette app can skip the proxy: put `@paid(sats=10)` under the ro
 `satsgate init` asks how you will charge when you run it yourself in a new folder. `--mode proxy` (the default) writes the proxy config. `--mode protect` or `--mode sdk` writes `satsgate-prices.json` and ends with one block to paste and, for protect, one command to run (`uvicorn main:app` or `uvicorn server:app`). `--prices-out` chooses another prices file, and the block to paste names it. An agent passes `--mode` and `--json` and is not asked.
 
 A re-run with `--mode protect` or `--mode sdk` keeps a prices file that loads and is of the same kind (`config: kept`): the table starts from your prices, `--price` flags go on top, and `--redetect` reads your API again and keeps USDC, the default price, the paths you made free, and the price of every route still published (`config: redetected`). A prices file that cannot be read, or is for the other kind (`"kind": "mcp"` when this run prices an API, or the reverse), is never overwritten: a person can type another file name, and an agent gets exit 3 `file_exists` with the fix.
+
+## Hosted gate
+
+```bash
+satsgate init --mode gate --public-url https://api.example.com
+satsgate init --json --mode gate --public-url https://api.example.com --lightning-address merchant@pay.example --accept-terms
+```
+
+Buyers pay on `https://gate.satsgate.org/<site>/<route>` and repeat the request at your API with `Satsgate-Receipt`; your app only checks that receipt. HTTP APIs only: for an MCP server, use `--mode protect` or the proxy. A person who picks the hosted gate for an MCP server is offered protect, then the proxy, on the spot; an agent gets exit 2 `gate_api_only` and `fix` with the `--mode protect` command.
+
+`init --mode gate` asks for the Lightning Address, creates the account, asks for the terms, then the public https URL of your API (`--public-url`) and the site name (`--site`, default the folder name). It creates the site, writes its secret to `.env` as `SATSGATE_ORIGIN_SECRET` before anything else, sells the routes your API publishes at their prices (free rows are not sold; paths not listed are not sold, and your server serves them as it does today), and writes `satsgate-gate.json` (the site, the paths it sells, and the free paths; no secrets). The same USDC on Base question and flags as the other modes apply. No restricted `sgr_` key is minted: the site is managed with the account key in `.satsgate/account.env`.
+
+On your server, `pip install satsgate` and add two lines after you create your FastAPI or Starlette app:
+
+```python
+from satsgate import gate_receipts
+app = gate_receipts(app)
+```
+
+Deploy it with `SATSGATE_ORIGIN_SECRET` and `satsgate-gate.json`, then run `satsgate init --mode gate` again. It checks your server (`GET /.well-known/satsgate-check`), and the site goes live. Until then `init` ends with `status: origin_check_needed`. A re-run never creates a second site: it finds the site by `--site`, by `satsgate-gate.json`, or by the same `--public-url`. `--rotate-secret` makes a new site secret and saves it in `.env`; your server needs the new value. JSON adds `gate`: `site`, `gate_url`, `origin_url`, `status`, `live`, `routes`, `free`, `added`, `updated`, `not_in_table`, `not_sold`, `default_sats`, `origin_check`, `why_not_live`, `terms_applied`, `secret`, and `usdc`. Every stop has a code and, when there is one, a `fix` command: `missing_public_url`, `slug_taken`, `site_limit` (3 sites per account), `route_limit` (200 routes per site), `no_routes`, `env_conflict`, `payee_flagged`; terms not accepted end with `status: terms_required`. Stops happen before the site is created whenever they can. `satsgate status` shows the site, its routes, whether it is live, and whether `.env` holds the site secret (warnings `gate_secret_not_in_env` and `gate_secret_mismatch`).
 
 ## Change a price
 
@@ -184,6 +208,8 @@ satsgate price /weather=20 --dry-run --json      # what would change, nothing wr
 ```
 
 `satsgate price` edits the file `init` wrote in this folder: the prices file for protect and SDK (the one `init` recorded, or `--prices`), or `satsgate-proxy.yaml` for the proxy (or `--config`). It needs no network and no account, and checks the table with the same rules as `init`. A running app or proxy reads prices when it starts, so the last line is the exact command that applies the change: `Restart your app to apply it, for example: uvicorn main:app`, `Restart your code to apply it.`, `Stop the proxy and start it again to apply it: uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml`, or, next to `docker-compose.satsgate.yml`, `Restart the proxy to apply it: docker compose -f docker-compose.satsgate.yml restart`.
+
+On the hosted gate, `satsgate price` changes the site itself with one call to the Satsgate API, using the account key in `.satsgate/account.env`, so it needs the network. The change is live at once, with nothing to restart, and `satsgate-gate.json` is rewritten; `gate_receipts` reads it again by itself. There is no default price on the hosted gate (`gate_no_default`).
 
 It never rewrites a `satsgate-proxy.yaml` you edited by hand: it stops with exit 3 `config_edited` and the file stays as it is. `--json` prints one object: `status` (`shown`, `updated`, `unchanged`, `dry_run`, or on an error `usage`, `not_set_up`, `file_invalid`, `config_edited`, `symlink_refused`), `mode`, `kind`, `file`, `changes` (`target`, `before`, `after`), `catalog`, `restart_required`, `restart_command`, `next_steps`, and `error` (`code`, `message`, and `fix` when there is one). Exit 0 on success, 2 for a price or target that is not valid (`bad_price`, status `usage`; with `--json` it is in the object too), and 3 when nothing is set up (`no_config`, `no_prices`, fix `satsgate init`), the file cannot be used (`prices_file_invalid`, `config_edited`), or it is a symlink.
 

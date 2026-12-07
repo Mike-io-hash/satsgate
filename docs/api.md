@@ -268,10 +268,12 @@ from satsgate_sdk.receipts import SatsgateReceiptMiddleware, SqliteReceiptStore
 app = SatsgateReceiptMiddleware(
     app,
     site="my-shop",
-    secret=os.environ["SATSGATE_SITE_SECRET"],
+    secret=os.environ["SATSGATE_ORIGIN_SECRET"],
     store=SqliteReceiptStore("/data/receipts.sqlite3"),
 )
 ```
+
+`satsgate init --mode gate` writes this secret as `SATSGATE_ORIGIN_SECRET` in `.env`. `from satsgate import gate_receipts` reads that name.
 
 ```bash
 curl -s -X POST https://api.satsgate.org/v1/sites \

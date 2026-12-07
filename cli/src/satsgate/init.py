@@ -31,6 +31,8 @@ from satsgate_sdk import PriceList, PricesError, SatsgateClient, SatsgateError, 
 
 from satsgate import catalog as price_table
 from satsgate import files, guide, modes
+from satsgate import gate as gate_flow
+from satsgate import lud21 as lud21_flow
 from satsgate import terms as terms_flow
 
 DEFAULT_API = "https://api.satsgate.org"
@@ -108,6 +110,8 @@ class InitOptions:
     redetect: bool = False
     mode: str | None = None
     prices_out: str | None = None
+    site: str | None = None
+    rotate_secret: bool = False
 
 
 @dataclass
@@ -152,6 +156,7 @@ class _Run:
     terms: dict[str, Any] | None = None
     action_required: list[dict[str, str]] = field(default_factory=list)
     lud21_shown: str | None = None  # the LUD-21 detail already printed, so it is not repeated
+    lud21_offered: bool = False  # "Try another Lightning Address?" was already asked when the address was typed
     kept_edited: bool = False
     human: bool = False
     table_kept: bool = False
@@ -160,6 +165,9 @@ class _Run:
     snippet: str | None = None
     kind_locked: bool = False
     kind_detected_note: str | None = None
+    gate: dict[str, Any] | None = None
+    events: list[dict[str, Any]] = field(default_factory=list)
+    found_routes: list[str] = field(default_factory=list)  # what detection listed; not in the JSON
 
 
 class _Console:
@@ -300,6 +308,14 @@ class _NoUpstream(httpx.BaseTransport):
         raise httpx.ConnectError("no upstream in this run", request=request)
 
 
+def _lnurl_transport(transport: Any) -> Any:
+    """The address's own LNURL-pay server. An injected transport without `lnurl` never reaches a real one."""
+    if transport is None:
+        return None
+    lnurl = getattr(transport, "lnurl", None)
+    return lnurl if lnurl is not None else _NoUpstream()
+
+
 def _upstream_transport(transport: Any) -> Any:
     if transport is None:
         return None
@@ -359,9 +375,17 @@ def _payload(run: _Run) -> dict[str, Any]:
         "warnings": list(run.warnings),
         "error": error,
     }
-    if run.mode in {"protect", "sdk"}:
+    if run.events:
+        body["events"] = [dict(item) for item in run.events]
+    if run.status == "terms_required":
+        command = next((a["command"] for a in run.action_required if a.get("reason") == "terms_not_accepted"), None)
+        if command:
+            body["fix"] = command
+    if run.mode in {"protect", "sdk", "gate"}:
         body["prices_file"] = run.prices_file
         body["snippet"] = run.snippet
+    if run.mode == "gate":
+        body["gate"] = run.gate
     if error and "retry_after_seconds" in error:
         body["retry_after_seconds"] = error["retry_after_seconds"]
     return body
@@ -370,8 +394,12 @@ def _payload(run: _Run) -> dict[str, Any]:
 def _emit(console: _Console, run: _Run) -> None:
     if console.human:
         if run.exit_code == 0 and run.status == "terms_required" and run.terms:
-            console.say(str(run.terms["next_step"]))
-        elif run.exit_code == 0 and run.mode not in {"protect", "sdk"}:
+            command = next((a["command"] for a in run.action_required if a.get("reason") == "terms_not_accepted"), None)
+            if command and run.mode != "gate":
+                console.say(f"Not accepted, so nothing is charged yet. To accept and finish: {command}")
+            else:
+                console.say(str(run.terms["next_step"]))
+        elif run.exit_code == 0 and run.mode not in {"protect", "sdk", "gate"}:
             console.say("Ready.")
         elif run.error:
             console.say(run.error["message"])
@@ -1306,10 +1334,70 @@ def _check_lud21(run: _Run, settings: Settings, transport: Any, resource: str = 
         return
     if state is False:
         run.lud21 = {"supported": False, "detail": _LUD21_NO}
-        run.warnings.append("lud21_not_supported")
+        _warn_once(run, "lud21_not_supported")
         return
+    if run.lud21 and run.lud21.get("supported") is not None:
+        return  # The check at the address already answered; an unreadable test challenge does not undo it.
     run.lud21 = {"supported": None, "detail": _LUD21_UNKNOWN}
-    run.warnings.append("lud21_not_checked")
+    _warn_once(run, "lud21_not_checked")
+
+
+def _warn_once(run: _Run, code: str) -> None:
+    if code not in run.warnings:
+        run.warnings.append(code)
+
+
+def _lud21_at_address(run: _Run, console: _Console, options: InitOptions, address: str, transport: Any) -> str:
+    """The LUD-21 check when the address is typed, before any account or route. Returns the address to use.
+
+    A person sees the answer at once and can type another address. An agent gets a `lud21_checked` event.
+    Not checked (offline, timeout): nothing is said here; the check after the test 402 still runs (not on the gate)."""
+    tries = 0
+    while True:
+        result = lud21_flow.probe(address, transport=_lnurl_transport(transport))
+        state = result["supported"]
+        for code in ("lud21_not_supported", "lud21_not_checked"):
+            if code in run.warnings:
+                run.warnings.remove(code)
+        if state is None:
+            run.lud21 = None
+            if options.mode == "gate":
+                run.lud21 = {"supported": None, "detail": _LUD21_UNKNOWN, "checked": "at_address", "reason": result["reason"]}
+                _warn_once(run, "lud21_not_checked")
+            return address
+        detail = _LUD21_YES if state else _LUD21_NO
+        run.lud21 = {"supported": state, "detail": detail, "checked": "at_address"}
+        if not state:
+            _warn_once(run, "lud21_not_supported")
+        event = {"event": "lud21_checked", "lightning_address": address, "supported": state, "detail": detail}
+        run.events.append(event)
+        if not console.human:
+            console.stderr.write(json.dumps(event) + "\n")
+            console.stderr.flush()
+            return address
+        if state:
+            console.step(f"Checked: {detail}")
+            run.lud21_shown = detail
+            run.lud21_offered = False  # a later "no" from the core about this address still gets the offer
+            return address
+        if run.lud21_shown != detail:
+            console.say(detail)
+            console.say("This address works for agents. A person paying the QR may not be able to finish.")
+            for line in guide.guide_lines()[1:]:
+                console.say(line)
+        run.lud21_shown = detail
+        run.lud21_offered = True
+        if tries >= _MAX_ADDRESS_RETRIES:
+            return address
+        answer = console.ask("Try another Lightning Address? [y/N] ")
+        if answer.strip().lower() not in {"y", "yes"}:
+            return address
+        new = normalize_address(console.ask("Lightning Address: "))
+        if not looks_like_lightning_address(new):
+            console.say("That is not a user@domain name. The current address stays.")
+            return address
+        address = new
+        tries += 1
 
 
 @dataclass
@@ -1500,6 +1588,62 @@ def _env_key_ok(run: _Run, root: Path, console: _Console, options: InitOptions, 
     return False
 
 
+def _terms_event(run: _Run, options: InitOptions, console: _Console, point: str) -> None:
+    """The terms are still not accepted at this point. An agent gets a machine-readable event; init goes on."""
+    terms = run.terms or {}
+    command = _rerun(options, human=console.human, accept_terms=True)
+    if terms.get("can_charge") and terms.get("grace_until"):
+        effect = f"Charging continues through {terms['grace_until']} UTC. Accept before then to keep charging."
+    else:
+        effect = "Nothing is charged until the owner accepts."
+    event = {
+        "event": "action_required",
+        "reason": "terms_not_accepted",
+        "point": point,
+        "terms_version": terms.get("version"),
+        "terms_url": run.terms_url or terms_flow.DEFAULT_URL,
+        "detail": f"The Satsgate terms (version {terms.get('version')}) are not accepted. {effect} Read them, then add --accept-terms.",
+        "command": command,
+        "will_ask_again": point == "after_account",
+    }
+    run.events.append(event)
+    if console.human:
+        if point == "after_account":
+            later = "before your site is created" if options.mode == "gate" else "before the check"
+            console.say(f"Not accepted yet. Setup goes on, and you will be asked once more {later}.")
+    else:
+        console.stderr.write(json.dumps(event) + "\n")
+        console.stderr.flush()
+
+
+def _terms_point(
+    run: _Run, options: InitOptions, console: _Console, peeked: dict, transport: Any, api_url: str, point: str
+) -> None:
+    """One of the two places init asks for the terms: right after the account (after_account) and again before the
+    first thing that charges or creates (before_check, or before_site on the hosted gate)."""
+    if run.terms is not None and run.terms.get("accepted"):
+        return
+    run.terms = terms_flow.settle(
+        peeked,
+        api_url=api_url,
+        key=run.account_key,
+        transport=transport,
+        accept=options.accept_terms,
+        ask=console.ask if console.human else None,
+        say=console.say if console.human else None,
+        warnings=run.warnings,
+        again=point != "after_account",
+    )
+    if run.terms is not None and not run.terms.get("accepted"):
+        _terms_event(run, options, console, point)
+
+
+def _check_ok_text(price: Any, tool: bool) -> str:
+    if tool:
+        return f"Check OK: an unpaid tool call got the {price} sats 402 (the in-band payment notice of MCP). Nothing was paid."
+    return f"Check OK: an unpaid request got the {price} sats 402. Nothing was paid."
+
+
 def _finish_kept_edited(
     run: _Run, options: InitOptions, console: _Console, root: Path, peeked: dict, transport: Any, existing: _Existing
 ) -> None:
@@ -1507,16 +1651,7 @@ def _finish_kept_edited(
     yaml_path = _yaml_path(root, options)
     _mark(run, root, yaml_path, "unchanged", restricted=True)
     console.step(f"Prices: {yaml_path.name} was edited by hand and is kept as it is.")
-    run.terms = terms_flow.settle(
-        peeked,
-        api_url=run.api_url,
-        key=run.account_key,
-        transport=transport,
-        accept=options.accept_terms,
-        ask=console.ask if console.human else None,
-        say=console.say if console.human else None,
-        warnings=run.warnings,
-    )
+    _terms_point(run, options, console, peeked, transport, run.api_url, "before_check")
     run.warnings.append("config_kept_edited")
     if not _copy_snippets(run, root, console, options.framework or "none"):
         return
@@ -1525,7 +1660,8 @@ def _finish_kept_edited(
         if compose is None:
             return
     _fill_next_steps(run, options, None, existing)
-    if run.terms and run.terms.get("next_step"):
+    # A person gets the exact command in "Action needed" and in the last line; the core text names other ways.
+    if run.terms and run.terms.get("next_step") and not console.human:
         run.next_steps.insert(0, str(run.terms["next_step"]))
     if run.terms is not None and not run.terms["can_charge"]:
         run.status = "terms_required"
@@ -1779,6 +1915,15 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
 def _rerun(options: InitOptions, *, human: bool, usdc: str | None = None, accept_terms: bool = False) -> str:
     """The exact command to run init again with the same choices. No --json for a person."""
     parts = ["satsgate", "init"] + ([] if human else ["--json"])
+    if options.mode in {"protect", "sdk", "gate"}:
+        parts += ["--mode", str(options.mode)]
+        if options.mode != "gate" and options.prices_out:
+            parts += ["--prices-out", options.prices_out]
+    if options.mode == "gate":
+        if options.public_url:
+            parts += ["--public-url", options.public_url]
+        if options.site:
+            parts += ["--site", options.site]
     if options.api_url:
         parts += ["--api-url", options.api_url]
     if options.lightning_address:
@@ -1822,7 +1967,11 @@ def _fill_actions(run: _Run, options: InitOptions, *, human: bool) -> None:
                 "command": _rerun(options, human=human, usdc=run.usdc_mode or "live"),
             }
         )
-    holds = "the restricted key" if options.mode in {"protect", "sdk"} else "the proxy key and the origin secret"
+    holds = (
+        "the restricted key"
+        if options.mode in {"protect", "sdk"}
+        else "the site secret" if options.mode == "gate" else "the proxy key and the origin secret"
+    )
     if "env_not_gitignored" in run.warnings:
         actions.append(
             {
@@ -1957,6 +2106,8 @@ def _address_guide(run: _Run, console: _Console) -> None:
 def _offer_other_address(run: _Run, console: _Console, client: SatsgateClient, probe_and_check: Any) -> bool:
     """Human mode only. After a `false` LUD-21 answer, offer another address. The YAML does not change."""
     tries = 0
+    if run.lud21_offered and run.lud21 and run.lud21.get("supported") is False:
+        return True  # Already offered when the address was typed; the test 402 says the same.
     while console.human and run.lud21 and run.lud21.get("supported") is False and tries < _MAX_ADDRESS_RETRIES:
         if run.lud21_shown != str(run.lud21["detail"]):
             console.say(str(run.lud21["detail"]))
@@ -2076,6 +2227,7 @@ def _build_table(
                 run.config_state = "redetected"
                 _carry_prices(table, existing.table)
         if found:
+            run.found_routes = list(found)
             console.step(f"Found {len(found)} {what} at {detail['url']}.")
             if detail.get("detail"):
                 run.warnings.append("catalog_truncated" if "truncated" in str(detail["detail"]) else "catalog_names_skipped")
@@ -2128,6 +2280,11 @@ _PROXY_ONLY_FLAGS = (
     "--docker and --framework are for the proxy. With --mode protect or sdk there is no proxy to run."
 )
 _YAML_OUT_APP = "--yaml-out is for the proxy. With --mode protect or sdk, use --prices-out."
+_GATE_FLAGS = (
+    "--docker, --framework, --yaml-out, --prices-out and --path are not used with --mode gate: "
+    "the hosted gate holds the prices and init writes satsgate-gate.json."
+)
+_GATE_ONLY_FLAGS = "--site and --rotate-secret are for the hosted gate. Add --mode gate."
 
 
 def _prices_path(root: Path, options: InitOptions) -> Path:
@@ -2141,11 +2298,17 @@ def _prices_path(root: Path, options: InitOptions) -> Path:
 def _mode_flag_problem(options: InitOptions) -> str | None:
     if options.prices_out and options.mode == "proxy":
         return _PRICES_OUT_NEEDS_MODE
+    if options.mode == "gate" and (
+        options.docker or options.framework not in {None, "none"} or options.yaml_out or options.prices_out or options.path
+    ):
+        return _GATE_FLAGS
     if options.mode in {"protect", "sdk"}:
         if options.docker or options.framework not in {None, "none"}:
             return _PROXY_ONLY_FLAGS
         if options.yaml_out:
             return _YAML_OUT_APP
+    if options.mode not in {"gate", None} and (options.site or options.rotate_secret):
+        return _GATE_ONLY_FLAGS
     return None
 
 
@@ -2176,6 +2339,8 @@ def _take_recorded_mode(options: InitOptions, run: _Run, root: Path) -> None:
                 options.kind = str(data["kind"])
                 run.kind_locked = True
             saved_prices = data.get("prices_file")
+            if options.mode == "gate":
+                return  # the gate file is not a --prices-out file
             if options.prices_out is None and isinstance(saved_prices, str) and saved_prices:
                 options.prices_out = saved_prices
             return
@@ -2197,9 +2362,68 @@ def _ask_mode(console: _Console) -> str:
             return "protect"
         if choice == "3":
             return "sdk"
+        if choice == "4":
+            return "gate"
 
 
 _UPSTREAM_CANDIDATES = (_API_UPSTREAM, _MCP_UPSTREAM)
+
+
+
+def _mcp_rerun(options: InitOptions, *, human: bool, mode: str) -> str:
+    saved, site, rotate = options.mode, options.site, options.rotate_secret
+    options.mode, options.site, options.rotate_secret = mode, None, False
+    try:
+        command = _rerun(options, human=human)
+        # Proxy is the default, so _rerun omits --mode; spell it out when this is the alternative to the gate.
+        if mode == "proxy" and "--mode " not in command:
+            command = (
+                command.replace("init --json ", "init --json --mode proxy ", 1)
+                if " init --json " in f" {command} "
+                else command.replace("init ", "init --mode proxy ", 1)
+            )
+        return command
+    finally:
+        options.mode, options.site, options.rotate_secret = saved, site, rotate
+
+
+def _yes(raw: str, *, default_yes: bool) -> bool | None:
+    text = raw.strip().lower()
+    if text == "":
+        return default_yes
+    if text in {"y", "yes"}:
+        return True
+    if text in {"n", "no"}:
+        return False
+    return None
+
+
+def _offer_gate_mcp(run: _Run, options: InitOptions, console: _Console) -> bool:
+    """The hosted gate does not price MCP tools. A person can switch to protect or the proxy; an agent gets the command."""
+    protect = _mcp_rerun(options, human=console.human, mode="protect")
+    proxy = _mcp_rerun(options, human=console.human, mode="proxy")
+    if console.human:
+        while True:
+            answer = _yes(console.ask(modes.GATE_MCP_PROTECT_PROMPT), default_yes=True)
+            if answer is True:
+                options.mode, options.site, options.rotate_secret = "protect", None, False
+                console.step("Charging from inside your Python app (protect), per tool.")
+                return True
+            if answer is False:
+                break
+        while True:
+            answer = _yes(console.ask(modes.GATE_MCP_PROXY_PROMPT), default_yes=True)
+            if answer is True:
+                options.mode, options.site, options.rotate_secret = "proxy", None, False
+                console.step("Charging with a proxy in front of your MCP server, per tool.")
+                return True
+            if answer is False:
+                break
+    message = f"{modes.GATE_API_ONLY} Then run: {protect}  (or the proxy: {proxy})"
+    _fail(run, code="gate_api_only", step="validate", message=message, exit_code=2, status="usage")
+    run.error["fix"] = protect
+    run.next_steps = [message]
+    return False
 
 
 def _sniff_upstream(options: InitOptions, transport: Any, kind: str | None) -> tuple[str | None, str | None]:
@@ -2550,16 +2774,7 @@ def _finish_in_app(
         _fail(run, code="prices_file_invalid", step="write_prices", message=str(exc), exit_code=1, status="failed")
         return
     prices_name = _rel(root, prices_path)
-    run.terms = terms_flow.settle(
-        peeked,
-        api_url=raw_url,
-        key=run.account_key,
-        transport=sdk_transport,
-        accept=options.accept_terms,
-        ask=console.ask if console.human else None,
-        say=console.say if console.human else None,
-        warnings=run.warnings,
-    )
+    _terms_point(run, options, console, peeked, sdk_transport, raw_url, "before_check")
     charge_ok = run.terms is None or bool(run.terms["can_charge"])
     target = _priced_target(options, table, price_list)
     probe = _client(raw_url, run.api_key, sdk_transport)
@@ -2567,7 +2782,7 @@ def _finish_in_app(
     def probe_and_check() -> bool:
         if not _probe_in_app(run, probe, options, target):
             return False
-        console.step(f"Check OK: an unpaid request got the {target['price']} sats 402. Nothing was paid.")
+        console.step(_check_ok_text(target["price"], bool(target.get("tool"))))
         settings = SimpleNamespace(core_base_url=raw_url, api_key=run.api_key)
         _check_lud21(run, settings, sdk_transport, target["resource"])
         save_last_check(run, root, run.payee or "", (run.lud21 or {}).get("supported"))
@@ -2606,7 +2821,8 @@ def _finish_in_app(
     run.catalog = price_table.to_json(table)
     run.detection = dict(table.detection)
     _fill_app_steps(run, options, price_list, prices_name)
-    if run.terms and run.terms.get("next_step"):
+    # A person gets the exact command in "Action needed" and in the last line; the core text names other ways.
+    if run.terms and run.terms.get("next_step") and not console.human:
         run.next_steps.insert(0, str(run.terms["next_step"]))
     if not charge_ok:
         run.status = "terms_required"
@@ -2636,7 +2852,10 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     if not _reject_mode_flags(run, options, console):
         return
     checked = [_account_path(root), root / ".env"]
-    checked.append(_prices_path(root, options) if options.mode in {"protect", "sdk"} else _yaml_path(root, options))
+    if options.mode == "gate":
+        checked.append(root / gate_flow.GATE_FILE)
+    else:
+        checked.append(_prices_path(root, options) if options.mode in {"protect", "sdk"} else _yaml_path(root, options))
     for path in checked:
         if path.is_symlink():
             _fail(
@@ -2651,7 +2870,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     ok, request = _usdc_request(run, options)
     if not ok:
         return
-    app_mode = options.mode in {"protect", "sdk"}
+    app_mode = options.mode in {"protect", "sdk", "gate"}
     existing = _Existing() if app_mode else _existing_yaml(root, options, raw_url)
     yaml_name = _yaml_path(root, options).name
     if existing.state == "foreign":
@@ -2713,7 +2932,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     run.mode = options.mode
     if not _reject_mode_flags(run, options, console):
         return
-    if options.mode in {"protect", "sdk"} and not app_mode:
+    if options.mode in {"protect", "sdk", "gate"} and not app_mode:
         # The answer came after the proxy-config read. A fresh folder has no config to keep.
         existing = _Existing()
         app_mode = True
@@ -2746,6 +2965,9 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         return
     options.kind = kind
     run.kind = kind
+    if kind == "mcp" and options.mode == "gate":
+        if not _offer_gate_mcp(run, options, console):
+            return
     if kind == "mcp" and not _mcp_options(run, options):
         return
     if existing.state != "legacy" and not _check_prices(run, options, kind):
@@ -2775,7 +2997,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             code="missing_lightning_address",
             step="validate",
             message=(
-                "A Lightning Address is required to receive payments. Get one below, then run satsgate init again and type it."
+                "A Lightning Address is required to receive payments. Get one from the list above, then run satsgate init again and type it."
                 if console.human
                 else "Lightning Address is required. Pass --lightning-address, for example --lightning-address you@wallet.example."
             ),
@@ -2794,6 +3016,9 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             status="usage",
         )
         return
+    # LUD-21 right after the address, before any account, key, route or site (all modes and MCP).
+    address = _lud21_at_address(run, console, options, address, transport)
+    options.lightning_address = options.lightning_address and address
     run.payee = address
     framework = options.framework or "none"
     if framework not in {"fastapi", "express", "nginx", "none"}:
@@ -2882,6 +3107,12 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             answer = console.ask("Replace the saved Lightning Address? [y/N] ")
             replace_payee = answer.strip().lower() in {"y", "yes"}
         if not _set_payee(run, client, address, replace=replace_payee or not stored or stored == address):
+            return
+        # First ask: right after the account exists, in every mode. The second ask is where init first charges or creates.
+        _terms_point(run, options, console, peeked, sdk_transport, raw_url, "after_account")
+        if options.mode == "gate":
+            # No restricted key and no proxy: the account key manages the site, the site secret goes to .env.
+            gate_flow.finish(run, options, console, root, peeked, sdk_transport, transport, raw_url)
             return
         env_path = root / ".env"
         current_env = files.parse_env(files.read_text(env_path)) if env_path.exists() and not env_path.is_symlink() else {}
@@ -2988,16 +3219,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             )
             return
         target = _probe_target(options, settings, table)
-        run.terms = terms_flow.settle(
-            peeked,
-            api_url=raw_url,
-            key=run.account_key,
-            transport=sdk_transport,
-            accept=options.accept_terms,
-            ask=console.ask if console.human else None,
-            say=console.say if console.human else None,
-            warnings=run.warnings,
-        )
+        _terms_point(run, options, console, peeked, sdk_transport, raw_url, "before_check")
         # Without accepted terms a new account cannot charge: the setup is saved, the 402 check is skipped.
         charge_ok = run.terms is None or bool(run.terms["can_charge"])
         if charge_ok:
@@ -3015,8 +3237,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 resource=target["resource"],
             ):
                 return False
-            what = "price notice" if target["tool"] else "402"
-            console.step(f"Check OK: an unpaid request got the {target['price']} sats {what}. Nothing was paid.")
+            console.step(_check_ok_text(target["price"], bool(target["tool"])))
             _check_lud21(run, settings, sdk_transport, target["resource"])
             save_last_check(run, root, run.payee or address, (run.lud21 or {}).get("supported"))
             return True
@@ -3065,7 +3286,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             run.catalog = price_table.to_json(table)
             run.detection = dict(table.detection)
         _fill_next_steps(run, options, table, existing)
-        if run.terms and run.terms.get("next_step"):
+        if run.terms and run.terms.get("next_step") and not console.human:
             run.next_steps.insert(0, str(run.terms["next_step"]))
         if not charge_ok:
             run.status = "terms_required"
