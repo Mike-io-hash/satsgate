@@ -54,6 +54,28 @@ def balance_sats_text(balance_msat: int) -> str:
     return f"{sign}{whole}.{frac:03d}"
 
 
+def _unit(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+def format_sats(balance_msat: int) -> str:
+    """An amount for a person: ``0 sats``, ``1 sat``, ``1152.248 sats (1152 sats and 248 millisats)``.
+
+    Same text as ``satsgate status`` (``cli/src/satsgate/modes.py``) for amounts
+    of zero or more. The dot is a decimal point, so the parentheses spell the
+    amount out. No thousands separator is ever added.
+    """
+    balance_msat = require_int(balance_msat, "balance_msat")
+    if balance_msat < 0:
+        raise ValueError("balance_msat must not be negative")
+    whole, millis = divmod(balance_msat, 1000)
+    whole_text = _unit(whole, "sat", "sats")
+    if millis == 0:
+        return whole_text
+    decimal = f"{whole}.{millis:03d}".rstrip("0")
+    return f"{decimal} sats ({whole_text} and {_unit(millis, 'millisat', 'millisats')})"
+
+
 def ten_percent_msat(item_msat: int) -> int:
     item_msat = require_int(item_msat, "item_msat")
     return (item_msat * int(config.FEE_CAP_BPS)) // 10_000

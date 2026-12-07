@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.12] - 2026-12-07
+
+Core 0.20.12. The hosted gate, the connect page, and every package are unchanged.
+
+### Added
+- Errors of the site and route API (`/v1/sites...`) add `detail` (what happened) and `fix` (the next call to make), for example `slug_taken`, `invalid_path`, `route_exists`, `site_limit`, `route_limit`, `price_conflict`, `site_not_found`, and `route_not_found`. `ok`, `error`, and the HTTP status are unchanged, so a client that reads only `error` keeps working. `payee_flagged` keeps its `hint` and gets no `fix`. The table is in `docs/api.md`.
+
+### Changed
+- Balance texts read in sats, the same way as `satsgate status`: the low-balance advice says `It has 0.001 sats (0 sats and 1 millisat) left.`, the low-balance email `Your prepaid balance is low: 12.5 sats (12 sats and 500 millisats).`, and the zero-balance email `Your prepaid balance is 0 sats.` The API fields `balance_msat` and `balance_sats` are unchanged.
+
 ## [Package release] - 2026-12-07
 
 `satsgate` 0.8.1. `satsgate-sdk` 0.11.1, `satsgate-proxy` 0.18.2, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged, and so are the pins.

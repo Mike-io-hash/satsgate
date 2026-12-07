@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from . import config
-from .pricing import balance_sats_text, estimate_unlocks
+from .pricing import balance_sats_text, estimate_unlocks, format_sats
 
 _ADD_LIGHTNING = {
     "code": "add_lightning",
@@ -73,7 +73,7 @@ def balance_advice(
     elif cannot_cover_fee and 0 < balance_msat:
         code = "balance_low"
         message = (
-            f"Your prepaid balance cannot cover this item ({balance_msat} msat left). "
+            f"Your prepaid balance cannot cover this item. It has {format_sats(balance_msat)} left. "
             f"About {estimate['estimated_unlocks_remaining']} unlocks remaining at the standard 2-sat rate "
             f"({free_remaining} free this month). This is an estimate at the standard 2-sat rate."
         )
