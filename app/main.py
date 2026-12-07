@@ -27,6 +27,7 @@ from . import db_sites
 from . import db_verify
 from . import db_x402
 from . import payee_flags
+from . import site_errors
 from . import rates
 from . import terms as terms_mod
 from . import x402 as x402_mod
@@ -1447,7 +1448,7 @@ def _terms_not_accepted() -> JSONResponse:
     )
 
 
-def _sites_error(exc: Exception) -> JSONResponse:
+def _sites_error(exc: Exception, *, slug: str | None = None) -> JSONResponse:
     code = getattr(exc, "code", None) or str(exc)
     if code == "terms_not_accepted":
         return _terms_not_accepted()
@@ -1464,7 +1465,24 @@ def _sites_error(exc: Exception) -> JSONResponse:
             status_code=status,
             content={"ok": False, "error": code, "hint": payee_flags.SELLER_PAUSED_MESSAGE},
         )
-    return JSONResponse(status_code=status, content={"ok": False, "error": code})
+    return JSONResponse(
+        status_code=status,
+        content={"ok": False, "error": code, **site_errors.explain(code, slug=slug)},
+    )
+
+
+def _site_not_found(slug: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=404,
+        content={"ok": False, "error": "site_not_found", **site_errors.explain("site_not_found", slug=slug)},
+    )
+
+
+def _route_not_found(slug: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=404,
+        content={"ok": False, "error": "route_not_found", **site_errors.explain("route_not_found", slug=slug)},
+    )
 
 
 class SiteCreateIn(BaseModel):
@@ -1667,7 +1685,7 @@ def v1_sites_get(slug: str, x_api_key: str | None = Header(default=None, alias="
         return auth
     site = db_sites.get_site_for_client(config.DB_PATH, client_id=auth.client.id, slug=slug)
     if site is None:
-        return JSONResponse(status_code=404, content={"ok": False, "error": "site_not_found"})
+        return _site_not_found(slug)
     public = _owner_view(site, auth.client.id)
     tip = _site_lightning_advice(auth.client, public)
     body = {"ok": True, "site": public}
@@ -1710,9 +1728,9 @@ def v1_sites_update(
             accept_terms=body.accept_terms if "accept_terms" in fields else None,
         )
     except (ValueError, db_sites.OriginError) as exc:
-        return _sites_error(exc)
+        return _sites_error(exc, slug=slug)
     if updated is None:
-        return JSONResponse(status_code=404, content={"ok": False, "error": "site_not_found"})
+        return _site_not_found(slug)
     if "accept_terms" in fields and config.TERMS_VERSION and body.accept_terms == config.TERMS_VERSION:
         terms_mod.record(auth.client.id, body.accept_terms, via="site")
     return {"ok": True, "site": _owner_view(updated, auth.client.id)}
@@ -1724,7 +1742,7 @@ def v1_sites_delete(slug: str, x_api_key: str | None = Header(default=None, alia
     if isinstance(auth, JSONResponse):
         return auth
     if not db_sites.delete_site(config.DB_PATH, client_id=auth.client.id, slug=slug):
-        return JSONResponse(status_code=404, content={"ok": False, "error": "site_not_found"})
+        return _site_not_found(slug)
     return {"ok": True}
 
 
@@ -1736,9 +1754,9 @@ def v1_sites_rotate_secret(slug: str, x_api_key: str | None = Header(default=Non
     try:
         rotated = db_sites.rotate_site_secret(config.DB_PATH, client_id=auth.client.id, slug=slug)
     except ValueError as exc:
-        return _sites_error(exc)
+        return _sites_error(exc, slug=slug)
     if rotated is None:
-        return JSONResponse(status_code=404, content={"ok": False, "error": "site_not_found"})
+        return _site_not_found(slug)
     secret = rotated.pop("origin_secret")
     return {
         "ok": True,
@@ -1759,7 +1777,7 @@ def v1_sites_verify_origin(slug: str, request: Request, x_api_key: str | None = 
         return blocked
     site = db_sites.get_site_for_client(config.DB_PATH, client_id=auth.client.id, slug=slug)
     if site is None:
-        return JSONResponse(status_code=404, content={"ok": False, "error": "site_not_found"})
+        return _site_not_found(slug)
     from .origin_check import OriginCheckError, verify_origin
 
     try:
@@ -1807,8 +1825,8 @@ def v1_site_routes_create(
         code = str(exc)
         status = 404 if code == "site_not_found" else None
         if status == 404:
-            return JSONResponse(status_code=404, content={"ok": False, "error": code})
-        return _sites_error(exc)
+            return _site_not_found(slug)
+        return _sites_error(exc, slug=slug)
     return {"ok": True, "route": route}
 
 
@@ -1844,9 +1862,9 @@ def v1_site_routes_update(
             set_price="price_currency" in fields or "price_usd_atomic" in fields,
         )
     except ValueError as exc:
-        return _sites_error(exc)
+        return _sites_error(exc, slug=slug)
     if route is None:
-        return JSONResponse(status_code=404, content={"ok": False, "error": "route_not_found"})
+        return _route_not_found(slug)
     return {"ok": True, "route": route}
 
 
@@ -1860,7 +1878,7 @@ def v1_site_routes_delete(
     if isinstance(auth, JSONResponse):
         return auth
     if not db_sites.delete_route(config.DB_PATH, client_id=auth.client.id, slug=slug, route_id=route_id):
-        return JSONResponse(status_code=404, content={"ok": False, "error": "route_not_found"})
+        return _route_not_found(slug)
     return {"ok": True}
 
 

@@ -11,6 +11,7 @@ import html
 from datetime import datetime, timezone
 
 from . import config
+from .pricing import format_sats
 
 SECURITY_ADVISORY_URL = "https://github.com/Mike-io-hash/satsgate/security/advisories"
 ROTATE_QUICKSTART_URL = (
@@ -126,7 +127,7 @@ def _balance_low(*, client_id: int, params: dict) -> tuple[str, str, str]:
     text = "\n\n".join(
         [
             f"Account #{int(client_id)}",
-            f"Your prepaid balance is low ({params.get('balance_msat', '')} msat).",
+            f"Your prepaid balance is low: {_balance_words(params.get('balance_msat'))}.",
             f"About {estimate} unlocks remaining at the standard 2-sat rate. This is an estimate.",
             "Top up with POST /v1/topup/lightning or POST /v1/topup/usdc.",
         ]
@@ -134,11 +135,18 @@ def _balance_low(*, client_id: int, params: dict) -> tuple[str, str, str]:
     return "Satsgate: prepaid balance is low", text, _html_of(text)
 
 
+def _balance_words(balance_msat: object) -> str:
+    """The balance as ``satsgate status`` writes it. A missing or odd value never breaks the mail."""
+    if isinstance(balance_msat, bool) or not isinstance(balance_msat, int) or balance_msat < 0:
+        return "not available"
+    return format_sats(balance_msat)
+
+
 def _balance_zero(*, client_id: int, params: dict) -> tuple[str, str, str]:
     text = "\n\n".join(
         [
             f"Account #{int(client_id)}",
-            "Your prepaid balance is 0 msat.",
+            "Your prepaid balance is 0 sats.",
             "About 0 unlocks remaining at the standard 2-sat rate. This is an estimate.",
             "Top up with POST /v1/topup/lightning or POST /v1/topup/usdc. Free monthly unlocks still apply until they reset.",
         ]
