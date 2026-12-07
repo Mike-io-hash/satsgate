@@ -15,6 +15,7 @@ import threading
 import time
 from types import SimpleNamespace
 from datetime import datetime, timezone
+import dataclasses
 from dataclasses import dataclass, field
 from importlib.resources import files as resource_files
 from pathlib import Path
@@ -228,6 +229,24 @@ def normalize_address(addr: str | None) -> str:
         if value.lower().startswith(prefix):
             value = value[len(prefix):].strip()
     return value
+
+
+def _ask_address(console: "_Console", prompt: str, keep: str) -> str:
+    """Ask for the Lightning Address. A typo is asked again (3 tries), so a stray key does not end the run.
+
+    Enter alone keeps the saved address, or is "I don't have one". After 3 tries the last text goes on to the
+    usual check, which stops with exit 2 and the exact flag.
+    """
+    typed = ""
+    for attempt in range(_MAX_ADDRESS_RETRIES):
+        typed = normalize_address(console.ask(prompt))
+        if not typed:
+            return keep
+        if looks_like_lightning_address(typed):
+            return typed
+        if attempt < _MAX_ADDRESS_RETRIES - 1:
+            console.say("That is not a Lightning Address. It looks like name@domain, with one @ and no spaces. Type it again" + (" or press Enter to keep the saved one." if keep else " or press Enter if you don't have one."))
+    return typed
 
 
 def looks_like_lightning_address(addr: str) -> bool:
@@ -1912,6 +1931,16 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
     run.next_steps = steps
 
 
+def _address_fix(options: InitOptions, *, human: bool) -> str:
+    """A runnable init command: every other flag stays, the address is the example, never the invalid value."""
+    return _rerun(
+        dataclasses.replace(options, lightning_address="you@wallet.example"),
+        human=human,
+        usdc=options.usdc,
+        accept_terms=options.accept_terms,
+    )
+
+
 def _rerun(options: InitOptions, *, human: bool, usdc: str | None = None, accept_terms: bool = False) -> str:
     """The exact command to run init again with the same choices. No --json for a person."""
     parts = ["satsgate", "init"] + ([] if human else ["--json"])
@@ -2984,11 +3013,10 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     if console.human and not address:
         if stored_address:
             console.step(f"Lightning Address: buyers pay {stored_address}, saved on this account.")
-            typed = normalize_address(console.ask(f"Lightning Address [{stored_address}] (Press Enter to keep it): "))
-            address = typed or stored_address
+            address = _ask_address(console, f"Lightning Address [{stored_address}] (Press Enter to keep it): ", stored_address)
         else:
             console.step("Lightning Address: where buyers pay. Payments go straight to it; Satsgate never holds them.")
-            address = normalize_address(console.ask("Lightning Address (Enter if you don't have one): "))
+            address = _ask_address(console, "Lightning Address (Enter if you don't have one): ", "")
     elif not address:
         address = stored_address
     if not address:
@@ -3004,6 +3032,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             exit_code=2,
             status="usage",
         )
+        run.error["fix"] = _address_fix(options, human=console.human)
         _address_guide(run, console)
         return
     if not looks_like_lightning_address(address):
@@ -3015,6 +3044,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             exit_code=2,
             status="usage",
         )
+        run.error["fix"] = _address_fix(options, human=console.human)
         return
     # LUD-21 right after the address, before any account, key, route or site (all modes and MCP).
     address = _lud21_at_address(run, console, options, address, transport)

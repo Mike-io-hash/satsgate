@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -96,6 +97,7 @@ class Plan:
     routes: dict[str, int] = field(default_factory=dict)  # gate path -> sats
     not_sold: list[dict[str, str]] = field(default_factory=list)
     free: list[str] = field(default_factory=list)
+    free_found: list[str] = field(default_factory=list)  # free paths your API published (Found 4 = sells 3 + leaves 1 free)
     groups: list[str] = field(default_factory=list)  # gate paths that come from a /x/** row of the table
     default_sats: int | str | None = None
 
@@ -304,7 +306,7 @@ def read_gate_file(root: Path) -> dict | None:
     return data if isinstance(data, dict) and isinstance(data.get("site"), str) else None
 
 
-def gate_document(site: dict, routes: dict[str, int], api_url: str, free: list[str]) -> dict:
+def gate_document(site: dict, routes: dict[str, int], api_url: str, free: list[str], free_found: list[str] | None = None) -> dict:
     origin = str(site.get("origin_url") or "")
     prefix = (urlsplit(origin).path or "").rstrip("/")
     return {
@@ -316,6 +318,7 @@ def gate_document(site: dict, routes: dict[str, int], api_url: str, free: list[s
         "api_url": api_url,
         "routes": dict(sorted(routes.items())),
         "free": free,
+        "free_found": list(free_found or []),
         "note": "Prices live on the hosted gate. Change them with satsgate price. Your server reads this file "
         "to know which paths need a receipt.",
     }
@@ -380,6 +383,65 @@ def sync_routes(api: SitesApi, slug: str, current: list[dict], wanted: dict[str,
     return out
 
 
+def origin_check_warning(code: str) -> str:
+    """The warning for a core answer to verify-origin: origin_check_failed, origin_unreachable, origin_check_rate_limited."""
+    return code if code.startswith("origin_") else f"origin_check_{code}"
+
+
+def origin_problem(gate: dict) -> list[str]:
+    """Why the origin check did not pass, the likely causes, and one next step. [] on a first run with no server yet."""
+    check = gate.get("origin_check") or {}
+    result = check.get("result")
+    origin = str(gate.get("origin_url") or "your server").rstrip("/")
+    again = "run satsgate init --mode gate again"
+    if result == "origin_check_failed":
+        return [
+            f"The origin check did not pass: your server at {origin} answered, but not with this site's secret.",
+            "Likely causes: it runs a different SATSGATE_ORIGIN_SECRET than .env (an old value, or an instance that was "
+            f"not restarted); it was not redeployed after you set it; or {origin} is not the server you deployed.",
+            f"Next step: give the server the SATSGATE_ORIGIN_SECRET from .env, restart or redeploy it, then {again}. "
+            "The core allows 5 origin checks an hour per site.",
+        ]
+    if result == "origin_unreachable":
+        return [
+            f"The origin check did not pass: the core could not reach {origin} over https.",
+            f"Likely causes: the server is down or still starting; {origin} is not a public address; or it is not the server you deployed. "
+            "The address is saved in satsgate-gate.json. Change it with --public-url.",
+            f"Next step: open {origin}{CHECK_PATH} in a browser (it answers 401 with a JSON error when the receipt check is on), then {again}.",
+        ]
+    if result == "rate_limited":
+        return [_CORE_FIXES["rate_limited"][0]]
+    if result not in (None, "not_installed", "ok"):
+        message = _CORE_FIXES.get(str(result), (f"The Satsgate API answered {result}.", None))[0]
+        return [f"The origin check did not pass ({result}). {message}"]
+    if result == "not_installed" and not gate.get("created"):
+        return [
+            f"Not live yet: {origin} does not answer the receipt check at {CHECK_PATH}. "
+            "A server that checks receipts answers there with a 401 and a JSON error.",
+            "Likely causes: the server was not redeployed or restarted since you added gate_receipts; it is not reachable from here; "
+            f"or {origin} is not the server you deployed. The address is saved in satsgate-gate.json. Change it with --public-url.",
+            f"Next step: fix that, then {again}. The receipt check is app = gate_receipts(app), with gate_receipts from satsgate.",
+        ]
+    return []
+
+
+def origin_action(gate: dict, command: str) -> dict[str, str] | None:
+    """The owner's step for an agent when the site is not live because of the origin check."""
+    result = (gate.get("origin_check") or {}).get("result")
+    if gate.get("live") or result in (None, "ok"):
+        return None
+    if result == "not_installed":
+        reason = "origin_check_needed"
+        detail = " ".join(origin_problem(gate)[:2]) or (
+            "Your server must check receipts: add app = gate_receipts(app) (from satsgate import gate_receipts), give it "
+            "SATSGATE_ORIGIN_SECRET from .env and satsgate-gate.json, and deploy it."
+        )
+    else:
+        reason = origin_check_warning(str(result))
+        detail = " ".join(origin_problem(gate))
+    return {"reason": reason, "detail": detail, "command": command}
+
+
 def origin_answers_check(origin_url: str, transport: Any = None) -> bool:
     """True when something at the origin answers the check path like a receipt checker (a JSON 401 with no token).
 
@@ -414,13 +476,38 @@ def _sold(paths: list[str], path: str) -> bool:
     return False
 
 
+RECEIPTS_PATH = ".satsgate/receipts.sqlite3"
+
+
+def _receipt_store(path: str = RECEIPTS_PATH) -> Any:
+    """The replay record of your server: a SQLite file in .satsgate/, in the folder the server starts from.
+
+    The folder is made here (owner only) when it is missing, so a deploy needs no extra step. When the server cannot
+    write there (read-only disk, other user), the error says so and names the one-line fix.
+    """
+    from satsgate_sdk.receipts import SqliteReceiptStore
+
+    target = Path(path)
+    try:
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return SqliteReceiptStore(str(target))
+    except (OSError, sqlite3.Error) as exc:
+        reason = (getattr(exc, "strerror", None) or str(exc)).rstrip(".")
+        raise RuntimeError(
+            f"The receipt store {target.resolve()} cannot be opened ({reason}). "
+            "Let your server write to that folder, or give gate_receipts a path it can write: "
+            "gate_receipts(app, store=SqliteReceiptStore('/tmp/receipts.sqlite3')), "
+            "with SqliteReceiptStore from satsgate_sdk.receipts. error=receipt_store_unavailable"
+        ) from None
+
+
 def gate_receipts(app: Any, routes: str = GATE_FILE, *, store: Any = None, secret: str | None = None) -> Any:
     """Wrap an ASGI app: the paths sold on the hosted gate need a Satsgate-Receipt, everything else passes.
 
     Reads the site and its paths from satsgate-gate.json (again when the file changes, so a satsgate price that adds
     a route needs no restart), and the secret from SATSGATE_ORIGIN_SECRET. Answers the origin check.
     """
-    from satsgate_sdk.receipts import SatsgateReceiptMiddleware, SqliteReceiptStore
+    from satsgate_sdk.receipts import SatsgateReceiptMiddleware
 
     path = Path(routes)
     if secret is not None:
@@ -433,7 +520,7 @@ def gate_receipts(app: Any, routes: str = GATE_FILE, *, store: Any = None, secre
     if not key:
         raise RuntimeError(f"{files.ORIGIN_SECRET} is not set. Give your server the value from .env (satsgate init --mode gate wrote it).")
     state: dict[str, Any] = {"mtime": None, "paths": [], "guard": None, "checked": 0.0}
-    receipts_store = store if store is not None else SqliteReceiptStore(".satsgate/receipts.sqlite3")
+    receipts_store = store if store is not None else _receipt_store()
 
     def load() -> None:
         now = time.monotonic()
@@ -502,7 +589,7 @@ def _site_limit(sites: list[dict]) -> GateError:
     )
 
 
-def _table_plan(run: Any, options: Any, console: Any, transport: Any, current: dict | None) -> Plan | None:
+def _table_plan(run: Any, options: Any, console: Any, transport: Any, current: dict | None, recorded: dict | None = None) -> Plan | None:
     """New site or --redetect: read the API and build the table. Re-run: the routes the gate sells now, plus --price."""
     from satsgate import init as setup
 
@@ -521,6 +608,7 @@ def _table_plan(run: Any, options: Any, console: Any, transport: Any, current: d
                 plan.routes.pop(path, None)
             else:
                 plan.routes[path] = int(price)
+        _keep_free_list(plan, recorded or {}, {str(r["path"]) for r in current["routes"]})
         console.step(
             f"Prices: keeping the {len(plan.routes)} routes the hosted gate sells now. "
             "To read your API again, run satsgate init --mode gate --redetect."
@@ -531,7 +619,19 @@ def _table_plan(run: Any, options: Any, console: Any, transport: Any, current: d
         return None
     run.catalog = price_table.to_json(table)
     run.detection = dict(table.detection)
-    return plan_routes(table)
+    plan = plan_routes(table)
+    plan.free_found = [price_table.to_glob(t) for t in run.found_routes if price_table.to_glob(t) in plan.free]
+    return plan
+
+
+def _keep_free_list(plan: Plan, recorded: dict, sold_now: set[str]) -> None:
+    """A re-run does not read your API again, so it keeps the free list the first run saved (the defaults for a 0.8.0 file
+    that lost it), minus every path the gate sells."""
+    saved = recorded.get("free")
+    free = [str(p) for p in saved] if isinstance(saved, list) and saved else list(price_table.FREE_DEFAULTS)
+    plan.free = [p for p in free if p not in plan.routes and p not in sold_now]
+    found = recorded.get("free_found")
+    plan.free_found = [str(p) for p in found if str(p) in plan.free] if isinstance(found, list) else []
 
 
 def finish(run: Any, options: Any, console: Any, root: Path, peeked: dict, sdk_transport: Any, transport: Any, raw_url: str) -> None:
@@ -603,7 +703,7 @@ def _finish(
     if site is None:
         options.public_url = origin
         options.site = slug
-    plan = _table_plan(run, options, console, transport, site)
+    plan = _table_plan(run, options, console, transport, site, recorded)
     if plan is None:
         return
     check_limit(plan)
@@ -708,13 +808,13 @@ def _finish(
                 check["result"] = "ok"
             except GateError as exc:
                 check["result"] = exc.code
-                run.warnings.append(f"origin_check_{exc.code}")
+                run.warnings.append(origin_check_warning(exc.code))
             fresh = next((s for s in api.mine() if s.get("slug") == slug), fresh)
             live, reasons = activation_lines(fresh)
         else:
             check["result"] = "not_installed"
     routes_now = {str(r["path"]): int(r["price_sats"]) for r in fresh.get("routes") or [] if r.get("price_sats")}
-    document = gate_document(fresh, routes_now, raw_url, plan.free)
+    document = gate_document(fresh, routes_now, raw_url, plan.free, plan.free_found)
     setup._mark(run, root, root / GATE_FILE, write_gate_file(root, document), restricted=True)
     gate.update(
         site=slug,
@@ -740,7 +840,7 @@ def _finish(
     setup._remember_mode(run, root, "gate", "api", GATE_FILE)
     gate["usdc"] = {"status": run.usdc_status, "mode": run.usdc_mode}
     gate["usdc_rerun"] = setup._rerun(options, human=console.human, usdc=run.usdc_mode or "live")
-    found_free = sum(1 for target in run.found_routes if price_table.to_glob(target) in plan.free)
+    found_free = len(plan.free_found)
     run.next_steps = closing_lines(gate, human=console.human, found_free=found_free)
     if run.lud21 and run.lud21.get("supported") is False:
         run.next_steps.append(setup.guide.guide_step("init", replace=True))
@@ -748,6 +848,10 @@ def _finish(
             run.address_options = setup.guide.address_options()
     setup.save_last_check(run, root, run.payee or "", (run.lud21 or {}).get("supported"))
     setup._fill_actions(run, options, human=console.human)
+    if not live and not console.human:  # a person reads the same words in the closing lines
+        step = origin_action(gate, setup._rerun(options, human=False))
+        if step is not None:
+            run.action_required.append(step)
     if not live:
         run.status = "origin_check_needed" if any(r.get("code") in {"origin_not_verified", "recheck_needed"} for r in reasons) else "not_live"
     setup._finish_success(run, console)
@@ -795,15 +899,17 @@ def closing_lines(gate: dict, *, human: bool, found_free: int = 0) -> list[str]:
         return lines
     codes = {r.get("code") for r in gate.get("why_not_live") or []}
     if codes & {"origin_not_verified", "recheck_needed"}:
-        result = (gate.get("origin_check") or {}).get("result")
-        if result not in (None, "not_installed", "ok"):
-            lines.append(f"The origin check did not pass ({result}).")
+        problem = origin_problem(gate)
+        if problem:
+            return lines + problem
         lines += [
             "Not live yet. Your server must check receipts. Add this to your app (FastAPI or Starlette), after you create app:",
             "",
             SNIPPET,
             "",
-            "Give your server SATSGATE_ORIGIN_SECRET from .env and satsgate-gate.json, deploy it, then run satsgate init --mode gate again. "
+            "Deploy it with two things: satsgate-gate.json in the folder your server starts from, and SATSGATE_ORIGIN_SECRET "
+            "(the value in .env) in its environment. Your server makes its own .satsgate/ folder there for receipts. "
+            "Do not copy yours: it holds your account key. Then run satsgate init --mode gate again. "
             "It checks your server and turns the site on.",
         ]
         return lines

@@ -229,6 +229,34 @@ def check_command(payment_hash: str) -> str:
     return f"satsgate try --check {payment_hash} --json"
 
 
+def _rerun(options: TryOptions, *, human: bool, lightning_address: str | None = None) -> str:
+    """The exact command to run try again with the same choices. No --json for a person."""
+    parts = ["satsgate", "try"] + ([] if human else ["--json"])
+    if options.api_url:
+        parts += ["--api-url", options.api_url]
+    address = lightning_address if lightning_address is not None else options.lightning_address
+    if address:
+        parts += ["--lightning-address", address]
+    if int(options.sats) != 10:
+        parts += ["--sats", str(int(options.sats))]
+    if options.no_wait:
+        parts.append("--no-wait")
+    if int(options.timeout) != 600:
+        parts += ["--timeout", str(int(options.timeout))]
+    if options.no_qr:
+        parts.append("--no-qr")
+    if options.accept_terms:
+        parts.append("--accept-terms")
+    if options.replace_lightning_address:
+        parts.append("--replace-lightning-address")
+    return " ".join(parts)
+
+
+def _address_fix(options: TryOptions, *, human: bool) -> str:
+    """A runnable try command: every other flag stays, the address is the example, never the invalid value."""
+    return _rerun(options, human=human, lightning_address="you@wallet.example")
+
+
 async def _get(client: httpx.AsyncClient, authorization: str | None = None) -> httpx.Response:
     headers = {"Authorization": authorization} if authorization else {}
     return await client.get(DEMO_PATH, headers=headers)
@@ -560,6 +588,7 @@ def _execute(
             exit_code=2,
             status="usage",
         )
+        run.error["fix"] = _address_fix(options, human=console.human)
         _guide(run, state, console, replace=False)
         return
     if not looks_like_lightning_address(address):
@@ -571,6 +600,7 @@ def _execute(
             exit_code=2,
             status="usage",
         )
+        run.error["fix"] = _address_fix(options, human=console.human)
         return
     run.payee = address
     if not saved_key:
