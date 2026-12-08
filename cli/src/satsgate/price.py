@@ -158,6 +158,14 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
     upstream = (data.get("upstream") or {}).get("base_url") or ""
     public_base = (data.get("server") or {}).get("public_base") or ""
     mcp_path = data["routes"][0].get("path") if table.kind == "mcp" else "/mcp"
+    fly_text = ""
+    fly_path = root / "fly.toml"
+    if fly_path.is_file() and not fly_path.is_symlink():
+        try:
+            fly_text = fly_path.read_text(encoding="utf-8")
+        except OSError:
+            fly_text = ""
+    on_fly = bool(fly_text) and fly_text.splitlines()[0].startswith("# fly.toml written by `satsgate init --target fly`.")
     restart_compose = (root / "docker-compose.satsgate.yml").exists()
 
     def write(t: price_table.Catalog) -> str:
@@ -178,7 +186,9 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
         table=table,
         write=write,
         restart=(
-            "Restart the proxy to apply it: docker compose -f docker-compose.satsgate.yml restart"
+            "fly deploy --ha=false"
+            if on_fly
+            else "Restart the proxy to apply it: docker compose -f docker-compose.satsgate.yml restart"
             if restart_compose
             else f"Stop the proxy and start it again to apply it: {start_command(path.name)}"
         ),
@@ -306,5 +316,6 @@ def run_price(
     for line in price_table.table_lines(target.table):
         console.say(line)
     if body["restart_required"]:
-        console.say(body["restart_command"])
+        command = body["restart_command"]
+        console.say(f"Redeploy to apply it: {command}" if command == "fly deploy --ha=false" else command)
     return int(body["exit_code"])
