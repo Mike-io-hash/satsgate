@@ -714,6 +714,19 @@ def test_t_dm_3_2_readme_shape() -> None:
     assert positions == sorted(positions)
 
 
+def test_deploy_guides_are_linked_from_the_readmes() -> None:
+    for rel in ("proxy/README.md", "cli/README.md"):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        assert "https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-fly.md" in text
+        assert "https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md" in text
+    fly = (ROOT / "docs" / "deploy-fly.md").read_text(encoding="utf-8")
+    anywhere = (ROOT / "docs" / "deploy-anywhere.md").read_text(encoding="utf-8")
+    assert "Your API receives Fly's headers, including `Fly-Client-IP`." in fly
+    assert "fly machine start $(fly machine list --quiet)" in fly
+    assert "https://fly.io/high-risk-unlock" in fly
+    assert "On Fly.io, see [deploy-fly.md](deploy-fly.md)." in anywhere
+
+
 def test_t_dm_3_3_anchors_and_relative_links() -> None:
     assert "hosted-gate-x402" in github_slugs((ROOT / "README.md").read_text(encoding="utf-8"))
     assert "rotate-the-account-key" in github_slugs((ROOT / "CUSTOMER_QUICKSTART.md").read_text(encoding="utf-8"))
