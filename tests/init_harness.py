@@ -134,6 +134,10 @@ def invoke(root: Path, transport: RecordingSync, **overrides: object):
     stdin = overrides.pop("stdin", Closed())
     upstream = overrides.pop("upstream", None)
     lnurl = overrides.pop("lnurl", None)
+    # `upstream` above is the detection transport. `origin_url` is the --upstream flag.
+    origin_url = overrides.pop("origin_url", None)
+    if origin_url is not None:
+        overrides["upstream"] = origin_url
     stdout = _Buf(stdout_lines, tty=stdout_tty)
     stderr = _Buf(stderr_lines, tty=False)
     code = run_init(options(root, **overrides), transport=Bound(transport, upstream, lnurl), stdin=stdin, stdout=stdout, stderr=stderr)

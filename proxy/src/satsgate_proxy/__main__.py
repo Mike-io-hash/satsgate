@@ -12,6 +12,7 @@ import uvicorn
 
 from satsgate_proxy import __version__
 from satsgate_proxy.app import build_app
+from satsgate_proxy.client_ip import CLIENT_IP_LINES
 from satsgate_proxy.config import ConfigError, key_fingerprint, load_settings
 from satsgate_proxy.core_client import fix_command, seller_line
 
@@ -101,6 +102,7 @@ def main(argv: list[str] | None = None) -> None:
         len(settings.routes),
         names,
     )
+    log.info("%s", CLIENT_IP_LINES[settings.client_ip_source])
     threading.Thread(target=lambda: log_self_check(log, self_check(settings)), daemon=True).start()
     uvicorn.run(build_app(settings), host=settings.host, port=settings.port, log_level="info")
 

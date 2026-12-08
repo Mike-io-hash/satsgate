@@ -57,12 +57,29 @@ jobs:
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           created="$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)"
           mapfile -t existing < <(git tag -l 'proxy-v*')
+          # A higher tag counts only if its image is on GHCR: a tag whose publish
+          # failed must not hold back latest or X.Y.
+          mapfile -t higher < <(python scripts/release/proxy_tags.py --higher "${version}" "${existing[@]}")
+          published=()
+          for tag in "${existing[@]}"; do
+            skip=""
+            for above in "${higher[@]}"; do
+              if [[ "${tag}" == "${above}" ]]; then
+                skip="yes"
+              fi
+            done
+            if [[ -z "${skip}" ]]; then
+              published+=("${tag}")
+            elif docker buildx imagetools inspect "ghcr.io/mike-io-hash/satsgate-proxy:${tag#proxy-v}" > /dev/null 2>&1; then
+              published+=("${tag}")
+            fi
+          done
           {
             echo "version=${version}"
             echo "epoch=${SOURCE_DATE_EPOCH}"
             echo "created=${created}"
             echo "definitions<<EOF"
-            python scripts/release/proxy_tags.py "${version}" "${existing[@]}"
+            python scripts/release/proxy_tags.py "${version}" "${existing[@]}" --published "${published[@]}"
             echo "EOF"
           } >> "${GITHUB_OUTPUT}"
 
@@ -137,6 +154,9 @@ jobs:
               printf '%s\n' "${found}" >&2
               exit 1
             fi
+            docker run --rm --platform "${platform}" --entrypoint pip "${image}" check
+            docker run --rm --platform "${platform}" --entrypoint pip "${image}" freeze \
+              | python scripts/release/image_lock.py --check-freeze
           done
           {
             echo "### ghcr.io/mike-io-hash/satsgate-proxy"
@@ -156,6 +176,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -217,3 +242,9 @@ jobs:
             exit 1
           fi
           docker run --rm --platform linux/arm64 satsgate-proxy:pr-arm64 satsgate-proxy --help
+          for platform in linux/amd64 linux/arm64; do
+            image="satsgate-proxy:pr-${platform#linux/}"
+            docker run --rm --platform "${platform}" --entrypoint pip "${image}" check
+            docker run --rm --platform "${platform}" --entrypoint pip "${image}" freeze \
+              | python scripts/release/image_lock.py --check-freeze
+          done

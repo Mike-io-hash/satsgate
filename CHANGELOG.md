@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - 2026-12-08
+
+`satsgate-proxy` 0.19.0 (PyPI and GHCR) and `satsgate` 0.9.0. `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate-proxy` first (GHCR, then PyPI), then `satsgate`.
+
+### Added
+- `server.platform` (`auto` or `off`, default `auto`). On Fly.io the core receives the buyer's address from `Fly-Client-IP` when the TCP peer is Fly's proxy. Set `platform: off` to keep the previous behavior. A bare `off` in YAML means off.
+- `satsgate init --target fly` writes `fly.toml` and prints the three commands that deploy the proxy on Fly.io. `--app-name` sets the app name. Without it, the name is the folder name plus 6 random hex characters.
+- `--mode protect` and `--mode sdk` with `--target fly` add `.env`, `.env.*` and `.satsgate/` to `.dockerignore` so the account key is not uploaded, and record `"target": "fly"` in `.satsgate/mode.json`.
+- `satsgate price` says `fly deploy --ha=false` when a `fly.toml` written by `init` sits next to the config.
+
+### Changed
+- A proxy already running on Fly that moves from 0.18.2 to 0.19.0 sends each buyer's real address to the core. Before, every buyer was Fly's private address. `server.platform: off` keeps that.
+- The proxy image installs its third-party dependencies from a hash lock. The PyPI wheel keeps the same dependency ranges.
+- GHCR tags `X.Y` and `latest` move only to the highest published version. A tag whose publish failed does not hold them, and an older patch does not move them back.
+
+Upgrade the proxy with `pip install -U satsgate-proxy`, or pull `ghcr.io/mike-io-hash/satsgate-proxy:0.19.0`. Upgrade the CLI with `pip install -U satsgate`.
+
 ## [0.20.12] - 2026-12-07
 
 Core 0.20.12. The hosted gate, the connect page, and every package are unchanged.

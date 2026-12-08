@@ -20,6 +20,7 @@ _KEEP = (
     "proxy/LICENSE",
     "proxy/snippets/fastapi_verify.py",
     "proxy/satsgate-proxy.example.yaml",
+    "proxy/requirements-image.txt",
 )
 _DROP = (
     ".env",

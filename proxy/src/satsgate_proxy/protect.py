@@ -495,6 +495,7 @@ def protect(
     public_url: str | None = None,
     api_url: str | None = None,
     trusted_proxies: str | list[str] | None = None,
+    platform: str = "auto",
     max_response_bytes: int = DEFAULT_RESPONSE_BYTES,
     core_timeout: float = DEFAULT_CORE_TIMEOUT,
     transport: httpx.AsyncBaseTransport | None = None,
@@ -522,6 +523,9 @@ def protect(
     ``SATSGATE_PUBLIC_URL``). ``api_url`` defaults to ``SATSGATE_API_URL``, then the
     public Satsgate API, and ``core_timeout`` is how long to wait for it, in seconds.
     A paid response is held in memory until it is charged: ``max_response_bytes`` caps it.
+    ``platform``: ``auto`` (default) takes the buyer address from ``Fly-Client-IP`` on
+    Fly.io, only when the request comes from Fly's proxy; ``off`` uses the TCP peer.
+    A ``trusted_proxies`` list always wins.
     ``transport`` carries the calls to the Satsgate API (tests).
     """
     server = mcp
@@ -567,6 +571,7 @@ def protect(
             public_url=public_url,
             api_url=api_url,
             trusted_proxies=trusted_proxies,
+            platform=platform,
             max_response_bytes=max_response_bytes,
             usdc=mode,
             core_timeout=core_timeout,
@@ -741,6 +746,7 @@ def _base_settings(
     api_url: str | None,
     trusted_proxies: str | list[str] | None,
     max_response_bytes: int,
+    platform: str = "auto",
     usdc: str,
     core_timeout: float = DEFAULT_CORE_TIMEOUT,
 ) -> Settings:
@@ -791,6 +797,7 @@ def _base_settings(
         server["public_base"] = public
     if trusted_proxies is not None:
         server["trusted_proxies"] = trusted_proxies
+    server["platform"] = platform
     data: dict[str, object] = {
         "core": {
             "base_url": (api_url or environ[API_URL_ENV] or DEFAULT_API_URL).strip(),
@@ -804,7 +811,12 @@ def _base_settings(
         "routes": [_route_mapping(PaidSpec(1, "per_request", None, "satsgate-protect"), usdc)],
     }
     # The key comes from the environment or ./.env above. The unused origin secret never leaves memory.
-    secret_env = {API_KEY_ENV: key, _UNUSED_SECRET_ENV: secrets.token_hex(32)}
+    secret_env = {
+        API_KEY_ENV: key,
+        _UNUSED_SECRET_ENV: secrets.token_hex(32),
+        # Set by Fly.io on its machines; server.platform: auto reads it.
+        "FLY_APP_NAME": (os.environ.get("FLY_APP_NAME") or "").strip(),
+    }
     try:
         settings = settings_from_mapping(data, environ=secret_env)
     except ConfigError as exc:

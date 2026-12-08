@@ -91,11 +91,21 @@ def balance_text(balance_msat: Any = None, balance_sats: Any = None) -> str:
     return "not available" if msat is None else format_sats(msat)
 
 
-def record_mode(root: Path, mode: str, kind: str, prices_file: str | None) -> None:
+def record_mode(root: Path, mode: str, kind: str, prices_file: str | None, *, target: str | None = None) -> None:
     directory = root / ".satsgate"
     directory.mkdir(parents=True, exist_ok=True)
-    payload = {"mode": mode, "kind": kind, "prices_file": prices_file}
-    (directory / MODE_FILE).write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+    path = directory / MODE_FILE
+    if target is None and path.is_file() and not path.is_symlink():
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous = None
+        if isinstance(previous, dict) and previous.get("target") == "fly":
+            target = "fly"
+    payload: dict[str, Any] = {"mode": mode, "kind": kind, "prices_file": prices_file}
+    if target:
+        payload["target"] = target
+    path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def read_mode(root: Path, config: str = "satsgate-proxy.yaml") -> dict[str, Any] | None:

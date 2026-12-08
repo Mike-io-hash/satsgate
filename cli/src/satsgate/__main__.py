@@ -39,6 +39,19 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--want-usdc", action="store_true", help="Old name of --usdc=test. Still works.")
     init.add_argument("--docker", action="store_true", help="Also write docker-compose.satsgate.yml.")
     init.add_argument(
+        "--target",
+        choices=("fly",),
+        default=None,
+        help="Where the proxy will run. fly writes fly.toml and prints the three commands that deploy it. "
+        "Implies --mode proxy when --mode is omitted.",
+    )
+    init.add_argument(
+        "--app-name",
+        default=None,
+        help="Fly app name, with --target fly. Lowercase letters, numbers and dashes, up to 63 characters. "
+        "Without it, init builds one from the folder name plus 6 random hex characters.",
+    )
+    init.add_argument(
         "--mode",
         choices=("proxy", "protect", "sdk", "gate"),
         default=None,
@@ -216,6 +229,8 @@ def options_from(args: argparse.Namespace) -> InitOptions:
         prices_out=args.prices_out,
         site=args.site,
         rotate_secret=bool(args.rotate_secret),
+        target=args.target,
+        app_name=args.app_name,
     )
 
 
@@ -288,6 +303,8 @@ def run(argv: list[str] | None = None) -> int:
     if args.command != "init":
         parser.print_help(sys.stderr)
         return 2
+    if args.app_name and not args.target:
+        parser.error("--app-name needs --target fly")
     parsed = []
     for value in args.paid_tool:
         tool = parse_paid_tool(value)

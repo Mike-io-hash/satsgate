@@ -167,7 +167,7 @@ Lightning has no test network. A paid Lightning request moves real sats to the m
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-`satsgate` 0.8.1. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.18.2`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
+`satsgate` 0.9.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.19.0`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
 
 ## Inside a Python app
 
@@ -212,6 +212,11 @@ satsgate price /weather=20 --dry-run --json      # what would change, nothing wr
 On the hosted gate, `satsgate price` changes the site itself with one call to the Satsgate API, using the account key in `.satsgate/account.env`, so it needs the network. The change is live at once, with nothing to restart, and `satsgate-gate.json` is rewritten; `gate_receipts` reads it again by itself. There is no default price on the hosted gate (`gate_no_default`).
 
 It never rewrites a `satsgate-proxy.yaml` you edited by hand: it stops with exit 3 `config_edited` and the file stays as it is. `--json` prints one object: `status` (`shown`, `updated`, `unchanged`, `dry_run`, or on an error `usage`, `not_set_up`, `file_invalid`, `config_edited`, `symlink_refused`), `mode`, `kind`, `file`, `changes` (`target`, `before`, `after`), `catalog`, `restart_required`, `restart_command`, `next_steps`, and `error` (`code`, `message`, and `fix` when there is one). Exit 0 on success, 2 for a price or target that is not valid (`bad_price`, status `usage`; with `--json` it is in the object too), and 3 when nothing is set up (`no_config`, `no_prices`, fix `satsgate init`), the file cannot be used (`prices_file_invalid`, `config_edited`), or it is a symlink.
+
+## Deploy
+
+- [Deploy the proxy on Fly.io](https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-fly.md)
+- [Deploy the proxy anywhere](https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md)
 
 ## Contributors' note
 

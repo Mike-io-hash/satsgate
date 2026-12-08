@@ -31,7 +31,7 @@ from satsgate_proxy.match import match_request
 from satsgate_sdk import PriceList, PricesError, SatsgateClient, SatsgateError, create_account
 
 from satsgate import catalog as price_table
-from satsgate import files, guide, modes
+from satsgate import files, fly as fly_deploy, guide, modes
 from satsgate import gate as gate_flow
 from satsgate import lud21 as lud21_flow
 from satsgate import terms as terms_flow
@@ -113,6 +113,8 @@ class InitOptions:
     prices_out: str | None = None
     site: str | None = None
     rotate_secret: bool = False
+    target: str | None = None
+    app_name: str | None = None
 
 
 @dataclass
@@ -169,6 +171,13 @@ class _Run:
     gate: dict[str, Any] | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
     found_routes: list[str] = field(default_factory=list)  # what detection listed; not in the JSON
+    target_block: dict[str, Any] | None = None
+    fix: str | None = None
+    on_fly: bool = False
+    fly_implied: bool = False
+    fly_app: str | None = None
+    fly_person: list[str] = field(default_factory=list)
+    explicit_public: str | None = None
 
 
 class _Console:
@@ -389,14 +398,19 @@ def _payload(run: _Run) -> dict[str, Any]:
         "terms": run.terms,
         "address_options": run.address_options,
         "start_command": run.start_command,
+        "target": run.target_block,
         "next_steps": list(run.next_steps),
         "action_required": [dict(item) for item in run.action_required],
         "warnings": list(run.warnings),
         "error": error,
     }
+    if run.target_block is None:
+        body.pop("target", None)
     if run.events:
         body["events"] = [dict(item) for item in run.events]
-    if run.status == "terms_required":
+    if run.fix:
+        body["fix"] = run.fix
+    elif run.status == "terms_required":
         command = next((a["command"] for a in run.action_required if a.get("reason") == "terms_not_accepted"), None)
         if command:
             body["fix"] = command
@@ -422,6 +436,8 @@ def _emit(console: _Console, run: _Run) -> None:
             console.say("Ready.")
         elif run.error:
             console.say(run.error["message"])
+            if run.fix:
+                console.say(run.fix)
         return
     console.stdout.write(json.dumps(_payload(run)) + "\n")
 
@@ -1678,6 +1694,8 @@ def _finish_kept_edited(
         compose = _place_file(run, root, root / "docker-compose.satsgate.yml", console, render_compose(yaml_path, root), step="write_compose")
         if compose is None:
             return
+    if not _attach_fly_proxy(run, options, root, None):
+        return
     _fill_next_steps(run, options, None, existing)
     # A person gets the exact command in "Action needed" and in the last line; the core text names other ways.
     if run.terms and run.terms.get("next_step") and not console.human:
@@ -1870,7 +1888,10 @@ def _decide_usdc(
 def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog | None, existing: _Existing) -> None:
     config = options.yaml_out or "satsgate-proxy.yaml"
     run.start_command = DOCKER_COMMAND if options.docker else start_command(config)
-    steps = [f"Start the proxy: {run.start_command}"]
+    if run.on_fly:
+        steps = ["Deploy to Fly: run target.commands in order, then target.check."]
+    else:
+        steps = [f"Start the proxy: {run.start_command}"]
     if "env_not_gitignored" in run.warnings:
         steps.append("Add .env to .gitignore so the keys are not committed: echo .env >> .gitignore")
     if "env_is_group_readable" in run.warnings:
@@ -1883,7 +1904,10 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
             "Restart the proxy after an edit, then run satsgate status --check-address."
         )
     elif table is not None:
-        steps.append(_price_summary(table, options))
+        summary = _price_summary(table, options)
+        if run.on_fly:
+            summary = summary.replace("restart the proxy.", "redeploy with fly deploy --ha=false.")
+        steps.append(summary)
     elif existing.state == "legacy":
         steps.append(
             f"{config} was written by an earlier satsgate and is kept as it is. For the price table "
@@ -1891,7 +1915,13 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
             f"(mv {config} {config}.bak) and run satsgate init again. The keys are reused."
         )
     framework = options.framework or "none"
-    if framework == "none":
+    if framework == "none" and run.on_fly and fly_deploy.upstream_is_public(options.upstream):
+        steps.append(
+            f"Protect the origin: {options.upstream} is public, so a request that skips the proxy is not charged. "
+            "In this folder run satsgate init --framework fastapi (or express, nginx) to copy a check that refuses it, "
+            "and give your server SATSGATE_ORIGIN_SECRET from .env."
+        )
+    elif framework == "none":
         steps.append(
             "Protect the origin: requests that skip the proxy are not charged. Run satsgate init --framework fastapi "
             "(or express, nginx) to copy a check that refuses them, and give your server SATSGATE_ORIGIN_SECRET from .env."
@@ -1903,10 +1933,13 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
             "the proxy are refused, and give the server SATSGATE_ORIGIN_SECRET from .env "
             "(for example uvicorn app:app --env-file .env, which needs pip install python-dotenv)."
         )
-    steps.append(
-        "Behind Caddy: the packaged Caddy snippet forwards requests but does not check the proxy signature. "
-        "Pair it with one of the checks above."
-    )
+    if not run.on_fly:
+        steps.append(
+            "Behind Caddy: the packaged Caddy snippet forwards requests but does not check the proxy signature. "
+            "Pair it with one of the checks above."
+        )
+    elif run.mode == "proxy":
+        steps.append(f"To try it on this machine first: {start_command(config)}")
     if options.kind != "mcp":
         steps.append(
             "A FastAPI or Starlette app can skip the proxy: put @paid(sats=10) under the route decorator of "
@@ -1944,6 +1977,10 @@ def _address_fix(options: InitOptions, *, human: bool) -> str:
 def _rerun(options: InitOptions, *, human: bool, usdc: str | None = None, accept_terms: bool = False) -> str:
     """The exact command to run init again with the same choices. No --json for a person."""
     parts = ["satsgate", "init"] + ([] if human else ["--json"])
+    if options.target:
+        parts += ["--target", options.target]
+    if options.app_name:
+        parts += ["--app-name", options.app_name]
     if options.mode in {"protect", "sdk", "gate"}:
         parts += ["--mode", str(options.mode)]
         if options.mode != "gate" and options.prices_out:
@@ -2015,6 +2052,14 @@ def _fill_actions(run: _Run, options: InitOptions, *, human: bool) -> None:
                 "reason": "env_is_group_readable",
                 "detail": f".env holds {holds}, and other users on this machine can read it.",
                 "command": "chmod 600 .env",
+            }
+        )
+    if run.on_fly and run.mode == "proxy" and (options.framework or "none") == "none" and fly_deploy.upstream_is_public(options.upstream):
+        actions.append(
+            {
+                "reason": "origin_unprotected",
+                "detail": f"{options.upstream} is public, so a request that skips the proxy is not charged.",
+                "command": "satsgate init --json --framework fastapi",
             }
         )
     run.action_required = actions
@@ -2114,11 +2159,17 @@ def _finish_success(run: _Run, console: _Console) -> None:
             console.say(f"Lightning Address {run.payee}")
         if run.lud21 and run.lud21_shown != str(run.lud21["detail"]):
             console.say(str(run.lud21["detail"]))
+        for line in run.fly_person:
+            console.say(line)
         for action in run.action_required:
+            if action.get("reason") == "origin_unprotected":
+                continue
             console.say(f"Action needed: {action['detail']} Then run: {action['command']}")
         guide_line = guide.guide_step("init", replace=True)
         for step in run.next_steps:
             if run.lud21_shown is not None and step == guide_line:
+                continue
+            if run.fly_person and step.startswith("Deploy to Fly:"):
                 continue
             console.say(step)
 
@@ -2668,10 +2719,10 @@ def _probe_in_app(run: _Run, client: SatsgateClient, options: InitOptions, targe
     return True
 
 
-def _remember_mode(run: _Run, root: Path, mode: str, kind: str, prices_file: str) -> None:
+def _remember_mode(run: _Run, root: Path, mode: str, kind: str, prices_file: str, *, target: str | None = None) -> None:
     path = root / ".satsgate" / modes.MODE_FILE
     existed = path.exists() and not path.is_symlink()
-    modes.record_mode(root, mode, kind, prices_file)
+    modes.record_mode(root, mode, kind, prices_file, target=target)
     _mark(run, root, path, "updated" if existed else "created", restricted=True)
 
 
@@ -2850,14 +2901,201 @@ def _finish_in_app(
     run.catalog = price_table.to_json(table)
     run.detection = dict(table.detection)
     _fill_app_steps(run, options, price_list, prices_name)
+    if options.target == "fly":
+        if not _write_dockerignore(run, root):
+            return
+        run.on_fly = True
+        run.target_block = fly_deploy.protect_target(
+            upstream=options.upstream or "",
+            address=run.payee or options.lightning_address or "you@wallet.example",
+            folder=root.name,
+            kind=run.kind,
+        )
+        commands = fly_deploy.app_commands()
+        run.fly_person = [
+            "Deploy it from this folder (flyctl signed in: fly auth whoami).",
+            "",
+            f"    {commands[0]}",
+            f"    {commands[1]}",
+        ]
+        run.next_steps.insert(0, "Deploy to Fly: run target.commands in order.")
     # A person gets the exact command in "Action needed" and in the last line; the core text names other ways.
     if run.terms and run.terms.get("next_step") and not console.human:
         run.next_steps.insert(0, str(run.terms["next_step"]))
     if not charge_ok:
         run.status = "terms_required"
     _fill_actions(run, options, human=console.human)
-    _remember_mode(run, root, options.mode or run.mode, run.kind, prices_name)
+    _remember_mode(
+        run,
+        root,
+        options.mode or run.mode,
+        run.kind,
+        prices_name,
+        target="fly" if options.target == "fly" else None,
+    )
     _finish_success(run, console)
+
+
+def _fail_fix(run: _Run, *, code: str, message: str, fix: str) -> None:
+    _fail(run, code=code, step="validate", message=message, exit_code=2, status="error")
+    run.fix = fix
+
+
+def _reject_fly_flags(run: _Run, options: InitOptions) -> bool:
+    """Flag combinations that cannot deploy. True when init may continue."""
+    if not options.target:
+        return True
+    if options.docker:
+        _fail_fix(run, code="target_flag_conflict", message=fly_deploy.MSG_DOCKER, fix=fly_deploy.FIX_UPSTREAM)
+        return False
+    if options.mode == "gate":
+        _fail_fix(run, code="target_mode_unsupported", message=fly_deploy.MSG_GATE, fix=fly_deploy.FIX_GATE)
+        return False
+    if options.app_name and not fly_deploy.valid_app_name(options.app_name):
+        _fail_fix(run, code="app_name_invalid", message=fly_deploy.MSG_APP, fix=fly_deploy.FIX_APP)
+        return False
+    if options.upstream and not fly_deploy.upstream_reachable(options.upstream):
+        _fail_fix(
+            run,
+            code="upstream_not_reachable_from_target",
+            message=fly_deploy.unreachable_message(options.upstream),
+            fix=fly_deploy.FIX_UPSTREAM,
+        )
+        return False
+    if options.mode is None:
+        options.mode = "proxy"
+        run.fly_implied = True
+    return True
+
+
+def _fly_app_name(root: Path, options: InitOptions) -> tuple[str | None, bool]:
+    """The app name, and whether it is invalid. An existing fly.toml wins, and is not rewritten."""
+    current = fly_deploy.read_text(root / "fly.toml")
+    if current is not None:
+        app, _image = fly_deploy.parse_fly_toml(current)
+        if app and fly_deploy.valid_app_name(app):
+            return app, False
+        return None, True
+    if options.app_name:
+        return options.app_name, False
+    name = fly_deploy.app_name_from(root.name, fly_deploy.new_suffix())
+    if not fly_deploy.valid_app_name(name):
+        return None, True
+    return name, False
+
+
+def _apply_fly_public_base(run: _Run, options: InitOptions, existing: _Existing, usdc_on: bool) -> None:
+    """USDC on Fly, with no --public-url, pays at https://<app>.fly.dev. The YAML host stays 127.0.0.1."""
+    if not usdc_on or options.target != "fly" or options.mode != "proxy" or not run.fly_app:
+        return
+    if run.explicit_public is not None or existing.public_base:
+        return
+    options.public_url = fly_deploy.public_url(run.fly_app)
+
+
+def _place_fly_toml(run: _Run, root: Path, app: str, version: str) -> tuple[str, str, bool] | None:
+    """Write fly.toml once. An existing file is kept, including one `fly launch` rewrote. None on a symlink."""
+    path = root / "fly.toml"
+    if path.is_symlink():
+        _fail(
+            run,
+            code="symlink_refused",
+            step="write_fly",
+            message=f"{path.name} is a symlink and was not written. Replace it with a regular file.",
+            exit_code=3,
+            status="symlink_refused",
+        )
+        return None
+    text = fly_deploy.render_fly_toml(app, version)
+    current = fly_deploy.read_text(path)
+    image = fly_deploy.image_ref(version)
+    created = False
+    if current is None:
+        files.atomic_write(path, text, mode=0o644)
+        _mark(run, root, path, "created", restricted=True)
+        created = True
+    else:
+        parsed, parsed_image = fly_deploy.parse_fly_toml(current)
+        if current != text and parsed and fly_deploy.valid_app_name(parsed):
+            app = parsed
+            if parsed_image:
+                image = parsed_image
+        _mark(run, root, path, "unchanged", restricted=True)
+    return app, image, created
+
+
+def _attach_fly_proxy(run: _Run, options: InitOptions, root: Path, table: price_table.Catalog | None) -> bool:
+    """Record the Fly block. With --target, place fly.toml. A later init finds the marker and keeps the block."""
+    marker = fly_deploy.read_text(root / "fly.toml")
+    marker_hit = bool(marker) and fly_deploy.written_by_init(marker)
+    if options.target != "fly" and not marker_hit:
+        return True
+    if options.mode not in {None, "proxy"} and options.target != "fly":
+        return True
+    app = run.fly_app
+    image = fly_deploy.image_ref(proxy_version)
+    created = False
+    if options.target == "fly" and (options.mode or run.mode) == "proxy":
+        if not app:
+            app, bad = _fly_app_name(root, options)
+            if bad or not app:
+                _fail_fix(run, code="app_name_invalid", message=fly_deploy.MSG_APP, fix=fly_deploy.FIX_APP)
+                return False
+        placed = _place_fly_toml(run, root, app, proxy_version)
+        if placed is None:
+            return False
+        app, image, created = placed
+        run.fly_app = app
+    elif marker:
+        parsed, parsed_image = fly_deploy.parse_fly_toml(marker)
+        if not parsed:
+            return True
+        app = parsed
+        run.fly_app = app
+        if parsed_image:
+            image = parsed_image
+        _mark(run, root, root / "fly.toml", "unchanged", restricted=True)
+    else:
+        return True
+    run.on_fly = True
+    path = fly_deploy.check_path(table)
+    run.target_block = fly_deploy.proxy_target(
+        app=app,
+        image=image,
+        path=path,
+        upstream=options.upstream or "",
+        address=run.payee or options.lightning_address or "you@wallet.example",
+        folder=root.name,
+        kind=run.kind,
+    )
+    public = str(run.target_block["public_url"])
+    run.fly_person = fly_deploy.person_lines(created=created, app=app, image=image, public=public, path=path)
+    return True
+
+
+def _write_dockerignore(run: _Run, root: Path) -> bool:
+    path = root / ".dockerignore"
+    if path.is_symlink():
+        _fail(
+            run,
+            code="symlink_refused",
+            step="write_dockerignore",
+            message=f"{path.name} is a symlink and was not written. Replace it with a regular file.",
+            exit_code=3,
+            status="symlink_refused",
+        )
+        return False
+    current = path.read_text(encoding="utf-8") if path.exists() else None
+    text, changed = fly_deploy.dockerignore_text(current)
+    if current is None:
+        files.atomic_write(path, text, mode=0o644)
+        _mark(run, root, path, "created", restricted=True)
+    elif changed:
+        files.atomic_write(path, text, mode=0o644)
+        _mark(run, root, path, "updated", restricted=True)
+    else:
+        _mark(run, root, path, "unchanged", restricted=True)
+    return True
 
 
 def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run) -> None:
@@ -2869,6 +3107,15 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     if problem:
         _fail(run, code="bad_api_url", step="validate", message=problem + "." + _API_URL_FIX, exit_code=2, status="usage")
         return
+    run.explicit_public = options.public_url
+    if not _reject_fly_flags(run, options):
+        return
+    if options.target == "fly" and options.mode == "proxy":
+        app_name, bad_name = _fly_app_name(root, options)
+        if bad_name or not app_name:
+            _fail_fix(run, code="app_name_invalid", message=fly_deploy.MSG_APP, fix=fly_deploy.FIX_APP)
+            return
+        run.fly_app = app_name
     if options.mode:
         run.mode = options.mode
     if options.kind is not None:
@@ -2941,6 +3188,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             options.upstream = existing.upstream
         if options.public_url is None and existing.public_base:
             options.public_url = existing.public_base
+            run.explicit_public = existing.public_base
         if existing.state == "own" and existing.kind == "mcp" and existing.path:
             options.mcp_path = existing.path
         if existing.state == "legacy":
@@ -2949,10 +3197,28 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             else:
                 options.mcp_path = existing.path or options.mcp_path
                 options.paid_tools = list(existing.tools or ())
+    if options.target == "fly" and options.mode == "proxy" and not console.human and not options.upstream:
+        _fail_fix(run, code="upstream_required_for_target", message=fly_deploy.MSG_UPSTREAM_REQUIRED, fix=fly_deploy.FIX_UPSTREAM)
+        return
+    if (
+        options.target == "fly"
+        and options.mode == "proxy"
+        and options.upstream
+        and not fly_deploy.upstream_reachable(options.upstream)
+    ):
+        _fail_fix(
+            run,
+            code="upstream_not_reachable_from_target",
+            message=fly_deploy.unreachable_message(options.upstream),
+            fix=fly_deploy.FIX_UPSTREAM,
+        )
+        return
     console.step(
         "Satsgate puts a paywall in front of your API or MCP server. Buyers pay your Lightning Address directly. "
         "No KYC and non-custodial."
     )
+    if run.fly_implied and console.human:
+        console.step(fly_deploy.MODE_LINE)
     if options.mode is None and console.human:
         console.step(modes.MODE_QUESTION)
         options.mode = _ask_mode(console)
@@ -2966,7 +3232,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         existing = _Existing()
         app_mode = True
     kind = options.kind
-    if options.upstream is None or (kind is None and console.human):
+    if options.target != "fly" and (options.upstream is None or (kind is None and console.human)):
         seen_kind, seen_upstream = _sniff_upstream(options, transport, kind)
         if seen_upstream is not None and options.upstream is None:
             options.upstream = seen_upstream
@@ -3002,6 +3268,25 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     if existing.state != "legacy" and not _check_prices(run, options, kind):
         return
     legacy_single = existing.state == "legacy" or (kind == "api" and options.path is not None)
+    if options.target == "fly" and options.mode == "proxy" and options.upstream is None and console.human:
+        console.step(fly_deploy.UPSTREAM_STEP)
+        typed_upstream = console.ask(fly_deploy.UPSTREAM_PROMPT).strip()
+        if not typed_upstream:
+            _fail_fix(run, code="upstream_required_for_target", message=fly_deploy.MSG_UPSTREAM_REQUIRED, fix=fly_deploy.FIX_UPSTREAM)
+            return
+        options.upstream = typed_upstream
+    if options.target == "fly" and options.mode == "proxy":
+        if not options.upstream:
+            _fail_fix(run, code="upstream_required_for_target", message=fly_deploy.MSG_UPSTREAM_REQUIRED, fix=fly_deploy.FIX_UPSTREAM)
+            return
+        if not fly_deploy.upstream_reachable(options.upstream):
+            _fail_fix(
+                run,
+                code="upstream_not_reachable_from_target",
+                message=fly_deploy.unreachable_message(options.upstream),
+                fix=fly_deploy.FIX_UPSTREAM,
+            )
+            return
     if options.upstream is None:
         options.upstream = _MCP_UPSTREAM if kind == "mcp" else _API_UPSTREAM
     address = normalize_address(options.lightning_address)
@@ -3195,6 +3480,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                     return
             if existing.state == "legacy":
                 console.step(f"Prices: {yaml_name} from an earlier satsgate is kept as it is.")
+            _apply_fly_public_base(run, options, existing, mode != "off")
             yaml_text = _render(options, raw_url, x402=mode != "off", x402_mode=mode if mode != "off" else "test")
         else:
             table = _build_table(run, options, console, existing, transport)
@@ -3227,6 +3513,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                         usdc_on_mode=request if request in {"live", "test"} else (mode if mode != "off" else "live"),
                     )
                 mode = table.usdc
+            _apply_fly_public_base(run, options, existing, mode != "off")
             yaml_text = _render_table(options, raw_url, table)
         run.x402 = mode != "off"
         if run.x402:
@@ -3315,6 +3602,8 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         if table is not None:
             run.catalog = price_table.to_json(table)
             run.detection = dict(table.detection)
+        if not _attach_fly_proxy(run, options, root, table):
+            return
         _fill_next_steps(run, options, table, existing)
         if run.terms and run.terms.get("next_step") and not console.human:
             run.next_steps.insert(0, str(run.terms["next_step"]))

@@ -29,6 +29,8 @@ server:
   # Try on Base Sepolia with your agent first, then switch the site to live.
   # public_base: https://api.example.com
   # Addresses allowed to send X-Forwarded-For to this proxy. Empty uses the TCP peer.
+  # platform: auto reads Fly-Client-IP when this process runs on Fly.io. off keeps the TCP peer.
+  # platform: auto
   trusted_proxies: []
   pending_retry_after_seconds: 2
 
