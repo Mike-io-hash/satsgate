@@ -169,7 +169,7 @@ def public_url(app: str) -> str:
 
 
 def render_fly_toml(app: str, version: str) -> str:
-    """The template Appendix A.1 writes. Keys stay out of this file."""
+    """The fly.toml that `satsgate init --target fly` writes. Keys stay out of this file."""
     return (
         f"{MARKER} The keys are not here: they go in with `fly secrets`.\n"
         f'app = "{app}"\n'
@@ -258,7 +258,10 @@ def check_path(table: object) -> str:
     return "/"
 
 
-def _name_taken_fix(alt: str, upstream: str, address: str, *, kind: str) -> str:
+def _name_taken_fix(alt: str, upstream: str, address: str, *, kind: str, proxy: bool) -> str:
+    """Proxy: run init again with another name. Protect and SDK: the seller's own `fly launch` picks the name."""
+    if not proxy:
+        return f"fly launch --no-deploy --yes --ha=false --name {alt}"
     command = (
         "satsgate init --json --target fly "
         f"--app-name {alt} --upstream {upstream} --lightning-address {address}"
@@ -278,14 +281,26 @@ def known_errors(*, alt: str, upstream: str, address: str, kind: str, proxy: boo
         {
             "match": "Name has already been taken",
             "meaning": "That app name is used on Fly.",
-            "fix": _name_taken_fix(alt, upstream, address, kind=kind),
+            "fix": _name_taken_fix(alt, upstream, address, kind=kind, proxy=proxy),
         },
+    ]
+    if not proxy:
+        # The first printed command is `fly secrets import`. It fails when the app was never created.
+        # Do not put `fly launch` in commands: a seller who already has an app would get a second one.
+        errors.append(
+            {
+                "match": "Could not find App",
+                "meaning": "The app does not exist on Fly yet.",
+                "fix": "fly launch --no-deploy --yes --ha=false, then run the printed commands again.",
+            }
+        )
+    errors.append(
         {
             "match": "environment variable SATSGATE_API_KEY is not set",
             "meaning": "The app was deployed before the secrets were imported. It restarts until Fly stops it.",
             "fix": _STOPPED_FIX,
-        },
-    ]
+        }
+    )
     if proxy:
         errors.append(
             {

@@ -134,6 +134,12 @@ def test_json_target_block_and_commands(core: Core, folder: Path, monkeypatch: p
         "command": f"curl -s -o /dev/null -w '%{{http_code}}' https://{APP}.fly.dev/".replace("%{{http_code}}", "%{http_code}"),
         "expect": "402",
     }
+    assert [item["match"] for item in target["known_errors"]] == [
+        "marked as high risk",
+        "Name has already been taken",
+        "environment variable SATSGATE_API_KEY is not set",
+        "health checks",
+    ]
     assert target["known_errors"][1]["fix"] == (
         "satsgate init --json --target fly --app-name my-api-satsgate-7be240 "
         "--upstream https://api.example.com --lightning-address you@wallet.example"
@@ -378,6 +384,18 @@ def test_protect_and_sdk_write_dockerignore_and_no_fly_toml(core: Core, tmp_path
             "grep -E '^SATSGATE_API_KEY=' .env | fly secrets import --stage",
             "fly deploy --ha=false",
         ]
+        errors = body["target"]["known_errors"]
+        for item in errors:
+            assert "--upstream" not in item["fix"]
+            assert "init --json --target fly" not in item["fix"]
+        taken = next(item for item in errors if item["match"] == "Name has already been taken")
+        assert taken["fix"].startswith("fly launch --no-deploy --yes --ha=false --name ")
+        alt = taken["fix"].rsplit(" ", 1)[-1]
+        assert fly_deploy.valid_app_name(alt)
+        assert len(alt) <= 63 and alt[-7] == "-" and all(ch in "0123456789abcdef" for ch in alt[-6:])
+        missing = next(item for item in errors if item["match"] == "Could not find App")
+        assert missing["meaning"] == "The app does not exist on Fly yet."
+        assert missing["fix"] == "fly launch --no-deploy --yes --ha=false, then run the printed commands again."
 
 
 def test_proxy_target_writes_no_mode_json(core: Core, folder: Path) -> None:

@@ -15,7 +15,7 @@ from typing import Any, TextIO
 import yaml
 
 from satsgate import catalog as price_table
-from satsgate import files, modes
+from satsgate import files, fly as fly_deploy, modes
 from satsgate.init import (
     _Console,
     _tty,
@@ -165,7 +165,7 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
             fly_text = fly_path.read_text(encoding="utf-8")
         except OSError:
             fly_text = ""
-    on_fly = bool(fly_text) and fly_text.splitlines()[0].startswith("# fly.toml written by `satsgate init --target fly`.")
+    on_fly = fly_text.startswith(fly_deploy.MARKER) and fly_deploy.written_by_init(fly_text)
     restart_compose = (root / "docker-compose.satsgate.yml").exists()
 
     def write(t: price_table.Catalog) -> str:
