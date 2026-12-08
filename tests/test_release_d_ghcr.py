@@ -70,3 +70,43 @@ def test_t_d_4_1_ghcr_workflow_pushes_only_from_the_tag_job() -> None:
                 assert _SHA.fullmatch(raw.split("@", 1)[1]), raw
             if str(step.get("uses", "")).startswith("actions/checkout@"):
                 assert step["with"]["persist-credentials"] is False
+
+
+def test_proxy_tags_move_minor_and_latest_only_from_the_highest_published() -> None:
+    tag_lines = _tags()
+    # Backport: 0.18.3 after 0.19.0 moves 0.18 (highest patch of 0.18) but not latest.
+    assert tag_lines("0.18.3", ["proxy-v0.18.2", "proxy-v0.19.0"], ["proxy-v0.18.2", "proxy-v0.19.0"]) == [
+        "type=raw,value=0.18.3",
+        "type=raw,value=0.18",
+    ]
+    # An old patch does not pull 0.18 back.
+    assert tag_lines("0.18.1", ["proxy-v0.18.3"], ["proxy-v0.18.3"]) == ["type=raw,value=0.18.1"]
+    # A higher tag whose publish failed (not on GHCR) does not hold back latest.
+    assert tag_lines("0.19.0", ["proxy-v0.18.2", "proxy-v0.19.1"], ["proxy-v0.18.2"]) == [
+        "type=raw,value=0.19.0",
+        "type=raw,value=0.19",
+        "type=raw,value=latest",
+    ]
+    # First tag ever.
+    assert tag_lines("0.19.0", [], []) == ["type=raw,value=0.19.0", "type=raw,value=0.19", "type=raw,value=latest"]
+    # Without published, existing counts (the old call keeps working).
+    assert tag_lines("0.14.1", ["proxy-v0.14.2"]) == ["type=raw,value=0.14.1"]
+
+
+def test_proxy_tags_cli_lists_higher_tags_and_takes_published() -> None:
+    import subprocess
+    import sys
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "release" / "proxy_tags.py"
+
+    def run(*args: str) -> str:
+        return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, check=True).stdout
+
+    assert run("--higher", "0.18.3", "proxy-v0.18.2", "proxy-v0.19.0", "v0.9.0").split() == ["proxy-v0.19.0"]
+    assert run("0.19.0", "proxy-v0.19.1", "--published").split() == [
+        "type=raw,value=0.19.0",
+        "type=raw,value=0.19",
+        "type=raw,value=latest",
+    ]
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "proxy_tags.py --higher" in text and "--published" in text and "imagetools inspect" in text

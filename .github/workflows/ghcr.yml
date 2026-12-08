@@ -57,12 +57,29 @@ jobs:
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           created="$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)"
           mapfile -t existing < <(git tag -l 'proxy-v*')
+          # A higher tag counts only if its image is on GHCR: a tag whose publish
+          # failed must not hold back latest or X.Y.
+          mapfile -t higher < <(python scripts/release/proxy_tags.py --higher "${version}" "${existing[@]}")
+          published=()
+          for tag in "${existing[@]}"; do
+            skip=""
+            for above in "${higher[@]}"; do
+              if [[ "${tag}" == "${above}" ]]; then
+                skip="yes"
+              fi
+            done
+            if [[ -z "${skip}" ]]; then
+              published+=("${tag}")
+            elif docker buildx imagetools inspect "ghcr.io/mike-io-hash/satsgate-proxy:${tag#proxy-v}" > /dev/null 2>&1; then
+              published+=("${tag}")
+            fi
+          done
           {
             echo "version=${version}"
             echo "epoch=${SOURCE_DATE_EPOCH}"
             echo "created=${created}"
             echo "definitions<<EOF"
-            python scripts/release/proxy_tags.py "${version}" "${existing[@]}"
+            python scripts/release/proxy_tags.py "${version}" "${existing[@]}" --published "${published[@]}"
             echo "EOF"
           } >> "${GITHUB_OUTPUT}"
 
