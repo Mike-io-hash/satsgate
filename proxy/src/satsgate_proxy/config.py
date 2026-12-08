@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from satsgate_proxy.client_ip import PLATFORMS, client_ip_source
 from satsgate_proxy.match import MatchError, compile_glob, compile_regex
 
 log = logging.getLogger("satsgate_proxy")
@@ -37,7 +38,9 @@ _CORE_KEYS = frozenset({"base_url", "api_key_env", "timeout_seconds"})
 _UPSTREAM_KEYS = frozenset({"base_url", "timeout_seconds", "inject_headers"})
 _ORIGIN_KEYS = frozenset({"secret_env", "max_skew_seconds"})
 _PRICING_KEYS = frozenset({"sats_per_credit"})
-_SERVER_KEYS = frozenset({"host", "port", "listen", "trusted_proxies", "pending_retry_after_seconds", "public_base"})
+_SERVER_KEYS = frozenset(
+    {"host", "port", "listen", "trusted_proxies", "pending_retry_after_seconds", "public_base", "platform"}
+)
 _LIMIT_KEYS = frozenset({"max_request_bytes", "max_response_bytes"})
 _ROUTE_KEYS = frozenset(
     {
@@ -186,6 +189,9 @@ class Settings:
     # Where the restricted key came from, so a log line can name the real source.
     api_key_env: str = "SATSGATE_API_KEY"
     key_from_dotenv: bool = False
+    # server.platform and where the buyer address comes from ("fly", "trusted_proxies" or "peer").
+    platform: str = "auto"
+    client_ip_source: str = "peer"
 
     def __repr__(self) -> str:
         return (
@@ -797,6 +803,14 @@ def settings_from_mapping(data: Mapping[str, object], *, environ: Mapping[str, s
         host = _as_str(server.get("host", "127.0.0.1"), "host")
         port = _as_int(server.get("port", 8080), "port", lo=1, hi=65535)
 
+    raw_platform = server.get("platform", "auto")
+    # YAML reads a bare `off` as false: take it as "off".
+    platform = "off" if raw_platform is False else str(raw_platform).strip()
+    if platform not in PLATFORMS:
+        raise ConfigError("server.platform must be auto or off")
+    trusted = _trusted_proxies(server.get("trusted_proxies"))
+    ip_source = client_ip_source(platform, trusted, os.environ if environ is None else environ)
+
     public_base = ""
     if server.get("public_base"):
         public_base = _http_base(server["public_base"], "public_base")
@@ -823,7 +837,7 @@ def settings_from_mapping(data: Mapping[str, object], *, environ: Mapping[str, s
         max_skew_seconds=_as_int(origin.get("max_skew_seconds", 300), "max_skew_seconds", lo=1, hi=3600),
         host=host,
         port=port,
-        trusted_proxies=_trusted_proxies(server.get("trusted_proxies")),
+        trusted_proxies=trusted,
         pending_retry_after=_as_int(
             server.get("pending_retry_after_seconds", 2),
             "pending_retry_after_seconds",
@@ -851,5 +865,7 @@ def settings_from_mapping(data: Mapping[str, object], *, environ: Mapping[str, s
         receipt_gate_base=receipt_gate_base,
         receipt_store=receipt_store,
         previous_secrets=previous_secrets,
+        platform=platform,
+        client_ip_source=ip_source,
         api_key_env=api_key_env,
     )

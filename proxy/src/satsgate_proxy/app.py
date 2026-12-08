@@ -17,7 +17,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from satsgate_proxy import __version__
-from satsgate_proxy.client_ip import buyer_ip_for_core
+from satsgate_proxy.client_ip import FLY_CLIENT_IP_HEADER, buyer_ip_for_core
 from satsgate_proxy.config import Route as PayRoute
 from satsgate_proxy.config import Settings, derived_route
 from satsgate_proxy.core_client import (
@@ -297,6 +297,8 @@ def _buyer_ip(request: Request, settings: Settings) -> str | None:
         peer=_peer(request),
         forwarded_for=request.headers.get("x-forwarded-for"),
         trusted_proxies=settings.trusted_proxies,
+        source=settings.client_ip_source,
+        fly_header=request.headers.get(FLY_CLIENT_IP_HEADER),
     )
 
 
@@ -678,11 +680,7 @@ async def _paywall(
             return served
         reason = served
 
-    buyer_ip = buyer_ip_for_core(
-        peer=_peer(request),
-        forwarded_for=request.headers.get("x-forwarded-for"),
-        trusted_proxies=settings.trusted_proxies,
-    )
+    buyer_ip = _buyer_ip(request, settings)
     challenge = await create_challenge(
         request.app.state.http,
         settings,
@@ -788,11 +786,7 @@ async def admit_payment(
 async def _challenge(
     request: Request, settings: Settings, route: PayRoute, reason: str | None, notice: _Notice | None = None
 ) -> Response:
-    buyer_ip = buyer_ip_for_core(
-        peer=_peer(request),
-        forwarded_for=request.headers.get("x-forwarded-for"),
-        trusted_proxies=settings.trusted_proxies,
-    )
+    buyer_ip = _buyer_ip(request, settings)
     challenge = await create_challenge(
         request.app.state.http,
         settings,

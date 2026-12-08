@@ -375,6 +375,8 @@ The Lightning payment goes to the merchant's payee when the invoice is paid, bef
 
 When the proxy resolved a real IP, it sends `X-Satsgate-Buyer-Ip` on challenge create. `X-Forwarded-For` is used only when the TCP peer is in this proxy's `server.trusted_proxies`. Otherwise the peer is the buyer. A non-IP peer (the test client, for example) is omitted rather than sent.
 
+`server.platform` is `auto` or `off` (default `auto`). On Fly.io, when `FLY_APP_NAME` is set and no `trusted_proxies` list is set, `auto` takes the buyer address from `Fly-Client-IP`, and only when the TCP connection comes from Fly's proxy (`172.16.0.0/12`). A `trusted_proxies` list always wins. `platform: off` keeps the TCP peer, which is what 0.18.2 did on Fly. A bare `off` in YAML is the same as `"off"`. Your API receives Fly's headers, including `Fly-Client-IP`.
+
 **Hosted `https://api.satsgate.org` ignores that header unless the proxy's egress IP is listed in the core's `SATSGATE_TRUSTED_PROXIES`.** The core's Caddyfile also deletes `X-Satsgate-Buyer-Ip` on public requests, because Caddy is the trusted peer. Until an operator trusts the proxy and stops stripping the header, per-buyer limits do not apply. The merchant's per-client caps still do. Self-hosting the core: set `SATSGATE_TRUSTED_PROXIES` to the proxy egress IP and let the header through only from that address.
 
 The core stores an HMAC of a truncated address (IPv4 /24, IPv6 /64), not the raw IP.
