@@ -16,8 +16,13 @@ LOCK = ROOT / "proxy" / "requirements-image.txt"
 _PIN = re.compile(r"^([A-Za-z0-9_.-]+)==([^\\\s]+)")
 
 
+def _name(text: str) -> str:
+    """pip compares names with ``-``, ``_`` and ``.`` folded together, ignoring case."""
+    return re.sub(r"[-_.]+", "-", text).lower()
+
+
 def pins(text: str) -> dict[str, str]:
-    """Package name (lowered) to version, from a lock file or ``pip freeze``."""
+    """Package name to version, from a lock file or ``pip freeze``."""
     found: dict[str, str] = {}
     for raw in text.splitlines():
         line = raw.strip()
@@ -25,7 +30,7 @@ def pins(text: str) -> dict[str, str]:
             continue
         matched = _PIN.match(line)
         if matched:
-            found[matched.group(1).lower()] = matched.group(2)
+            found[_name(matched.group(1))] = matched.group(2)
     return found
 
 

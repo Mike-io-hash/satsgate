@@ -127,6 +127,7 @@ def test_freeze_comparison_rejects_a_drifted_image() -> None:
     frozen = "\n".join(f"{name}=={version}" for name, version in _lock_pins().items())
     frozen += "\nsatsgate-proxy==0.19.0\n"
     assert image_lock.compare(lock, frozen) == []
+    assert image_lock.compare(lock, frozen.replace("typing-extensions==", "typing_extensions==")) == []
     assert image_lock.compare(lock, frozen.replace("anyio==", "anyio==9."))
     assert any(item.startswith("extra ") for item in image_lock.compare(lock, frozen + "leftpad==1.0\n"))
     missing = "\n".join(line for line in frozen.splitlines() if not line.startswith("anyio=="))
