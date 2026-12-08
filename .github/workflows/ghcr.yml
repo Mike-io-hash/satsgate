@@ -154,6 +154,9 @@ jobs:
               printf '%s\n' "${found}" >&2
               exit 1
             fi
+            docker run --rm --platform "${platform}" --entrypoint pip "${image}" check
+            docker run --rm --platform "${platform}" --entrypoint pip "${image}" freeze \
+              | python scripts/release/image_lock.py --check-freeze
           done
           {
             echo "### ghcr.io/mike-io-hash/satsgate-proxy"
@@ -234,3 +237,9 @@ jobs:
             exit 1
           fi
           docker run --rm --platform linux/arm64 satsgate-proxy:pr-arm64 satsgate-proxy --help
+          for platform in linux/amd64 linux/arm64; do
+            image="satsgate-proxy:pr-${platform#linux/}"
+            docker run --rm --platform "${platform}" --entrypoint pip "${image}" check
+            docker run --rm --platform "${platform}" --entrypoint pip "${image}" freeze \
+              | python scripts/release/image_lock.py --check-freeze
+          done

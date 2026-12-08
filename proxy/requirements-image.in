@@ -1,0 +1,8 @@
+# The proxy image installs exactly these pins, with hashes (amd64 and arm64).
+# Same packages and ranges as proxy/pyproject.toml. Compile with Python 3.12 (the image's):
+#   pip-compile --generate-hashes --allow-unsafe --output-file=proxy/requirements-image.txt proxy/requirements-image.in
+starlette>=0.37.0
+uvicorn>=0.30.0
+httpx>=0.27.0
+pyyaml>=6.0.1
+pymacaroons>=0.13.0
