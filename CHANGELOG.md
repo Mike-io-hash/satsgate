@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-08
 
+`satsgate` 0.9.1. `satsgate-proxy` 0.19.0, `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate` only.
+
+### Changed
+- `satsgate init --mode protect` and `--mode sdk` with `--target fly` print `fly launch --no-deploy --yes --ha=false --name <app>` first, then a command that puts `.env`, `.env.*` and `.satsgate/` back in `.dockerignore` (`fly launch` can rewrite that file), when there is no `fly.toml` in the folder. With a `fly.toml` they print the same two commands as before and leave the file alone. `--app-name` sets the app name; with a `fly.toml` the file wins and `init` says so (`app_name_ignored`).
+- The Fly errors under `target.known_errors` match what `flyctl` prints (`app not found`, `missing an app name`; `Could not find App` still matches), and every fix names only commands that `init` printed or spells them out. The `health checks` fix is `fly logs --no-tail`, which returns instead of following the logs.
+
+### Added
+- `target.known_errors` entries for `not listening on the expected address`, `timeout reached waiting for health checks to pass` and `unable to start machine from current state: 'stopping'`, each with a command that fixes it.
+- `docs/deploy-fly.md`: protect and SDK on Fly, waiting for `stopped` before `fly machine start`, and that a stopped machine starts on the first request.
+
+Upgrade the CLI with `pip install -U satsgate`.
+
+## [Package release] - 2026-12-08
+
 `satsgate-proxy` 0.19.0 (PyPI and GHCR) and `satsgate` 0.9.0. `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate-proxy` first (GHCR, then PyPI), then `satsgate`.
 
 ### Added

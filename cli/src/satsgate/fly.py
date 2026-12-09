@@ -74,6 +74,38 @@ _STOPPED_FIX = (
     "grep -E '^SATSGATE_(API_KEY|ORIGIN_SECRET)=' .env | fly secrets import --stage; "
     "then fly deploy --ha=false; if the machine stays stopped: fly machine start $(fly machine list --quiet)"
 )
+_APP_STOPPED_FIX = (
+    "grep -E '^SATSGATE_API_KEY=' .env | fly secrets import --stage; "
+    "then fly deploy --ha=false; if the machine stays stopped: fly machine start $(fly machine list --quiet)"
+)
+# `fly launch --yes` rewrites .dockerignore when its scanner writes a Dockerfile (measured, flyctl 0.5.29).
+# POSIX sh, idempotent, append-only; the leading newline covers a file without a final newline.
+DOCKERIGNORE_RESTORE = (
+    "touch .dockerignore && for p in .env '.env.*' .satsgate/; do "
+    "grep -qxF -- \"$p\" .dockerignore || printf '\\n%s\\n' \"$p\" >> .dockerignore; done"
+)
+COPY_LAUNCH = "fly launch --copy-config --no-deploy --yes --ha=false"
+_MACHINE_STOPPING = {
+    "match": "unable to start machine from current state: 'stopping'",
+    "meaning": "start was sent while the machine was still stopping. Wait until fly machine list shows stopped.",
+    "fix": "sleep 5; fly machine start $(fly machine list --quiet)",
+}
+_NOT_LISTENING = {
+    "match": "not listening on the expected address",
+    "meaning": (
+        "The template rewrites only 127.0.0.1 in host or listen. "
+        "With localhost the proxy listens inside the machine and Fly cannot reach it."
+    ),
+    "fix": "sed -i.bak -E 's/^( *(host|listen): *\"?)localhost/\\1127.0.0.1/' satsgate-proxy.yaml; fly deploy --ha=false",
+}
+_HEALTH_TIMEOUT = {
+    "match": "timeout reached waiting for health checks to pass",
+    "meaning": (
+        "The proxy did not answer /healthz in time. The satsgate_proxy line in the logs says where it listens "
+        "(it must be 0.0.0.0:8080); a self-check failed line carries its own fix."
+    ),
+    "fix": "fly logs --no-tail",
+}
 
 
 def new_suffix() -> str:
@@ -224,12 +256,30 @@ def proxy_commands(app: str) -> list[str]:
     ]
 
 
-def app_commands() -> list[str]:
-    """Protect and SDK: the seller's app is what `fly launch` builds. No origin secret in the proxy sense."""
-    return [
+def launch_command(app: str) -> str:
+    """Protect and SDK, first time: `fly launch` scans the seller's code and writes Dockerfile and fly.toml."""
+    return f"fly launch --no-deploy --yes --ha=false --name {app}"
+
+
+def app_commands(app: str | None = None) -> list[str]:
+    """Protect and SDK. With an app (no fly.toml here): create it first and keep the keys out of the build.
+
+    Without one (a fly.toml is already here), the two commands of 0.9.0, byte for byte.
+    """
+    tail = [
         "grep -E '^SATSGATE_API_KEY=' .env | fly secrets import --stage",
         "fly deploy --ha=false",
     ]
+    if app is None:
+        return tail
+    return [launch_command(app), DOCKERIGNORE_RESTORE, *tail]
+
+
+def stable_suffix(seed: str) -> str:
+    """6 hex characters that stay the same on a re-run in the same folder with the same account."""
+    import hashlib
+
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:6]
 
 
 def rewrite_listen(text: str) -> str:
@@ -272,6 +322,7 @@ def _name_taken_fix(alt: str, upstream: str, address: str, *, kind: str, proxy: 
 
 
 def known_errors(*, alt: str, upstream: str, address: str, kind: str, proxy: bool) -> list[dict[str, str]]:
+    """The proxy's errors. Protect and SDK use app_known_errors (their commands differ)."""
     errors = [
         {
             "match": "marked as high risk",
@@ -284,16 +335,6 @@ def known_errors(*, alt: str, upstream: str, address: str, kind: str, proxy: boo
             "fix": _name_taken_fix(alt, upstream, address, kind=kind, proxy=proxy),
         },
     ]
-    if not proxy:
-        # The first printed command is `fly secrets import`. It fails when the app was never created.
-        # Do not put `fly launch` in commands: a seller who already has an app would get a second one.
-        errors.append(
-            {
-                "match": "Could not find App",
-                "meaning": "The app does not exist on Fly yet.",
-                "fix": "fly launch --no-deploy --yes --ha=false, then run the printed commands again.",
-            }
-        )
     errors.append(
         {
             "match": "environment variable SATSGATE_API_KEY is not set",
@@ -302,6 +343,9 @@ def known_errors(*, alt: str, upstream: str, address: str, kind: str, proxy: boo
         }
     )
     if proxy:
+        # Specific Fly lines first: an agent that takes the first match gets the precise fix.
+        errors.append(dict(_NOT_LISTENING))
+        errors.append(dict(_HEALTH_TIMEOUT))
         errors.append(
             {
                 "match": "health checks",
@@ -309,9 +353,10 @@ def known_errors(*, alt: str, upstream: str, address: str, kind: str, proxy: boo
                     "The proxy did not answer /healthz. Check the listen address in satsgate-proxy.yaml "
                     "(host or listen must be 127.0.0.1 so the template can rewrite it)."
                 ),
-                "fix": "fly logs",
+                "fix": "fly logs --no-tail",
             }
         )
+        errors.append(dict(_MACHINE_STOPPING))
     return errors
 
 
@@ -342,24 +387,120 @@ def proxy_target(
     }
 
 
-def protect_target(*, upstream: str, address: str, folder: str, kind: str) -> dict[str, object]:
-    return {
-        "platform": "fly",
-        "requires": list(REQUIRES),
-        "commands": app_commands(),
-        "known_errors": known_errors(
-            alt=suggest_app_name(folder, app_name_from(folder, "a1b2c3")),
-            upstream=upstream or "https://api.example.com",
-            address=address or "you@wallet.example",
-            kind=kind,
-            proxy=False,
-        ),
-        "notes": [
+def _app_missing_fix(app: str | None) -> str:
+    if app is None:
+        return f"{COPY_LAUNCH}; {DOCKERIGNORE_RESTORE}; then run the printed commands again"
+    return f"{launch_command(app)}; then run the other printed commands"
+
+
+def app_known_errors(*, app: str | None, alt: str | None) -> list[dict[str, str]]:
+    """Protect and SDK. Every fix names only commands in target.commands or spelled out in full here.
+
+    app is None when a fly.toml is already here (no fly launch in the commands).
+    """
+    launching = app is not None
+    errors = [
+        {
+            "match": "marked as high risk",
+            "meaning": "Fly asks you to verify the account before it creates apps.",
+            "fix": (
+                "Open https://fly.io/high-risk-unlock, finish the verification, then run the same fly launch command again."
+                if launching
+                else "Open https://fly.io/high-risk-unlock, finish the verification, then run the failed command again."
+            ),
+        }
+    ]
+    if launching and alt:
+        errors.append(
+            {
+                "match": "Name has already been taken",
+                "meaning": "That app name is used on Fly.",
+                "fix": f"{launch_command(alt)}; then run the other printed commands",
+            }
+        )
+    missing = _app_missing_fix(app)
+    errors += [
+        {"match": "app not found", "meaning": "The app does not exist on Fly yet.", "fix": missing},
+        {
+            "match": "missing an app name",
+            "meaning": "There is no fly.toml here and no -a flag, so Fly does not know which app.",
+            "fix": missing,
+        },
+        # Older flyctl wording, kept so a match written for 0.9.0 still works.
+        {"match": "Could not find App", "meaning": "The app does not exist on Fly yet.", "fix": missing},
+        {
+            "match": "environment variable SATSGATE_API_KEY is not set",
+            "meaning": "The app was deployed before the secrets were imported. It restarts until Fly stops it.",
+            "fix": _APP_STOPPED_FIX,
+        },
+        dict(_MACHINE_STOPPING),
+    ]
+    return errors
+
+
+APP_NOTES_TAIL = [
+    "A DNS warning about AAAA records during fly deploy is harmless: the app uses a shared IPv4 address and is deployed.",
+    ".dockerignore lists .env, .env.* and .satsgate/ so the account key is not uploaded.",
+]
+
+
+def protect_target(*, folder: str, app: str | None, existing_app: str | None) -> dict[str, object]:
+    """app: the name for fly launch (no fly.toml here). existing_app: the name read from a fly.toml here."""
+    block: dict[str, object] = {"platform": "fly"}
+    named = app or existing_app
+    if named:
+        block["app_name"] = named
+        block["public_url"] = public_url(named)
+    block["requires"] = list(REQUIRES)
+    block["commands"] = app_commands(app)
+    alt = suggest_app_name(folder, app) if app else None
+    block["known_errors"] = app_known_errors(app=app, alt=alt)
+    if app:
+        notes = [
+            "Run the commands in this order: fly launch creates the app, the second command keeps your keys out of the build, then the secret, then the deploy.",
+            "fly launch can rewrite .dockerignore. The second command puts .env, .env.* and .satsgate/ back so the account key is not uploaded.",
+            APP_NOTES_TAIL[0],
+            "Your app already runs on Fly? Skip the first two commands and add -a <your-app> to the last two.",
+        ]
+    else:
+        notes = [
             "Run the commands in this order: deploying before secrets import leaves the machine stopped.",
-            "A DNS warning about AAAA records during fly deploy is harmless: the app uses a shared IPv4 address and is deployed.",
-            ".dockerignore lists .env, .env.* and .satsgate/ so the account key is not uploaded.",
-        ],
-    }
+            "fly.toml is here, so init does not print fly launch. If Fly says app not found, the fix creates the app from this fly.toml.",
+            *APP_NOTES_TAIL,
+        ]
+    block["notes"] = notes
+    return block
+
+
+def app_person_lines(*, app: str | None, existing_app: str | None, ignored_name: str | None) -> list[str]:
+    commands = app_commands(app)
+    if app:
+        return [
+            "Deploy it from this folder (flyctl signed in: fly auth whoami). Fly bills the app to your Fly account.",
+            "",
+            *[f"    {line}" for line in commands],
+            "",
+            (
+                "fly launch reads your code and writes a Dockerfile and fly.toml. The second command puts .env and "
+                ".satsgate/ back in .dockerignore, because fly launch can rewrite that file and your keys must not be uploaded."
+            ),
+            "Your app already runs on Fly? Skip the first two commands and add -a <your-app> to the last two.",
+            "If Fly says your account is marked as high risk, verify it at https://fly.io/high-risk-unlock and run the same fly launch command again.",
+        ]
+    here = f"fly.toml is here (app {existing_app})" if existing_app else "fly.toml is here"
+    lines = [
+        "Deploy it from this folder (flyctl signed in: fly auth whoami).",
+        "",
+        *[f"    {line}" for line in commands],
+        "",
+        (
+            f'{here}, so these two are all you need. If Fly says "app not found", run {COPY_LAUNCH}, '
+            "then run satsgate init again: it puts .env and .satsgate/ back in .dockerignore."
+        ),
+    ]
+    if ignored_name and existing_app:
+        lines.append(f"fly.toml already names the app {existing_app}; edit or remove it to use {ignored_name}.")
+    return lines
 
 
 def person_lines(*, created: bool, app: str, image: str, public: str, path: str) -> list[str]:
