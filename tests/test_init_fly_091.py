@@ -17,7 +17,7 @@ from try_harness import Core
 ADDRESS = "you@wallet.example"
 RESTORE = fly_deploy.DOCKERIGNORE_RESTORE
 LAUNCH = "fly launch --no-deploy --yes --ha=false --name "
-TAIL = ["grep -E '^SATSGATE_API_KEY=' .env | fly secrets import --stage", "fly deploy --ha=false"]
+TAIL = ["grep -E '^SATSGATE_API_KEY=' .env | fly secrets import --stage", "fly deploy --ha=false --depot=false"]
 # What flyctl 0.5.29 prints (measured on 2026-12-08).
 FLY_LINES = {
     "app not found": "Error: app not found (Request ID: 01ABC-iad)",

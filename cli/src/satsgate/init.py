@@ -2906,8 +2906,18 @@ def _finish_in_app(
             return
         run.on_fly = True
         launch_app, existing_app, ignored = _fly_app_for_code(run, root, options)
-        run.target_block = fly_deploy.protect_target(folder=root.name, app=launch_app, existing_app=existing_app)
-        run.fly_person = fly_deploy.app_person_lines(app=launch_app, existing_app=existing_app, ignored_name=ignored)
+        # Only the first time: with a fly.toml here, the seller's Dockerfile or build is already chosen.
+        checks = fly_deploy.preflight(root) if launch_app else []
+        for item in checks:
+            _warn_once(run, item["code"])
+        run.target_block = fly_deploy.protect_target(
+            folder=root.name, app=launch_app, existing_app=existing_app, preflight=checks
+        )
+        run.fly_person = fly_deploy.app_person_lines(
+            app=launch_app, existing_app=existing_app, ignored_name=ignored, preflight=checks
+        )
+        # The prices file is in the image, so a new price needs a deploy, not a restart.
+        run.next_steps = [_fly_price_step(step) for step in run.next_steps]
         run.next_steps.insert(0, "Deploy to Fly: run target.commands in order.")
     # A person gets the exact command in "Action needed" and in the last line; the core text names other ways.
     if run.terms and run.terms.get("next_step") and not console.human:
@@ -2924,6 +2934,14 @@ def _finish_in_app(
         target="fly" if options.target == "fly" else None,
     )
     _finish_success(run, console)
+
+
+def _fly_price_step(step: str) -> str:
+    """protect and sdk on Fly: the closing price line says redeploy (as the proxy's does), not restart."""
+    for ending in ("then restart your app.", "then restart your code."):
+        if "satsgate price" in step and step.endswith(ending):
+            return step[: -len(ending)] + f"then redeploy with {fly_deploy.APP_DEPLOY}."
+    return step
 
 
 def _fly_app_for_code(run: _Run, root: Path, options: InitOptions) -> tuple[str | None, str | None, str | None]:

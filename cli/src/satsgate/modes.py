@@ -122,6 +122,18 @@ def read_mode(root: Path, config: str = "satsgate-proxy.yaml") -> dict[str, Any]
     return None
 
 
+def recorded_target(root: Path) -> str | None:
+    """Where init said this folder deploys ("fly"), else None."""
+    path = root / ".satsgate" / MODE_FILE
+    if path.is_symlink():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return "fly" if isinstance(data, dict) and data.get("target") == "fly" else None
+
+
 def load_prices(root: Path, name: str | None) -> tuple[PriceList | None, dict[str, Any] | None, str | None]:
     """The prices file as a list, its raw JSON, and a problem sentence when it cannot be read."""
     target = root / (name or PRICES_FILE)

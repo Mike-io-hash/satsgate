@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - 2026-12-09
+
+`satsgate` 0.9.2. `satsgate-proxy` 0.19.0, `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate` only.
+
+### Changed
+- `satsgate init --mode protect` and `--mode sdk` with `--target fly` print `fly deploy --ha=false --depot=false`: Fly's default builder (Depot) can hang for about 10 minutes before it fails, and the older builder does not. The text says what it adds to your Fly account (a `fly-builder-*` app with one machine) and how to remove it. Every fix in `target.known_errors` for these modes uses the same command. The proxy keeps `fly deploy --ha=false`: it deploys a ready image and needs no builder.
+- `satsgate price` in a protect or SDK folder deployed with `init --target fly` says to redeploy with `fly deploy --ha=false --depot=false`, since the prices file is in the image. The closing line of `init` says the same.
+
+### Added
+- Before the first `fly launch`, protect and SDK check the folder when there is no `Dockerfile`: FastAPI without `fastapi[standard]` (`fly_fastapi_standard_missing`, with the one-line fix for `requirements.txt`) and Python apps `fly launch` cannot start, such as Starlette or MCP (`fly_no_dockerfile_stack`). The JSON gets the code in `warnings` and `target.preflight` with a `fix`. `init` never edits your files.
+- `target.known_errors` entries for `connecting to Depot builder`, `Your machine was created, but never started or exited immediately`, `app does not have a Dockerfile or buildpacks configured`, `limited to 3 Machines` (also for the proxy, its only change) and, after the FastAPI warning, `please install "fastapi[standard]"`.
+- `docs/deploy-fly.md`: why protect and SDK use `--depot=false` and how to remove the builder app, which stacks `fly launch` can start, a `Dockerfile` example, and the Free plan's 3 machines.
+
+Upgrade the CLI with `pip install -U satsgate`.
+
 ## [Package release] - 2026-12-08
 
 `satsgate` 0.9.1. `satsgate-proxy` 0.19.0, `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate` only.

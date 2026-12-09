@@ -74,9 +74,13 @@ _STOPPED_FIX = (
     "grep -E '^SATSGATE_(API_KEY|ORIGIN_SECRET)=' .env | fly secrets import --stage; "
     "then fly deploy --ha=false; if the machine stays stopped: fly machine start $(fly machine list --quiet)"
 )
+# Protect and SDK build the seller's code on Fly. Depot, Fly's default builder, hung on every try on a new
+# account (measured 4 of 4, failing after 606 s); Fly's older builder took 104 s. The proxy uses a prebuilt image
+# ([build] image), so no builder runs and its commands keep plain `fly deploy --ha=false`.
+APP_DEPLOY = "fly deploy --ha=false --depot=false"
 _APP_STOPPED_FIX = (
     "grep -E '^SATSGATE_API_KEY=' .env | fly secrets import --stage; "
-    "then fly deploy --ha=false; if the machine stays stopped: fly machine start $(fly machine list --quiet)"
+    f"then {APP_DEPLOY}; if the machine stays stopped: fly machine start $(fly machine list --quiet)"
 )
 # `fly launch --yes` rewrites .dockerignore when its scanner writes a Dockerfile (measured, flyctl 0.5.29).
 # POSIX sh, idempotent, append-only; the leading newline covers a file without a final newline.
@@ -106,6 +110,48 @@ _HEALTH_TIMEOUT = {
     ),
     "fix": "fly logs --no-tail",
 }
+
+
+# Measured with flyctl 0.5.29 on 2026-12-08 and 2026-12-09.
+MACHINE_LIMIT = {
+    "match": "limited to 3 Machines",
+    "meaning": (
+        "The Fly Free plan allows 3 machines in total, across all your apps. "
+        "Fly's builder app (fly-builder-*, made by fly deploy --depot=false) counts as one."
+    ),
+    "fix": (
+        "fly apps list; then fly apps destroy <an app you do not need> (a fly-builder-* app is safe to remove: "
+        "Fly makes a new one on the next build), or upgrade the Fly plan; then run the failed command again"
+    ),
+}
+DOCKERFILE_DOC = "https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-fly.md#a-dockerfile-for-your-app"
+_DEPOT_TIMEOUT = {
+    "match": "connecting to Depot builder",
+    "meaning": (
+        "fly deploy ran without --depot=false and Fly's default builder (Depot) never answered, so nothing was built. "
+        "This is on Fly's side, not in your code."
+    ),
+    "fix": APP_DEPLOY,
+}
+_NEVER_STARTED = {
+    "match": "Your machine was created, but never started or exited immediately",
+    "meaning": (
+        "Your app exited as soon as it started. Without your own Dockerfile, fly launch writes a start command "
+        "only for FastAPI, Flask and Streamlit; the logs say why it stopped."
+    ),
+    "fix": "fly logs --no-tail",
+}
+_NO_BUILD = {
+    "match": "app does not have a Dockerfile or buildpacks configured",
+    "meaning": "fly launch found no Dockerfile and no stack it knows here, so there is nothing to build.",
+    "fix": f"Add a Dockerfile that starts your app (example: {DOCKERFILE_DOC}), then run {APP_DEPLOY}",
+}
+DEPOT_NOTE = (
+    "The deploy uses Fly's older builder (--depot=false): Fly's default builder, Depot, can hang for about "
+    "10 minutes and then fail. The older builder adds a fly-builder-* app with one machine to your Fly account, "
+    "and it counts toward the Free plan's 3 machines. You can remove it when you are not deploying: "
+    "fly apps destroy <its name in fly apps list>. Fly makes a new one on the next deploy."
+)
 
 
 def new_suffix() -> str:
@@ -264,11 +310,11 @@ def launch_command(app: str) -> str:
 def app_commands(app: str | None = None) -> list[str]:
     """Protect and SDK. With an app (no fly.toml here): create it first and keep the keys out of the build.
 
-    Without one (a fly.toml is already here), the two commands of 0.9.0, byte for byte.
+    Without one (a fly.toml is already here), the secret and the deploy only.
     """
     tail = [
         "grep -E '^SATSGATE_API_KEY=' .env | fly secrets import --stage",
-        "fly deploy --ha=false",
+        APP_DEPLOY,
     ]
     if app is None:
         return tail
@@ -357,6 +403,7 @@ def known_errors(*, alt: str, upstream: str, address: str, kind: str, proxy: boo
             }
         )
         errors.append(dict(_MACHINE_STOPPING))
+        errors.append(dict(MACHINE_LIMIT))
     return errors
 
 
@@ -393,10 +440,13 @@ def _app_missing_fix(app: str | None) -> str:
     return f"{launch_command(app)}; then run the other printed commands"
 
 
-def app_known_errors(*, app: str | None, alt: str | None) -> list[dict[str, str]]:
+def app_known_errors(
+    *, app: str | None, alt: str | None, fastapi_file: str | None = None
+) -> list[dict[str, str]]:
     """Protect and SDK. Every fix names only commands in target.commands or spelled out in full here.
 
     app is None when a fly.toml is already here (no fly launch in the commands).
+    fastapi_file: the requirements file that lists fastapi without [standard] (preflight saw it).
     """
     launching = app is not None
     errors = [
@@ -434,7 +484,23 @@ def app_known_errors(*, app: str | None, alt: str | None) -> list[dict[str, str]
             "fix": _APP_STOPPED_FIX,
         },
         dict(_MACHINE_STOPPING),
+        dict(_DEPOT_TIMEOUT),
+        dict(_NEVER_STARTED),
+        dict(_NO_BUILD),
+        dict(MACHINE_LIMIT),
     ]
+    if fastapi_file:
+        errors.append(
+            {
+                # Printed in fly logs by the `fastapi run` that fly launch writes.
+                "match": 'please install "fastapi[standard]"',
+                "meaning": (
+                    "The Dockerfile that fly launch wrote starts your app with fastapi run, "
+                    "which needs fastapi[standard]."
+                ),
+                "fix": f"{standard_fix(fastapi_file)}; {APP_DEPLOY}",
+            }
+        )
     return errors
 
 
@@ -444,38 +510,58 @@ APP_NOTES_TAIL = [
 ]
 
 
-def protect_target(*, folder: str, app: str | None, existing_app: str | None) -> dict[str, object]:
-    """app: the name for fly launch (no fly.toml here). existing_app: the name read from a fly.toml here."""
+def protect_target(
+    *, folder: str, app: str | None, existing_app: str | None, preflight: list[dict[str, str]] | None = None
+) -> dict[str, object]:
+    """app: the name for fly launch (no fly.toml here). existing_app: the name read from a fly.toml here.
+
+    preflight: what to fix before the commands (see preflight()); the key is present only when there is one.
+    """
     block: dict[str, object] = {"platform": "fly"}
     named = app or existing_app
     if named:
         block["app_name"] = named
         block["public_url"] = public_url(named)
     block["requires"] = list(REQUIRES)
+    if preflight:
+        block["preflight"] = [dict(item) for item in preflight]
     block["commands"] = app_commands(app)
     alt = suggest_app_name(folder, app) if app else None
-    block["known_errors"] = app_known_errors(app=app, alt=alt)
+    block["known_errors"] = app_known_errors(app=app, alt=alt, fastapi_file=fastapi_file(preflight))
     if app:
         notes = [
             "Run the commands in this order: fly launch creates the app, the second command keeps your keys out of the build, then the secret, then the deploy.",
             "fly launch can rewrite .dockerignore. The second command puts .env, .env.* and .satsgate/ back so the account key is not uploaded.",
             APP_NOTES_TAIL[0],
             "Your app already runs on Fly? Skip the first two commands and add -a <your-app> to the last two.",
+            DEPOT_NOTE,
         ]
     else:
         notes = [
             "Run the commands in this order: deploying before secrets import leaves the machine stopped.",
             "fly.toml is here, so init does not print fly launch. If Fly says app not found, the fix creates the app from this fly.toml.",
             *APP_NOTES_TAIL,
+            DEPOT_NOTE,
         ]
     block["notes"] = notes
     return block
 
 
-def app_person_lines(*, app: str | None, existing_app: str | None, ignored_name: str | None) -> list[str]:
+_DNS_LINE = "A DNS warning about AAAA records during deploy is harmless."
+
+
+def app_person_lines(
+    *,
+    app: str | None,
+    existing_app: str | None,
+    ignored_name: str | None,
+    preflight: list[dict[str, str]] | None = None,
+) -> list[str]:
     commands = app_commands(app)
+    before = preflight_person_lines(preflight)
     if app:
         return [
+            *before,
             "Deploy it from this folder (flyctl signed in: fly auth whoami). Fly bills the app to your Fly account.",
             "",
             *[f"    {line}" for line in commands],
@@ -486,6 +572,8 @@ def app_person_lines(*, app: str | None, existing_app: str | None, ignored_name:
             ),
             "Your app already runs on Fly? Skip the first two commands and add -a <your-app> to the last two.",
             "If Fly says your account is marked as high risk, verify it at https://fly.io/high-risk-unlock and run the same fly launch command again.",
+            DEPOT_NOTE,
+            _DNS_LINE,
         ]
     here = f"fly.toml is here (app {existing_app})" if existing_app else "fly.toml is here"
     lines = [
@@ -500,6 +588,7 @@ def app_person_lines(*, app: str | None, existing_app: str | None, ignored_name:
     ]
     if ignored_name and existing_app:
         lines.append(f"fly.toml already names the app {existing_app}; edit or remove it to use {ignored_name}.")
+    lines += [DEPOT_NOTE, _DNS_LINE]
     return lines
 
 
@@ -545,3 +634,172 @@ def read_text(path: Path) -> str | None:
     if path.is_symlink() or not path.is_file():
         return None
     return path.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- preflight (protect and SDK, first time)
+# fly launch writes a working Dockerfile only for FastAPI (its `fastapi run` needs fastapi[standard]), Flask and
+# Streamlit. Measured with flyctl 0.5.29: plain fastapi deploys "fine" and then crashes (502); Starlette or MCP
+# get a Procfile `python main.py` whose machine exits at once; no dependency file gives a blank app that cannot build.
+# Read-only: init never edits the seller's files. No tomllib (Python 3.10).
+_REQUIREMENTS = ("requirements.txt", "requirements.in")
+_TOML_SOURCES = ("pyproject.toml", "Pipfile")
+_PYTHON_SIGNS = (*_REQUIREMENTS, *_TOML_SOURCES, "setup.py", "setup.cfg")
+_SCANNED = ("fastapi", "flask", "streamlit")
+_READ_LIMIT = 1_000_000
+_REQ_LINE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[([^\]]*)\])?")
+_STANDARD_EXTRA = re.compile(r"^(standard|all)\b")
+
+
+def _name_token(name: str) -> re.Pattern[str]:
+    """A dependency entry in TOML: "fastapi[standard]>=0.1" in a list, or a key `fastapi = ...` in a table.
+
+    Not part of fastapi-cli, flask-cors or my_fastapi, and not a word in a description.
+    """
+    word = re.escape(name)
+    return re.compile(rf"""["']\s*{word}(?![A-Za-z0-9_-])|^\s*["']?{word}["']?\s*=""", re.IGNORECASE)
+
+
+_TOKENS = {name: _name_token(name) for name in (*_SCANNED, "fastapi-cli")}
+
+
+def _read_small(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as handle:
+            return handle.read(_READ_LIMIT)
+    except OSError:
+        return None
+
+
+def _requirements(text: str) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {}
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        # Pip options (-r, -e, --index-url) are not packages. _REQ_LINE also requires a letter or digit first;
+        # the guard stays so the skip is obvious. Dropping it does not change what is parsed.
+        if not line or line.startswith("-"):
+            continue
+        match = _REQ_LINE.match(line)
+        if not match:
+            continue
+        name = re.sub(r"[._]", "-", match.group(1).lower())
+        extras = {item.strip().lower() for item in (match.group(2) or "").split(",") if item.strip()}
+        found.setdefault(name, set()).update(extras)
+    return found
+
+
+def _standard(extras: set[str]) -> bool:
+    return any(_STANDARD_EXTRA.match(item) for item in extras)
+
+
+def _scan(root: Path) -> tuple[set[str], str | None, bool]:
+    """(frameworks fly launch knows, the file listing fastapi without [standard] or None, any Python sign)."""
+    frameworks: set[str] = set()
+    plain_fastapi: str | None = None
+    fastapi_ok = False
+    python = any((root / name).is_file() for name in _PYTHON_SIGNS) or any(
+        child.suffix == ".py" and child.is_file() for child in root.iterdir()
+    )
+    for name in _REQUIREMENTS:
+        text = _read_small(root / name)
+        if text is None:
+            continue
+        found = _requirements(text)
+        frameworks.update(item for item in _SCANNED if item in found)
+        if "fastapi-cli" in found or ("fastapi" in found and _standard(found["fastapi"])):
+            fastapi_ok = True
+        elif "fastapi" in found and plain_fastapi is None:
+            plain_fastapi = name
+    for name in _TOML_SOURCES:
+        text = _read_small(root / name)
+        if text is None:
+            continue
+        for line in text.splitlines():
+            line = line.split("#", 1)[0]
+            frameworks.update(item for item in _SCANNED if _TOKENS[item].search(line))
+            if _TOKENS["fastapi-cli"].search(line):
+                fastapi_ok = True
+            elif _TOKENS["fastapi"].search(line):
+                # fastapi[standard] in a list, or an inline table with extras = ["standard"].
+                if re.search(r"standard|\[\s*all\b|[\"']all[\"']", line):
+                    fastapi_ok = True
+                elif plain_fastapi is None:
+                    plain_fastapi = name
+    return frameworks, (None if fastapi_ok else plain_fastapi), python
+
+
+def standard_fix(name: str) -> str:
+    return f"printf '\\nfastapi[standard]\\n' >> {name}"
+
+
+def preflight(root: Path) -> list[dict[str, str]]:
+    """What to fix before the first fly launch. Empty when a Dockerfile is here or nothing is wrong."""
+    if (root / "Dockerfile").exists() or (root / "Dockerfile").is_symlink():
+        return []
+    try:
+        frameworks, plain_fastapi, python = _scan(root)
+    except OSError:
+        return []
+    if plain_fastapi:
+        fix = (
+            standard_fix(plain_fastapi)
+            if plain_fastapi in _REQUIREMENTS
+            else f"Add fastapi[standard] to the dependencies in {plain_fastapi}, then run the printed commands"
+        )
+        return [
+            {
+                "code": "fly_fastapi_standard_missing",
+                "meaning": (
+                    "There is no Dockerfile here, so fly launch writes one that starts your app with fastapi run. "
+                    f"That needs fastapi[standard], and {plain_fastapi} lists fastapi only. init does not edit your files."
+                ),
+                "fix": fix,
+                "file": plain_fastapi,
+            }
+        ]
+    if python and not frameworks:
+        return [
+            {
+                "code": "fly_no_dockerfile_stack",
+                "meaning": (
+                    "There is no Dockerfile here, and fly launch writes one only for FastAPI, Flask and Streamlit apps. "
+                    "For Starlette, MCP or other Python apps its start command does not serve your app, so the deploy fails."
+                ),
+                "fix": f"Add a Dockerfile that starts your app (example: {DOCKERFILE_DOC}), then run the printed commands",
+            }
+        ]
+    return []
+
+
+def fastapi_file(items: list[dict[str, str]] | None) -> str | None:
+    """The requirements file the fastapi[standard] fix appends to, when preflight found one."""
+    for item in items or []:
+        if item.get("code") == "fly_fastapi_standard_missing" and item.get("file") in _REQUIREMENTS:
+            return item["file"]
+    return None
+
+
+def preflight_person_lines(items: list[dict[str, str]] | None) -> list[str]:
+    lines: list[str] = []
+    for item in items or []:
+        if item["code"] == "fly_fastapi_standard_missing":
+            name = item["file"]
+            head = (
+                "Before you run these: there is no Dockerfile here, so fly launch will write one that starts your app "
+                f"with fastapi run. That needs fastapi[standard], and {name} lists fastapi only. init does not edit your files"
+            )
+            if name in _REQUIREMENTS:
+                lines += [head + "; add it first:", "", f"    {standard_fix(name)}", ""]
+            else:
+                lines += [head + ": add fastapi[standard] to its dependencies first.", ""]
+        elif item["code"] == "fly_no_dockerfile_stack":
+            lines += [
+                (
+                    "Before you run these: there is no Dockerfile here, and fly launch writes one only for FastAPI, "
+                    "Flask and Streamlit apps. For Starlette, MCP or other Python apps its start command does not serve "
+                    f"your app, so the deploy fails. Add a Dockerfile that starts your app first (example: {DOCKERFILE_DOC})."
+                ),
+                "",
+            ]
+    return lines
