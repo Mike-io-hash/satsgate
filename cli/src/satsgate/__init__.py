@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-__version__ = "0.9.1"
+__version__ = "0.9.2"
 
 __all__ = ["__version__", "gate_receipts", "paid", "paid_tool", "protect"]
 
