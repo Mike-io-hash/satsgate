@@ -34,9 +34,9 @@ def _check_tag():
 def test_rl_1_1_release_tags_match_the_tree() -> None:
     check_tag = _check_tag()
     expected = {
-        "proxy-v0.19.0": ("satsgate-proxy", "0.19.0"),
+        "proxy-v0.20.0": ("satsgate-proxy", "0.20.0"),
         "mcp-v0.15.0": ("satsgate-mcp", "0.15.0"),
-        "satsgate-v0.9.2": ("satsgate", "0.9.2"),
+        "satsgate-v0.10.0": ("satsgate", "0.10.0"),
         "sdk-v0.11.1": ("satsgate-sdk", "0.11.1"),
     }
     for tag, (dist, version) in expected.items():
@@ -49,7 +49,7 @@ def test_rl_1_2_satsgate_pins_the_new_minors() -> None:
     import tomllib
 
     project = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["dependencies"] == ["satsgate-sdk>=0.11.1,<0.12", "satsgate-proxy>=0.19.0,<0.20", "segno>=1.6.0"]
+    assert project["dependencies"] == ["satsgate-sdk>=0.11.1,<0.12", "satsgate-proxy>=0.20.0,<0.21", "segno>=1.6.0"]
     assert project["optional-dependencies"]["mcp"] == ["satsgate-mcp>=0.15.0,<0.16"]
 
 
@@ -66,6 +66,9 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
     assert heading == "## [Package release] - 2026-12-09"
+    cloudflare_packages, after = after.split("## [Package release] - 2026-12-09\n", 1)
+    assert "`satsgate-proxy` 0.20.0" in cloudflare_packages and "`satsgate` 0.10.0" in cloudflare_packages
+    assert "## [" not in cloudflare_packages
     builder_patch, after = after.split("## [Package release] - 2026-12-08\n", 1)
     assert "`satsgate` 0.9.2" in builder_patch and "## [" not in builder_patch
     fly_patch, after = after.split("## [Package release] - 2026-12-08\n", 1)

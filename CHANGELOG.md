@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-09
 
+`satsgate-proxy` 0.20.0 and `satsgate` 0.10.0. `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate-proxy` first (the GHCR image, then PyPI), then `satsgate`, which needs `satsgate-proxy>=0.20.0` and writes the `0.20.0` image tag into `fly.toml` and the compose file.
+
+### Added
+- `satsgate init --target cloudflare`: `protect` (an API or an MCP server inside your Python app) on Cloudflare Python Workers. It writes `wrangler.jsonc` (with `SATSGATE_API_KEY` in `secrets.required` and the rule that uploads the prices file), `src/worker.py`, a `pyproject.toml` when there is none (with `httpx==0.28.1`), and the prices in `src/satsgate-prices.json`, and prints one command that deploys the Worker and sends the key as a Worker secret: `grep -E '^SATSGATE_API_KEY=' .env | uvx --from workers-py pywrangler deploy --secrets-file /dev/stdin`. The key is never in a deployed file. The first lines say that taking payments needs the Workers Paid plan (5 USD a month): a paid request uses about 15 to 170 ms of CPU (an MCP call up to about 600 ms), and Workers Free allows 10 ms. `--app-name` names the Worker. The JSON has a `target` block with `platform: "cloudflare"`, `worker_name`, `requires`, `preflight` when something needs fixing first (`cloudflare_app_outside_src`, `cloudflare_pyproject_deps`, `cloudflare_wrangler_kept`, `cloudflare_worker_kept`), `commands`, `check`, `known_errors` (the texts wrangler and Workers print, each with a fix) and `notes`. `--mode proxy`, `sdk` and `gate` stop with `target_mode_unsupported` and a fix. `init` never runs wrangler and never edits a file it did not write.
+- `satsgate.cloudflare.entrypoint("server:app")`, the one line in `src/worker.py`: it loads your app at the first request, gives `protect` the key from the Worker's secrets, finds the prices file, takes the buyer address from `CF-Connecting-IP`, and starts the app (and an MCP server's session manager) once per Worker instance.
+- `satsgate price` in a folder set up with `init --target cloudflare` edits `src/satsgate-prices.json` and says to redeploy with `uvx --from workers-py pywrangler deploy`.
+- `docs/deploy-cloudflare.md`.
+
+### Changed
+- `satsgate-proxy` 0.20.0: `protect(app, mcp=server, sats=N)` charges N for every tool, as documented. Before, it priced the app's HTTP routes only and left the tools free. The routes keep the price they had.
+- `satsgate-proxy` 0.20.0: inside a Cloudflare Python Worker, `protect(mcp, ...)` serves MCP stateless with JSON answers and without the SDK's DNS-rebinding Host check (the Host is the Worker's own name). Everywhere else it is unchanged.
+- `satsgate-proxy` 0.20.0: where `pymacaroons` cannot be imported (its PyNaCl dependency has no WebAssembly build), the macaroon fields are read by a small pure-Python reader. With `pymacaroons` installed, nothing changes. The proxy itself behaves as in 0.19.0; the GHCR image is published as `0.20.0`, and `init --target fly` and `--docker` use that image.
+- `--app-name` works with `--target fly` and `--target cloudflare`; without a target the error says so.
+
+Upgrade with `pip install -U satsgate`, which brings `satsgate-proxy` 0.20.0.
+
+## [Package release] - 2026-12-09
+
 `satsgate` 0.9.2. `satsgate-proxy` 0.19.0, `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate` only.
 
 ### Changed

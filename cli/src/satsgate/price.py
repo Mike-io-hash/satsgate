@@ -15,6 +15,7 @@ from typing import Any, TextIO
 import yaml
 
 from satsgate import catalog as price_table
+from satsgate import cloudflare_target as cf_deploy
 from satsgate import files, fly as fly_deploy, modes
 from satsgate.init import (
     _Console,
@@ -81,6 +82,7 @@ class _Target:
     table: price_table.Catalog
     write: Any  # callable(table) -> str, the new file text
     restart: str
+    label: str | None = None  # the file as printed, when it is not in this folder (src/ on Cloudflare)
 
 
 def _locate(root: Path, options: PriceOptions) -> _Target:
@@ -112,6 +114,8 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
         sdk = mode == "sdk"
         # Deployed with init --target fly: the prices file is in the image, so it takes a deploy.
         on_fly = modes.recorded_target(root) == "fly" and (root / "fly.toml").is_file()
+        # Deployed with init --target cloudflare: the prices file is uploaded with the Worker, so it takes a deploy.
+        on_cloudflare = modes.recorded_target(root) == "cloudflare" and cf_deploy.written_by_init(root)
         return _Target(
             mode="sdk" if sdk else "protect",
             kind=table.kind,
@@ -121,10 +125,13 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
             restart=(
                 fly_deploy.APP_DEPLOY
                 if on_fly
+                else cf_deploy.DEPLOY
+                if on_cloudflare
                 else "Restart your code to apply it."
                 if sdk
                 else f"Restart your app to apply it, for example: {modes.START_MCP if table.kind == 'mcp' else modes.START_PROTECT}"
             ),
+            label=name if on_cloudflare else None,
         )
     path = root / options.config
     if path.is_symlink():
@@ -268,7 +275,7 @@ def run_price(
         if options.usage_error is not None:
             raise _Stop("bad_price", options.usage_error, 2, "usage")
         target = _locate(root, options)
-        body.update(mode=target.mode, kind=target.kind, file=target.path.name)
+        body.update(mode=target.mode, kind=target.kind, file=target.label or target.path.name)
         wants_change = bool(options.changes) or options.default is not None
         if wants_change:
             try:
@@ -323,5 +330,7 @@ def run_price(
         console.say(line)
     if body["restart_required"]:
         command = body["restart_command"]
-        console.say(f"Redeploy to apply it: {command}" if command.startswith("fly deploy ") else command)
+        console.say(
+            f"Redeploy to apply it: {command}" if command.startswith(("fly deploy ", cf_deploy.DEPLOY)) else command
+        )
     return int(body["exit_code"])

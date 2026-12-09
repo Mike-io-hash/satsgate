@@ -31,6 +31,7 @@ from satsgate_proxy.match import match_request
 from satsgate_sdk import PriceList, PricesError, SatsgateClient, SatsgateError, create_account
 
 from satsgate import catalog as price_table
+from satsgate import cloudflare_target as cf_deploy
 from satsgate import files, fly as fly_deploy, guide, modes
 from satsgate import gate as gate_flow
 from satsgate import lud21 as lud21_flow
@@ -175,6 +176,7 @@ class _Run:
     fix: str | None = None
     on_fly: bool = False
     fly_implied: bool = False
+    on_cloudflare: bool = False
     fly_app: str | None = None
     fly_person: list[str] = field(default_factory=list)
     explicit_public: str | None = None
@@ -1981,7 +1983,11 @@ def _rerun(options: InitOptions, *, human: bool, usdc: str | None = None, accept
         parts += ["--target", options.target]
     if options.app_name:
         parts += ["--app-name", options.app_name]
-    if options.mode in {"protect", "sdk", "gate"}:
+    if options.target == "cloudflare":
+        # --target cloudflare implies --mode protect and writes the prices in src/.
+        if options.prices_out and options.prices_out != cf_deploy.PRICES:
+            parts += ["--prices-out", options.prices_out]
+    elif options.mode in {"protect", "sdk", "gate"}:
         parts += ["--mode", str(options.mode)]
         if options.mode != "gate" and options.prices_out:
             parts += ["--prices-out", options.prices_out]
@@ -2169,7 +2175,7 @@ def _finish_success(run: _Run, console: _Console) -> None:
         for step in run.next_steps:
             if run.lud21_shown is not None and step == guide_line:
                 continue
-            if run.fly_person and step.startswith("Deploy to Fly:"):
+            if run.fly_person and step.startswith(("Deploy to Fly:", "Deploy to Cloudflare:")):
                 continue
             console.say(step)
 
@@ -2728,7 +2734,10 @@ def _remember_mode(run: _Run, root: Path, mode: str, kind: str, prices_file: str
 
 def _fill_app_steps(run: _Run, options: InitOptions, price_list: PriceList, prices_name: str) -> None:
     summary = modes.prices_summary(price_list, prices_name, price_list.usdc)
-    steps = modes.closing_lines(options.mode or run.mode, run.kind, summary, prices_file=prices_name)
+    on_cloudflare = options.target == "cloudflare"
+    steps = modes.closing_lines(
+        options.mode or run.mode, run.kind, summary, prices_file=prices_name, cloudflare=on_cloudflare
+    )
     if "env_not_gitignored" in run.warnings:
         steps.append("Add .env to .gitignore so the keys are not committed: echo .env >> .gitignore")
     if "env_is_group_readable" in run.warnings:
@@ -2745,7 +2754,8 @@ def _fill_app_steps(run: _Run, options: InitOptions, price_list: PriceList, pric
         steps.append(run.kind_detected_note)
     run.next_steps = steps
     run.prices_file = prices_name
-    run.snippet = modes.snippet_for(options.mode or run.mode, run.kind, prices_name)
+    # On Cloudflare the app runs from src/, next to the prices file.
+    run.snippet = modes.snippet_for(options.mode or run.mode, run.kind, modes.PRICES_FILE if on_cloudflare else prices_name)
     if options.mode == "sdk":
         run.start_command = None
     elif run.kind == "mcp":
@@ -2919,6 +2929,9 @@ def _finish_in_app(
         # The prices file is in the image, so a new price needs a deploy, not a restart.
         run.next_steps = [_fly_price_step(step) for step in run.next_steps]
         run.next_steps.insert(0, "Deploy to Fly: run target.commands in order.")
+    elif options.target == "cloudflare":
+        if not _cloudflare_files(run, root, options, table):
+            return
     # A person gets the exact command in "Action needed" and in the last line; the core text names other ways.
     if run.terms and run.terms.get("next_step") and not console.human:
         run.next_steps.insert(0, str(run.terms["next_step"]))
@@ -2931,9 +2944,69 @@ def _finish_in_app(
         options.mode or run.mode,
         run.kind,
         prices_name,
-        target="fly" if options.target == "fly" else None,
+        target=options.target if options.target in {"fly", "cloudflare"} else None,
     )
     _finish_success(run, console)
+
+
+def _cloudflare_files(run: _Run, root: Path, options: InitOptions, table: price_table.Catalog) -> bool:
+    """--target cloudflare: wrangler.jsonc, src/worker.py and pyproject.toml, then the target block and person lines.
+
+    A file that is already here is not edited (a re-run leaves init's own files as they are); preflight says
+    what a file that init did not write still needs.
+    """
+    run.on_cloudflare = True
+    checks = cf_deploy.preflight(root)
+    name = options.app_name or _cloudflare_worker_name(root)
+    written: list[str] = []
+    for relative, text, marker in (
+        (cf_deploy.WRANGLER, cf_deploy.render_wrangler(name), cf_deploy.MARKER),
+        (cf_deploy.WORKER, cf_deploy.render_worker(), cf_deploy.WORKER_MARKER),
+        (cf_deploy.PYPROJECT, cf_deploy.render_pyproject(name, run.kind), cf_deploy.PYPROJECT_MARKER),
+    ):
+        path = root / relative
+        if path.is_symlink():
+            _fail(
+                run,
+                code="symlink_refused",
+                step="write",
+                message=f"{relative} is a symlink. Replace it with a regular file.",
+                exit_code=3,
+                status="symlink_refused",
+            )
+            return False
+        if path.exists():
+            current = cf_deploy.read_text(path)
+            if current is not None and current.startswith(marker):
+                _mark(run, root, path, "unchanged", restricted=True)  # init's own file: a re-run leaves it as it is
+            continue
+        files.atomic_write(path, text, mode=0o644)
+        _mark(run, root, path, "created", restricted=True)
+        written.append(relative)
+    if written:
+        written.append(run.prices_file or cf_deploy.PRICES)
+    for item in checks:
+        _warn_once(run, item["code"])
+    windows = cf_deploy.on_windows()
+    path = fly_deploy.check_path(table) if run.kind == "api" else "/mcp"
+    run.target_block = cf_deploy.target_block(name=name, kind=run.kind, path=path, preflight=checks, windows=windows)
+    run.fly_person = cf_deploy.person_lines(
+        name=name, written=written, kind=run.kind, path=path, preflight=checks, windows=windows
+    )
+    run.start_command = cf_deploy.DEV
+    run.next_steps = [cf_deploy.price_step(step) for step in run.next_steps]
+    run.next_steps.insert(0, "Deploy to Cloudflare: run target.commands.")
+    return True
+
+
+def _cloudflare_worker_name(root: Path) -> str:
+    """The name in init's own wrangler.jsonc when it is here, so a re-run prints the same Worker."""
+    text = cf_deploy.read_text(root / cf_deploy.WRANGLER)
+    if text and text.startswith(cf_deploy.MARKER):
+        found = re.search(r'"name"\s*:\s*"([a-z0-9-]+)"', text)
+        if found:
+            return found.group(1)
+    return cf_deploy.worker_name_from(root.name)
 
 
 def _fly_price_step(step: str) -> str:
@@ -2974,6 +3047,8 @@ def _reject_fly_flags(run: _Run, options: InitOptions) -> bool:
     """Flag combinations that cannot deploy. True when init may continue."""
     if not options.target:
         return True
+    if options.target == "cloudflare":
+        return _reject_cloudflare_flags(run, options)
     if options.docker:
         _fail_fix(run, code="target_flag_conflict", message=fly_deploy.MSG_DOCKER, fix=fly_deploy.FIX_UPSTREAM)
         return False
@@ -2994,6 +3069,30 @@ def _reject_fly_flags(run: _Run, options: InitOptions) -> bool:
     if options.mode is None:
         options.mode = "proxy"
         run.fly_implied = True
+    return True
+
+
+def _reject_cloudflare_flags(run: _Run, options: InitOptions) -> bool:
+    """--target cloudflare: protect only (API or MCP). True when init may continue."""
+    if options.docker:
+        _fail_fix(run, code="target_flag_conflict", message=cf_deploy.MSG_DOCKER, fix=cf_deploy.FIX_DOCKER)
+        return False
+    if options.mode == "gate":
+        _fail_fix(run, code="target_mode_unsupported", message=fly_deploy.MSG_GATE, fix=fly_deploy.FIX_GATE)
+        return False
+    if options.mode == "proxy":
+        _fail_fix(run, code="target_mode_unsupported", message=cf_deploy.MSG_PROXY, fix=cf_deploy.FIX_PROXY)
+        return False
+    if options.mode == "sdk":
+        _fail_fix(run, code="target_mode_unsupported", message=cf_deploy.MSG_SDK, fix=cf_deploy.FIX_SDK)
+        return False
+    if options.app_name and not cf_deploy.valid_worker_name(options.app_name):
+        _fail_fix(run, code="app_name_invalid", message=cf_deploy.MSG_NAME, fix=cf_deploy.FIX_NAME)
+        return False
+    options.mode = "protect"
+    if not options.prices_out:
+        # Cloudflare uploads only src/, so the prices file lives there, next to src/worker.py.
+        options.prices_out = cf_deploy.PRICES
     return True
 
 
@@ -3248,6 +3347,9 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     )
     if run.fly_implied and console.human:
         console.step(fly_deploy.MODE_LINE)
+    if options.target == "cloudflare" and console.human:
+        console.step(cf_deploy.MODE_LINE)
+        console.step(cf_deploy.PAID_LINE)
     if options.mode is None and console.human:
         console.step(modes.MODE_QUESTION)
         options.mode = _ask_mode(console)

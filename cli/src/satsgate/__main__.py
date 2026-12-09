@@ -40,16 +40,17 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--docker", action="store_true", help="Also write docker-compose.satsgate.yml.")
     init.add_argument(
         "--target",
-        choices=("fly",),
+        choices=("fly", "cloudflare"),
         default=None,
-        help="Where the proxy will run. fly writes fly.toml and prints the three commands that deploy it. "
-        "Implies --mode proxy when --mode is omitted.",
+        help="Where it will run. fly writes fly.toml and prints the commands that deploy it; implies --mode proxy "
+        "when --mode is omitted. cloudflare writes wrangler.jsonc and src/worker.py for a Python app on Cloudflare "
+        "Workers and prints the one command that deploys it; implies --mode protect (needs Workers Paid to take payments).",
     )
     init.add_argument(
         "--app-name",
         default=None,
-        help="Fly app name, with --target fly. Lowercase letters, numbers and dashes, up to 63 characters. "
-        "Without it, init builds one from the folder name plus 6 random hex characters.",
+        help="Fly app name (--target fly) or Worker name (--target cloudflare). Lowercase letters, numbers and dashes, "
+        "up to 63 characters. Without it, init builds one from the folder name (on Fly, plus 6 random hex characters).",
     )
     init.add_argument(
         "--mode",
@@ -304,7 +305,7 @@ def run(argv: list[str] | None = None) -> int:
         parser.print_help(sys.stderr)
         return 2
     if args.app_name and not args.target:
-        parser.error("--app-name needs --target fly")
+        parser.error("--app-name needs --target fly or --target cloudflare")
     parsed = []
     for value in args.paid_tool:
         tool = parse_paid_tool(value)

@@ -381,13 +381,47 @@ def _is_mcp_server(app: Any) -> bool:
     return callable(getattr(app, "streamable_http_app", None)) or callable(getattr(app, "streamable_http", None))
 
 
+def _on_workers() -> bool:
+    """True inside a Cloudflare Python Worker (Pyodide). Nowhere else."""
+    return sys.platform == "emscripten"
+
+
+def _workers_options(server: Any, opener: Any) -> dict[str, Any]:
+    """What a Cloudflare Worker needs from the MCP SDK, for the options this SDK version accepts.
+
+    A Worker has no long-lived process: sessions cannot live in memory (stateless, plain JSON answers), and
+    the Host is the Worker's own name, so the SDK's DNS-rebinding check (meant for servers on localhost)
+    answers every call with 421. Older SDKs read the same options from ``server.settings``.
+    """
+    try:
+        from mcp.server.transport_security import TransportSecuritySettings
+    except ImportError:  # pragma: no cover - mcp older than transport security
+        TransportSecuritySettings = None  # noqa: N806
+    wanted: dict[str, Any] = {"stateless_http": True, "json_response": True}
+    if TransportSecuritySettings is not None:
+        wanted["transport_security"] = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+    try:
+        accepted = inspect.signature(opener).parameters
+    except (TypeError, ValueError):
+        accepted = {}
+    chosen = {name: value for name, value in wanted.items() if name in accepted}
+    settings = getattr(server, "settings", None)
+    for name, value in wanted.items():
+        if name not in chosen and settings is not None and hasattr(settings, name):
+            try:
+                setattr(settings, name, value)
+            except Exception:  # pragma: no cover - frozen settings
+                log.debug("could not set %s on the MCP server settings", name)
+    return chosen
+
+
 def _open_streamable(server: Any) -> Any:
     opener = getattr(server, "streamable_http_app", None)
     if not callable(opener):
         opener = getattr(server, "streamable_http", None)
     if not callable(opener):
         raise TypeError("protect() takes a Starlette or FastAPI app, or a FastMCP or MCPServer")
-    opened = opener()
+    opened = opener(**_workers_options(server, opener)) if _on_workers() else opener()
     if not _is_starlette(opened):
         raise TypeError("protect() takes a Starlette or FastAPI app, or a FastMCP or MCPServer")
     return opened
@@ -541,6 +575,9 @@ def protect(
     if any(getattr(item, "cls", None) is _Paywall for item in app.user_middleware):
         raise ProtectError("protect() was already called on this app")
     price_list = _price_list(prices, sats, mcp_only=built_from_server)
+    # sats=N promises "every route (or tool)". With the server passed in mcp=, tools get N as well; the
+    # app's routes keep the API price they had before 0.20.0.
+    flat_tools = _price_list(None, sats, mcp_only=True) if sats is not None and server is not None and not built_from_server else None
     prices_source = os.fspath(prices) if isinstance(prices, (str, os.PathLike)) else None
     if price_list is not None and price_list.kind == "mcp" and server is None:
         raise _start_error(
@@ -591,6 +628,7 @@ def protect(
             mcp_server=server,
             prices=price_list,
             router=app.router,
+            tool_prices=flat_tools,
         )
     )
     return app
@@ -879,13 +917,14 @@ class _Paywall:
         mcp_server: Any = None,
         prices: PriceList | None = None,
         router: Any = None,
+        tool_prices: PriceList | None = None,
     ) -> None:
         self.app = app
         self.settings = settings
         self.usdc = usdc
         self.transport = transport
         self.prices = prices if prices is not None and prices.kind == "api" else None
-        self.tool_prices = prices if prices is not None and prices.kind == "mcp" else None
+        self.tool_prices = prices if prices is not None and prices.kind == "mcp" else tool_prices
         self.router = router
         self._engines: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _Engine] = weakref.WeakKeyDictionary()
         self._routes: dict[PaidSpec, Route] = {}
