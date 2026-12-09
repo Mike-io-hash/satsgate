@@ -138,7 +138,10 @@ def test_json_target_block_and_commands(core: Core, folder: Path, monkeypatch: p
         "marked as high risk",
         "Name has already been taken",
         "environment variable SATSGATE_API_KEY is not set",
+        "not listening on the expected address",
+        "timeout reached waiting for health checks to pass",
         "health checks",
+        "unable to start machine from current state: 'stopping'",
     ]
     assert target["known_errors"][1]["fix"] == (
         "satsgate init --json --target fly --app-name my-api-satsgate-7be240 "
@@ -380,7 +383,11 @@ def test_protect_and_sdk_write_dockerignore_and_no_fly_toml(core: Core, tmp_path
         assert again == 0, again_body
         assert ignore.read_text(encoding="utf-8").splitlines() == lines
         assert again_body["files"][".dockerignore"] == "unchanged"
+        # 0.9.1: no fly.toml here, so fly launch and the .dockerignore restore come first (test_init_fly_091.py).
+        app = body["target"]["app_name"]
         assert body["target"]["commands"] == [
+            f"fly launch --no-deploy --yes --ha=false --name {app}",
+            fly_deploy.DOCKERIGNORE_RESTORE,
             "grep -E '^SATSGATE_API_KEY=' .env | fly secrets import --stage",
             "fly deploy --ha=false",
         ]
@@ -390,12 +397,12 @@ def test_protect_and_sdk_write_dockerignore_and_no_fly_toml(core: Core, tmp_path
             assert "init --json --target fly" not in item["fix"]
         taken = next(item for item in errors if item["match"] == "Name has already been taken")
         assert taken["fix"].startswith("fly launch --no-deploy --yes --ha=false --name ")
-        alt = taken["fix"].rsplit(" ", 1)[-1]
-        assert fly_deploy.valid_app_name(alt)
+        alt = taken["fix"].split("; ", 1)[0].rsplit(" ", 1)[-1]
+        assert fly_deploy.valid_app_name(alt) and alt != app
         assert len(alt) <= 63 and alt[-7] == "-" and all(ch in "0123456789abcdef" for ch in alt[-6:])
         missing = next(item for item in errors if item["match"] == "Could not find App")
         assert missing["meaning"] == "The app does not exist on Fly yet."
-        assert missing["fix"] == "fly launch --no-deploy --yes --ha=false, then run the printed commands again."
+        assert missing["fix"] == f"fly launch --no-deploy --yes --ha=false --name {app}; then run the other printed commands"
 
 
 def test_proxy_target_writes_no_mode_json(core: Core, folder: Path) -> None:
