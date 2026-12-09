@@ -142,6 +142,7 @@ def test_json_target_block_and_commands(core: Core, folder: Path, monkeypatch: p
         "timeout reached waiting for health checks to pass",
         "health checks",
         "unable to start machine from current state: 'stopping'",
+        "limited to 3 Machines",  # 0.9.2: the only proxy change
     ]
     assert target["known_errors"][1]["fix"] == (
         "satsgate init --json --target fly --app-name my-api-satsgate-7be240 "
@@ -384,12 +385,13 @@ def test_protect_and_sdk_write_dockerignore_and_no_fly_toml(core: Core, tmp_path
         assert ignore.read_text(encoding="utf-8").splitlines() == lines
         assert again_body["files"][".dockerignore"] == "unchanged"
         # 0.9.1: no fly.toml here, so fly launch and the .dockerignore restore come first (test_init_fly_091.py).
+        # 0.9.2: protect and sdk build on Fly's older builder (test_init_fly_092.py).
         app = body["target"]["app_name"]
         assert body["target"]["commands"] == [
             f"fly launch --no-deploy --yes --ha=false --name {app}",
             fly_deploy.DOCKERIGNORE_RESTORE,
             "grep -E '^SATSGATE_API_KEY=' .env | fly secrets import --stage",
-            "fly deploy --ha=false",
+            "fly deploy --ha=false --depot=false",
         ]
         errors = body["target"]["known_errors"]
         for item in errors:
