@@ -2905,19 +2905,9 @@ def _finish_in_app(
         if not _write_dockerignore(run, root):
             return
         run.on_fly = True
-        run.target_block = fly_deploy.protect_target(
-            upstream=options.upstream or "",
-            address=run.payee or options.lightning_address or "you@wallet.example",
-            folder=root.name,
-            kind=run.kind,
-        )
-        commands = fly_deploy.app_commands()
-        run.fly_person = [
-            "Deploy it from this folder (flyctl signed in: fly auth whoami).",
-            "",
-            f"    {commands[0]}",
-            f"    {commands[1]}",
-        ]
+        launch_app, existing_app, ignored = _fly_app_for_code(run, root, options)
+        run.target_block = fly_deploy.protect_target(folder=root.name, app=launch_app, existing_app=existing_app)
+        run.fly_person = fly_deploy.app_person_lines(app=launch_app, existing_app=existing_app, ignored_name=ignored)
         run.next_steps.insert(0, "Deploy to Fly: run target.commands in order.")
     # A person gets the exact command in "Action needed" and in the last line; the core text names other ways.
     if run.terms and run.terms.get("next_step") and not console.human:
@@ -2934,6 +2924,27 @@ def _finish_in_app(
         target="fly" if options.target == "fly" else None,
     )
     _finish_success(run, console)
+
+
+def _fly_app_for_code(run: _Run, root: Path, options: InitOptions) -> tuple[str | None, str | None, str | None]:
+    """Protect and SDK on Fly: (name for fly launch, name read from fly.toml, --app-name that was not used).
+
+    A fly.toml here means the app exists or the seller manages it: no fly launch, the file is not touched.
+    Without one, --app-name wins; else the folder name plus 6 hex characters that a re-run repeats.
+    """
+    current = fly_deploy.read_text(root / "fly.toml")
+    if current is not None or (root / "fly.toml").is_symlink():
+        app, _image = fly_deploy.parse_fly_toml(current or "")
+        existing = app if app and fly_deploy.valid_app_name(app) else None
+        ignored = options.app_name if options.app_name and options.app_name != existing else None
+        if ignored:
+            _warn_once(run, "app_name_ignored")
+        return None, existing, ignored
+    if options.app_name:
+        return options.app_name, None, None
+    seed = f"{root.resolve()}|{key_fingerprint(run.account_key) if run.account_key else ''}"
+    name = fly_deploy.app_name_from(root.name, fly_deploy.stable_suffix(seed))
+    return name, None, None
 
 
 def _fail_fix(run: _Run, *, code: str, message: str, fix: str) -> None:
