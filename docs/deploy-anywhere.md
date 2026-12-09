@@ -80,4 +80,4 @@ The proxy needs a long-lived process. Vercel runs functions, and its fair-use ru
 - `satsgate init --mode protect`: one line inside your own Python app (FastAPI, Starlette or an MCP server).
 - `satsgate init --mode gate`: buyers pay on the hosted gate and your app checks a receipt. Nothing to deploy on Satsgate's side.
 
-On Fly.io, see [deploy-fly.md](deploy-fly.md).
+On Fly.io, see [deploy-fly.md](deploy-fly.md). For `protect` on Cloudflare Workers, see [deploy-cloudflare.md](deploy-cloudflare.md).

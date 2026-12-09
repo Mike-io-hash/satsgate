@@ -100,8 +100,8 @@ def record_mode(root: Path, mode: str, kind: str, prices_file: str | None, *, ta
             previous = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             previous = None
-        if isinstance(previous, dict) and previous.get("target") == "fly":
-            target = "fly"
+        if isinstance(previous, dict) and previous.get("target") in TARGETS:
+            target = previous["target"]
     payload: dict[str, Any] = {"mode": mode, "kind": kind, "prices_file": prices_file}
     if target:
         payload["target"] = target
@@ -122,8 +122,11 @@ def read_mode(root: Path, config: str = "satsgate-proxy.yaml") -> dict[str, Any]
     return None
 
 
+TARGETS = ("fly", "cloudflare")
+
+
 def recorded_target(root: Path) -> str | None:
-    """Where init said this folder deploys ("fly"), else None."""
+    """Where init said this folder deploys ("fly" or "cloudflare"), else None."""
     path = root / ".satsgate" / MODE_FILE
     if path.is_symlink():
         return None
@@ -131,7 +134,8 @@ def recorded_target(root: Path) -> str | None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return "fly" if isinstance(data, dict) and data.get("target") == "fly" else None
+    target = data.get("target") if isinstance(data, dict) else None
+    return target if target in TARGETS else None
 
 
 def load_prices(root: Path, name: str | None) -> tuple[PriceList | None, dict[str, Any] | None, str | None]:
@@ -217,8 +221,32 @@ def paywall(method, path, url, headers, buyer_ip):
 '''
 
 
-def closing_lines(mode: str, kind: str, summary: str, *, prices_file: str = PRICES_FILE) -> list[str]:
-    """What ``init`` prints last for ``protect`` and ``sdk``. One thing to paste, one command to run."""
+def closing_lines(
+    mode: str, kind: str, summary: str, *, prices_file: str = PRICES_FILE, cloudflare: bool = False
+) -> list[str]:
+    """What ``init`` prints last for ``protect`` and ``sdk``. One thing to paste, one command to run.
+
+    ``cloudflare``: init --target cloudflare. The app is in src/ next to the prices file, and the Worker is
+    started by the deploy command printed above, so there is no start command here.
+    """
+    if mode == "protect" and cloudflare:
+        what = "your MCP server object (mcp)" if kind == "mcp" else "your app"
+        return [
+            f"Ready. Prices are in {prices_file}: {summary}",
+            "",
+            f"Add this to src/server.py, after you create {what}:",
+            "",
+            *[f"    {line}" for line in snippet_for("protect", kind).splitlines()],
+            "",
+            (
+                "No proxy to run. A call without payment to a priced tool gets a 402 that carries a Lightning invoice. "
+                "Free tools are untouched."
+                if kind == "mcp"
+                else "No proxy to run. A request without payment to a priced route gets a 402 that carries a Lightning "
+                "invoice. Free routes are untouched."
+            ),
+            f"To change a price, run satsgate price /path=SATS (or edit {prices_file}), then restart your app.",
+        ]
     if mode == "protect":
         snippet = snippet_for("protect", kind, prices_file)
         what = "your MCP server object (mcp)" if kind == "mcp" else "your app"

@@ -167,7 +167,7 @@ Lightning has no test network. A paid Lightning request moves real sats to the m
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-`satsgate` 0.9.2. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.19.0`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
+`satsgate` 0.10.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.20.0`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
 
 ## Inside a Python app
 
@@ -207,7 +207,7 @@ satsgate price --default 12                      # everything not listed (/** or
 satsgate price /weather=20 --dry-run --json      # what would change, nothing written
 ```
 
-`satsgate price` edits the file `init` wrote in this folder: the prices file for protect and SDK (the one `init` recorded, or `--prices`), or `satsgate-proxy.yaml` for the proxy (or `--config`). It needs no network and no account, and checks the table with the same rules as `init`. A running app or proxy reads prices when it starts, so the last line is the exact command that applies the change: `Restart your app to apply it, for example: uvicorn main:app`, `Restart your code to apply it.`, `Stop the proxy and start it again to apply it: uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml`, or, next to `docker-compose.satsgate.yml`, `Restart the proxy to apply it: docker compose -f docker-compose.satsgate.yml restart`.
+`satsgate price` edits the file `init` wrote in this folder: the prices file for protect and SDK (the one `init` recorded, or `--prices`), or `satsgate-proxy.yaml` for the proxy (or `--config`). It needs no network and no account, and checks the table with the same rules as `init`. A running app or proxy reads prices when it starts, so the last line is the exact command that applies the change: `Restart your app to apply it, for example: uvicorn main:app`, `Restart your code to apply it.`, `Stop the proxy and start it again to apply it: uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml`, or, next to `docker-compose.satsgate.yml`, `Restart the proxy to apply it: docker compose -f docker-compose.satsgate.yml restart`. In a folder set up with `init --target cloudflare` it edits `src/satsgate-prices.json` and says `Redeploy to apply it: uvx --from workers-py pywrangler deploy`.
 
 On the hosted gate, `satsgate price` changes the site itself with one call to the Satsgate API, using the account key in `.satsgate/account.env`, so it needs the network. The change is live at once, with nothing to restart, and `satsgate-gate.json` is rewritten; `gate_receipts` reads it again by itself. There is no default price on the hosted gate (`gate_no_default`).
 
@@ -216,6 +216,7 @@ It never rewrites a `satsgate-proxy.yaml` you edited by hand: it stops with exit
 ## Deploy
 
 - [Deploy the proxy on Fly.io](https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-fly.md)
+- [Deploy a Python app with protect on Cloudflare Workers](https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-cloudflare.md)
 - [Deploy the proxy anywhere](https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md)
 
 ## Contributors' note

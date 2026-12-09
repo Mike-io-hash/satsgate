@@ -207,9 +207,9 @@ Paying also needs `SATSGATE_MCP_NWC_URI` or the USD caps in that env block. Wall
 
 | Package | Where |
 | --- | --- |
-| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.9.2 |
+| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.10.0 |
 | `satsgate-sdk` | [PyPI](https://pypi.org/project/satsgate-sdk/) 0.11.1 |
-| `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.19.0 and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
+| `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.20.0 and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
 | `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) 0.15.0 |
 
 OpenAPI: [https://api.satsgate.org/openapi.json](https://api.satsgate.org/openapi.json). Works with core 0.20.3 or later.
@@ -238,7 +238,7 @@ Report a security issue as described in [SECURITY.md](SECURITY.md).
 - [docs/self-hosting.md](docs/self-hosting.md)
 - [docs/x402-design.md](docs/x402-design.md)
 - [CUSTOMER_QUICKSTART.md](CUSTOMER_QUICKSTART.md)
-- [cli/README.md](cli/README.md)
+- [cli/README.md](cli/README.md), with [protect on Cloudflare Workers](docs/deploy-cloudflare.md)
 - [sdk/python/README.md](sdk/python/README.md)
 - [proxy/README.md](proxy/README.md)
 - [mcp/README.md](mcp/README.md)
