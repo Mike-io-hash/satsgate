@@ -49,6 +49,13 @@ services:
       # Account-level terms acceptance is enforced only when this date is set (YYYY-MM-DD,
       # at least 14 days after the version). Empty means no enforcement. Core only.
       SATSGATE_TERMS_GRACE_UNTIL: ${SATSGATE_TERMS_GRACE_UNTIL:-}
+      # Empty: an account must have accepted SATSGATE_TERMS_VERSION. When set, an acceptance
+      # of this date or a later one is enough to keep charging.
+      SATSGATE_TERMS_MIN_VERSION: ${SATSGATE_TERMS_MIN_VERSION:-}
+      # Referral program. 0 is the default: responses stay as they are without it.
+      SATSGATE_REFERRALS: ${SATSGATE_REFERRALS:-0}
+      SATSGATE_REFERRAL_MONTHLY_CAP_SATS: ${SATSGATE_REFERRAL_MONTHLY_CAP_SATS:-2000000}
+      SATSGATE_REFERRAL_LINK_BASE: ${SATSGATE_REFERRAL_LINK_BASE:-https://satsgate.org/}
       SATSGATE_TERMS_URL: ${SATSGATE_TERMS_URL:-}
       SATSGATE_RECEIPT_SECONDS: ${SATSGATE_RECEIPT_SECONDS:-86400}
       SATSGATE_ABUSE_CONTACT: ${SATSGATE_ABUSE_CONTACT:-}
@@ -208,6 +215,7 @@ services:
       - ./web/connect/dist:/srv/connect:ro
       # Terms HTML from scripts/build_terms.py. Do not mount this over /srv/connect.
       - ./web/terms/dist:/srv/terms:ro
+      - ./web/landing/dist:/srv/landing:ro
       - caddy_data:/data
       - caddy_config:/config
     networks:

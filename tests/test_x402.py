@@ -49,6 +49,12 @@ def _load_app(tmp_path: Path, **env: str):
         "SATSGATE_X402_CDP_KEY_ID": "",
         "SATSGATE_X402_CDP_KEY_SECRET": "",
         "SATSGATE_TREASURY_EVM_ADDRESS": "",
+        "SATSGATE_REFERRALS": "0",
+        "SATSGATE_TERMS_VERSION": "",
+        "SATSGATE_TERMS_GRACE_UNTIL": "",
+        "SATSGATE_TERMS_MIN_VERSION": "",
+        "SATSGATE_REFERRAL_MONTHLY_CAP_SATS": "2000000",
+        "SATSGATE_REFERRAL_LINK_BASE": "https://satsgate.org/",
     }
     base.update(env)
     for key, value in base.items():
@@ -642,7 +648,7 @@ def test_old_site_routes_keep_their_sats_price(tmp_path):
     assert row == (21, "sats", None)
     price = next(column for column in notnull if column[1] == "price_sats")
     assert price[3] == 0
-    assert module.config.APP_VERSION == "0.20.12"
+    assert module.config.APP_VERSION == "0.21.0"
 
 
 def test_address_change_clears_the_x402_rail(tmp_path, monkeypatch):

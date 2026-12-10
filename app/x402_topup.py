@@ -332,6 +332,10 @@ def settle(*, client_id: int, plan: Plan, encoded: str) -> dict:
         expires_at=int(offer["expires_at"]),
         now=now,
     )
+    if str(fields["network"]) == "eip155:8453":
+        from . import referrals
+
+        referrals.on_paid_topup(int(client_id), str(tx), int(offer["amount_sats"] or plan.price_sats))
     return {
         "ok": True,
         "rail": "x402",

@@ -21,6 +21,7 @@ WEBHOOK_KINDS = frozenset(
         "webhook_test",
         "balance.low",
         "balance.zero",
+        "referral.rewarded",
     }
 )
 

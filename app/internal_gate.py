@@ -370,6 +370,7 @@ def internal_challenge(
             access_seconds=route["access_seconds"],
             description=_receipt_description(site, path, plan),
         )
+        merged = core._with_powered_by(merged, client, True)
         response = JSONResponse(content=merged, headers=_NO_STORE)
         if merged.get("payment_required"):
             response.headers["PAYMENT-REQUIRED"] = merged["payment_required"]
@@ -392,6 +393,7 @@ def internal_challenge(
         response = core._challenge_limited(exc)
         response.headers["Cache-Control"] = "no-store"
         return response
+    body_out = core._with_powered_by(body_out, client, True)
     response = JSONResponse(content=body_out, headers=_NO_STORE)
     response.headers["PAYMENT-REQUIRED"] = body_out["payment_required"]
     return response

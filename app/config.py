@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 # Load env vars from .env if present. Existing process env wins.
 load_dotenv()
 
-APP_VERSION = "0.20.12"
+APP_VERSION = "0.21.0"
 
 # production is the safe default. Local mock/dev only runs when this is explicit.
 SATSGATE_ENV = os.environ.get("SATSGATE_ENV", "production").strip().lower() or "production"
@@ -242,15 +242,85 @@ def _terms_day(value: str):
         return None
 
 
+def _terms_min_version() -> str:
+    raw = os.environ.get("SATSGATE_TERMS_MIN_VERSION", "").strip()
+    if not raw:
+        return ""
+    if _terms_day(raw) is None:
+        raise RuntimeError("SATSGATE_TERMS_MIN_VERSION must be a YYYY-MM-DD date")
+    return raw
+
+
+def _referrals_enabled() -> bool:
+    raw = os.environ.get("SATSGATE_REFERRALS", "0").strip()
+    if raw not in {"0", "1"}:
+        raise RuntimeError("SATSGATE_REFERRALS must be 0 or 1")
+    return raw == "1"
+
+
+def _referral_monthly_cap() -> int:
+    raw = os.environ.get("SATSGATE_REFERRAL_MONTHLY_CAP_SATS", "2000000").strip()
+    if not raw.isdigit() or raw.startswith("0"):
+        raise RuntimeError("SATSGATE_REFERRAL_MONTHLY_CAP_SATS must be a positive integer")
+    return int(raw)
+
+
+def _referral_link_base() -> str:
+    raw = os.environ.get("SATSGATE_REFERRAL_LINK_BASE", "https://satsgate.org/").strip()
+    parsed = urlsplit(raw)
+    if (
+        not raw.startswith("https://")
+        or not raw.endswith("/")
+        or parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+    ):
+        raise RuntimeError("SATSGATE_REFERRAL_LINK_BASE must be an https URL ending with /")
+    return raw
+
+
+# Empty means an account must have accepted SATSGATE_TERMS_VERSION, as before.
+TERMS_MIN_VERSION = _terms_min_version()
+REFERRALS = _referrals_enabled()
+REFERRAL_MONTHLY_CAP_SATS = _referral_monthly_cap()
+REFERRAL_LINK_BASE = _referral_link_base()
+
+
 def _check_terms_grace() -> None:
+    if TERMS_MIN_VERSION:
+        if not TERMS_VERSION:
+            raise RuntimeError("SATSGATE_TERMS_MIN_VERSION needs SATSGATE_TERMS_VERSION")
+        if not TERMS_GRACE_UNTIL:
+            raise RuntimeError("SATSGATE_TERMS_MIN_VERSION needs SATSGATE_TERMS_GRACE_UNTIL")
+        if _terms_day(TERMS_VERSION) is None or TERMS_MIN_VERSION > TERMS_VERSION:
+            raise RuntimeError("SATSGATE_TERMS_MIN_VERSION must be on or before SATSGATE_TERMS_VERSION")
     if not TERMS_GRACE_UNTIL:
         return
-    effective = _terms_day(TERMS_VERSION)
+    baseline = TERMS_MIN_VERSION or TERMS_VERSION
+    effective = _terms_day(baseline)
     grace = _terms_day(TERMS_GRACE_UNTIL)
     if effective is None or grace is None or (grace - effective).days < TERMS_GRACE_MIN_DAYS:
+        if TERMS_MIN_VERSION:
+            raise RuntimeError(
+                "Refusing to start: SATSGATE_TERMS_GRACE_UNTIL must be a YYYY-MM-DD date at least "
+                f"{TERMS_GRACE_MIN_DAYS} days after SATSGATE_TERMS_MIN_VERSION."
+            )
         raise RuntimeError(
             "Refusing to start: SATSGATE_TERMS_GRACE_UNTIL needs SATSGATE_TERMS_VERSION set to the effective date "
             f"(YYYY-MM-DD), and must be a YYYY-MM-DD date at least {TERMS_GRACE_MIN_DAYS} days after it."
+        )
+
+
+def _check_referrals_terms() -> None:
+    if not REFERRALS:
+        return
+    from .referrals import REFERRAL_TERMS_VERSION
+
+    if not TERMS_VERSION or not _TERMS_DATE.fullmatch(TERMS_VERSION) or TERMS_VERSION < REFERRAL_TERMS_VERSION:
+        raise RuntimeError(
+            "SATSGATE_REFERRALS=1 needs SATSGATE_TERMS_VERSION "
+            f"{REFERRAL_TERMS_VERSION} or later (the terms that describe the referral program)."
         )
 
 
@@ -715,6 +785,7 @@ def validate_startup() -> None:
             "Set the terms version or turn auto-approve off."
         )
     _check_terms_grace()
+    _check_referrals_terms()
     # A malformed key fails boot. An unset key does not: current clients keep working.
     site_secret_key()
     if GATE_TOKEN and not is_local_env():

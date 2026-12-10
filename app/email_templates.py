@@ -115,6 +115,7 @@ def render(kind: str, *, client_id: int, params: dict) -> tuple[str, str, str]:
         "webhook_disabled": _webhook_disabled,
         "balance.low": _balance_low,
         "balance.zero": _balance_zero,
+        "referral_rewarded": _referral_rewarded,
     }
     builder = builders.get(kind)
     if builder is None:
@@ -140,6 +141,39 @@ def _balance_words(balance_msat: object) -> str:
     if isinstance(balance_msat, bool) or not isinstance(balance_msat, int) or balance_msat < 0:
         return "not available"
     return format_sats(balance_msat)
+
+
+def _referral_sats(msat: object) -> str:
+    if isinstance(msat, bool) or not isinstance(msat, int) or msat < 0:
+        return "0 sats"
+    return f"{msat // 1000:,} sats"
+
+
+def _referral_rewarded(*, client_id: int, params: dict) -> tuple[str, str, str]:
+    del client_id
+    amount = _referral_sats(params.get("msat") if isinstance(params.get("msat"), int) else 0)
+    if params.get("role") == "referrer":
+        first = (
+            f"Satsgate added {amount} of referral credit to your account. "
+            "An account you referred made its first paid top-up."
+        )
+    else:
+        first = (
+            f"Satsgate added {amount} of referral credit to your account, "
+            "together with your first paid top-up. You joined with a referral code."
+        )
+    balance = params.get("balance_msat")
+    balance_line = f"Balance: {format_sats(balance)}" if isinstance(balance, int) and not isinstance(balance, bool) else "Balance: not available"
+    text = "\n\n".join(
+        [
+            first,
+            balance_line,
+            "Referral credit is prepaid service balance. It is not money. It cannot be redeemed for sats, "
+            "USDC, or fiat, and it does not expire.",
+            "Terms: https://satsgate.org/terms#referral-program",
+        ]
+    )
+    return "Referral credit added to your Satsgate balance", text, _html_of(text)
 
 
 def _balance_zero(*, client_id: int, params: dict) -> tuple[str, str, str]:
