@@ -136,7 +136,7 @@ def test_unknown_code_continues_and_prints_b1_before_the_account(tmp_path: Path)
         core.close()
 
 
-@pytest.mark.parametrize("raw", ["ref-12", "hello", "<script>", "réf-7KQ2M9", "x" * 300])
+@pytest.mark.parametrize("raw", ["ref-12", "hello", "<script>", "r\u00e9f-7KQ2M9", "x" * 300])
 def test_malformed_code_is_not_sent_and_uses_b2(tmp_path: Path, raw: str) -> None:
     core = _core(tmp_path)
     try:

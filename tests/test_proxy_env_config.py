@@ -171,7 +171,7 @@ def test_json_is_accepted_in_the_variable(monkeypatch):
 def test_startup_log_lines(monkeypatch, tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger="satsgate_proxy"):
         _run(monkeypatch, ["--config", _file(tmp_path)])
-    assert re.search(r"satsgate-proxy 0\.20\.1 listen 127\.0\.0\.1:8080 core http://core\.test key fp ", caplog.text)
+    assert re.search(r"satsgate-proxy 0\.21\.0 listen 127\.0\.0\.1:8080 core http://core\.test key fp ", caplog.text)
     assert "config from file" in caplog.text and "config from SATSGATE_PROXY_YAML" not in caplog.text
     caplog.clear()
     monkeypatch.setenv("SATSGATE_PROXY_YAML", YAML)
