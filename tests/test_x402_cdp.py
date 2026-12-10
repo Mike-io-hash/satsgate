@@ -119,7 +119,7 @@ def test_unusable_secret_keeps_mainnet_off_and_does_not_log_the_value(tmp_path, 
         SATSGATE_X402_CDP_KEY_SECRET=secret,
     )
     assert module.config.X402_MAINNET_ENABLED is False
-    assert module.config.APP_VERSION == "0.21.0"
+    assert module.config.APP_VERSION == "0.21.1"
     assert secret not in caplog.text
     assert "USDC mainnet disabled" in caplog.text
     with TestClient(module.app) as http:

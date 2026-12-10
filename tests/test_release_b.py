@@ -103,8 +103,8 @@ def test_t_b_4_3_public_text_does_not_name_rate_sources() -> None:
 def test_t_b_4_4_versions_match() -> None:
     proxy_project = tomllib.loads(_text(ROOT / "proxy" / "pyproject.toml"))
     proxy_init = _text(ROOT / "proxy" / "src" / "satsgate_proxy" / "__init__.py")
-    assert proxy_project["project"]["version"] == "0.20.1"
-    assert '__version__ = "0.20.1"' in proxy_init
+    assert proxy_project["project"]["version"] == "0.21.0"
+    assert '__version__ = "0.21.0"' in proxy_init
 
     sdk_project = tomllib.loads(_text(ROOT / "sdk" / "python" / "pyproject.toml"))
     sdk_init = _text(ROOT / "sdk" / "python" / "src" / "satsgate_sdk" / "__init__.py")
@@ -116,7 +116,7 @@ def test_t_b_4_4_versions_match() -> None:
     assert mcp_project["project"]["version"] == "0.15.0"
     assert '__version__ = "0.15.0"' in mcp_init
 
-    assert 'APP_VERSION = "0.21.0"' in _text(ROOT / "app" / "config.py")
+    assert 'APP_VERSION = "0.21.1"' in _text(ROOT / "app" / "config.py")
     assert '__version__ = "0.15.6"' in _text(ROOT / "gate" / "src" / "satsgate_gate" / "__init__.py")
 
 

@@ -32,7 +32,7 @@ Off unless `SATSGATE_REFERRALS=1`. The full field list, statuses, reasons, and e
 
 - `POST /v1/accounts` may include `referral_code`. The account is still created. The response adds `referral` only when the field was sent.
 - `PUT /v1/client/referral` adds one code for an account created on or after 2026-12-10, before its first paid top-up. Account key only.
-- `GET /v1/client/referral` returns the code, the link, the install command, and the referring account's shares. No other account's id, address, email, or name.
+- `GET /v1/client/referral` returns the code, the link, the install command, and the referring account's shares. It also returns `referred_counts` (those accounts by status) and `referrer_rewarded_msat` (credit received as the referring account). No other account's id, address, email, or name.
 - `GET /v1/client` and `GET /v1/balance` add a `referral` block when the program is on.
 - `GET /v1/plans` adds `referral_program` when the program is on.
 - A challenge adds `powered_by` last when the caller sends `X-Satsgate-Powered-By: 1`, or when the hosted gate asks. The header is not a body field.

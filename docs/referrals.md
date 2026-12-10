@@ -93,3 +93,15 @@ Charging still works for an account that accepted terms `SATSGATE_TERMS_MIN_VERS
 | `SATSGATE_TERMS_MIN_VERSION` | empty |
 
 `SATSGATE_REFERRALS=1` refuses to start unless `SATSGATE_TERMS_VERSION` is 2026-12-10 or later.
+
+## CLI
+
+`satsgate init --ref <code>` sends the code when the account is new. A code that is not found does not stop setup. `init` prints the account's link at the end when the API returned one, and `init --json` adds a `referral` object after `terms` (`code`, `link`, `install`, `referred_by`). `referred_by` is null when `--ref` was not passed. On an API older than 0.21.0, and with no `--ref`, `referral` is null and the rest of the JSON is unchanged.
+
+`satsgate referral` prints the link, the install command, and the referred accounts. `satsgate referral --use <code>` adds a code. `--json` prints one object: `schema_version`, `exit_code`, then the API body. An API older than 0.21.0 answers as `referrals_disabled`.
+
+`satsgate status --accept-terms` records the current terms version when an earlier version still counts. `init --accept-terms` and `try --accept-terms` still accept only when the account has accepted nothing. Nothing is accepted without the flag.
+
+## Proxy and protect
+
+`satsgate-proxy` 0.21.0 asks for `powered_by` on the challenge call. It is on unless `satsgate-proxy.yaml` (or `SATSGATE_PROXY_YAML`) sets `powered_by: false`, or `protect(app, powered_by=False)`. With it off, or with an API older than 0.21.0, the 402 and the MCP notice match 0.20.1. Receipt mode is unchanged. The SDK used by itself does not ask for the block.

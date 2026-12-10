@@ -121,6 +121,8 @@ and `satsgate-v0.1.1`.
 
 ## 9. Later versions
 
+This release: tag `proxy-v0.21.0` first. `publish.yml` runs for PyPI. Approve `ghcr` only after `verify-pypi` is green, and check that the tags `0.21.0`, `0.21`, and `latest` exist on GHCR. Only then tag `satsgate-v0.11.0`. The tag-mode smoke installs `satsgate-proxy` 0.21.0 from PyPI. Core 0.21.1 is deployed separately, with its own approval.
+
 A later version of a project that already exists does not need a new pending publisher.
 The release approver creates the tag from Releases. The workflow builds and runs checks.
 The release approver approves `pypi`. There is no TestPyPI stop. After `verify-pypi` is green, check the
