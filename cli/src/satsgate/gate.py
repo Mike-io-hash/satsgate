@@ -794,9 +794,10 @@ def _finish(
     if plan.not_sold:
         run.warnings.append("gate_pattern_not_supported")
     fresh = next((s for s in api.mine() if s.get("slug") == slug), site)
-    if run.terms is not None and run.terms.get("accepted") and fresh.get("terms_version") != run.terms.get("version"):
-        # One acceptance covers the account and its sites (app/main.py:1624). The owner accepted this version.
-        fresh = api.update(slug, accept_terms=run.terms["version"])
+    accepted = run.terms.get("version") if run.terms is not None and run.terms.get("accepted") else None
+    # Only a version the account has already accepted. Never the current terms field on its own.
+    if isinstance(accepted, str) and accepted and fresh.get("terms_version") != accepted:
+        fresh = api.update(slug, accept_terms=accepted)
         gate["terms_applied"] = {"version": run.terms["version"], "site": slug}
     live, reasons = activation_lines(fresh)
     check: dict[str, Any] = {"ran": False, "result": None}

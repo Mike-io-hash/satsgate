@@ -25,13 +25,21 @@ def view(info: dict[str, Any]) -> dict[str, Any] | None:
     version = info.get("terms_version")
     if not isinstance(version, str) or not version:
         return None
-    return {
+    out = {
         "version": version,
         "accepted": bool(info.get("terms_accepted")),
         "can_charge": bool(info.get("terms_can_charge")),
         "grace_until": info.get("terms_grace_until"),
         "next_step": info.get("terms_next_step"),
     }
+    # Present only when the core sent them. `version` stays the one that counts for charging.
+    if "terms_current_version" in info:
+        out["current_version"] = info.get("terms_current_version")
+    if "terms_current_accepted" in info:
+        out["current_accepted"] = bool(info.get("terms_current_accepted"))
+    if "referral_needs_terms" in info:
+        out["referral_needs_terms"] = bool(info.get("referral_needs_terms"))
+    return out
 
 
 def record(api_url: str, key: str, version: str, transport: Any = None) -> dict[str, Any]:
@@ -60,14 +68,36 @@ def settle(
     say: Any = None,
     warnings: list[str] | None = None,
     again: bool = False,
+    upgrade: bool = False,
 ) -> dict[str, Any] | None:
     """Ask (person) or use --accept-terms (agent), record, and return the `terms` view.
 
     `ask` is None for an agent: nothing is asked and nothing is recorded without --accept-terms.
     `again` is the second ask of one run: a shorter text, the same question.
+    `upgrade` is only for ``satsgate status --accept-terms``: an account that already charges can
+    accept the current terms version. init and try never pass it, so they do not accept a new version.
     """
     current = view(info)
-    if current is None or current["accepted"]:
+    if current is None:
+        return None
+    if current["accepted"]:
+        current_version = current.get("current_version")
+        if (
+            upgrade
+            and accept
+            and isinstance(current_version, str)
+            and current_version
+            and current.get("current_accepted") is False
+        ):
+            try:
+                recorded = view(record(api_url, key, current_version, transport))
+            except Exception:
+                if warnings is not None:
+                    warnings.append("terms_not_recorded")
+                return current
+            if say is not None and recorded is not None:
+                say(f"Terms accepted (version {recorded['version']}).")
+            return recorded or current
         return current
     want = bool(accept)
     if not want and ask is not None:
