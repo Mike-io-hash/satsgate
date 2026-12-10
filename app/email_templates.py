@@ -170,9 +170,9 @@ def _referral_rewarded(*, client_id: int, params: dict) -> tuple[str, str, str]:
             balance_line,
             "Referral credit is prepaid service balance. It is not money. It cannot be redeemed for sats, "
             "USDC, or fiat, and it does not expire.",
-            "Terms: https://satsgate.org/terms#referral-program",
         ]
     )
+    text += "\nTerms: https://satsgate.org/terms#referral-program"
     return "Referral credit added to your Satsgate balance", text, _html_of(text)
 
 

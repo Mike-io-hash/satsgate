@@ -540,6 +540,13 @@ def test_notices_omit_the_other_account(tmp_path) -> None:
         assert "Satsgate added 10,000 sats of referral credit to your account, together with your first paid top-up." in rendered[1]
         assert "Balance: 21000 sats" in rendered[1]
         assert "prepaid service balance" in rendered[1]
+        credit_line = (
+            "Referral credit is prepaid service balance. It is not money. It cannot be redeemed for sats, "
+            "USDC, or fiat, and it does not expire."
+        )
+        terms_line = "Terms: https://satsgate.org/terms#referral-program"
+        assert f"{credit_line}\n{terms_line}" in rendered[1]
+        assert f"{credit_line}\n\n{terms_line}" not in rendered[1]
         assert "referrer@" not in rendered[1] and "if it wasn't you" not in rendered[1].lower()
         referrer_mail = module.email_templates.render(
             client_id=referrer,
@@ -739,3 +746,409 @@ def test_code_collision_retries(tmp_path, monkeypatch) -> None:
         minted = _rows(module, "SELECT code FROM referral_codes WHERE client_id = ?", (other,))[0]["code"]
         assert minted == "ref-7KQ2M9"
         assert module.referrals.code_matches(minted)
+
+
+def _evm(module, client_id: int, address: str) -> None:
+    _sql(
+        module,
+        "UPDATE clients SET payee_evm_address = ?, payee_evm_verified_at = 1 WHERE id = ?",
+        (address, client_id),
+    )
+
+
+def test_lightning_and_evm_are_compared_on_their_own(tmp_path) -> None:
+    """A shared Lightning Address still matches when the other account has a verified EVM, and the reverse."""
+    module = _open(tmp_path)
+    created = _stamp(datetime(2026, 12, 10))
+    fixed = _stamp(datetime(2026, 12, 20))
+    module.referrals.now = lambda: fixed
+    cases = (
+        ("ln-and-evm@pay.example", "0x" + "ab" * 20, "ln-and-evm@pay.example", None),
+        (None, "0x" + "cd" * 20, None, "0x" + "cd" * 20),
+        ("ln-only@pay.example", None, "ln-only@pay.example", "0x" + "ef" * 20),
+    )
+    with TestClient(module.app) as http:
+        for index, (owner_ln, owner_evm, buyer_ln, buyer_evm) in enumerate(cases):
+            owner_key, owner = _account(http)
+            buyer_key, buyer = _account(http)
+            _accept(http, owner_key)
+            _accept(http, buyer_key)
+            _unlock(module, owner)
+            if owner_ln:
+                _payee(module, owner, owner_ln)
+            if owner_evm:
+                _evm(module, owner, owner_evm)
+            if buyer_ln:
+                _payee(module, buyer, buyer_ln)
+            if buyer_evm:
+                _evm(module, buyer, buyer_evm)
+            _sql(module, "UPDATE clients SET created_at = ? WHERE id IN (?, ?)", (created, owner, buyer))
+            code = _rows(module, "SELECT code FROM referral_codes WHERE client_id = ?", (owner,))[0]["code"]
+            refused = http.put("/v1/client/referral", headers={"X-Api-Key": buyer_key}, json={"code": code})
+            assert refused.status_code == 409 and refused.json()["error"] == "referral_self", index
+            _attach(module, buyer, owner, fixed)
+            _topup(module, buyer, 2000, fixed + index)
+            module.referrals.on_paid_topup(buyer, f"self-{index}", 2000)
+            row = _rows(
+                module,
+                "SELECT referred_status, referred_reason, referrer_status, referrer_reason FROM referrals WHERE referred_client_id = ?",
+                (buyer,),
+            )[0]
+            assert row["referred_status"] == "denied" and row["referred_reason"] == "self_referral", index
+            assert row["referrer_status"] == "denied" and row["referrer_reason"] == "self_referral", index
+
+
+def test_program_start_is_midnight_on_2026_12_10(tmp_path) -> None:
+    module = _open(tmp_path)
+    module.referrals.now = lambda: _stamp(datetime(2026, 12, 15))
+    before = int(datetime.fromisoformat("2026-12-09T00:00:00+00:00").timestamp())
+    opening = int(datetime.fromisoformat("2026-12-10T00:00:00+00:00").timestamp())
+    with TestClient(module.app) as http:
+        owner_key, _owner = _account(http)
+        code = http.get("/v1/client/referral", headers={"X-Api-Key": owner_key}).json()["code"]
+        early_key, early = _account(http)
+        exact_key, exact = _account(http)
+        _sql(module, "UPDATE clients SET created_at = ? WHERE id = ?", (before, early))
+        _sql(module, "UPDATE clients SET created_at = ? WHERE id = ?", (opening, exact))
+        predates = http.put("/v1/client/referral", headers={"X-Api-Key": early_key}, json={"code": code})
+        assert predates.status_code == 409 and predates.json()["error"] == "referral_account_predates_program"
+        saved = http.put("/v1/client/referral", headers={"X-Api-Key": exact_key}, json={"code": code})
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["first_topup_before"] == "2027-06-08"
+
+
+def test_rewarded_share_stays_rewarded_when_the_other_is_denied(tmp_path) -> None:
+    module = _open(tmp_path)
+    created = _stamp(datetime(2026, 12, 10))
+    fixed = _stamp(datetime(2026, 12, 20))
+    module.referrals.now = lambda: fixed
+    with TestClient(module.app) as http:
+        referrer_key, referrer = _account(http)
+        referred_key, referred = _account(http)
+        _accept(http, referred_key)
+        _payee(module, referred, "one@pay.example")
+        _payee(module, referrer, "two@pay.example")
+        _sql(module, "UPDATE clients SET created_at = ? WHERE id IN (?, ?)", (created, referrer, referred))
+        _attach(module, referred, referrer, fixed)
+        _topup(module, referred, 1500, fixed)
+        module.referrals.on_paid_topup(referred, "kept", 1500)
+        _payee(module, referrer, "same@pay.example")
+        _payee(module, referred, "same@pay.example")
+        assert module.referrals.sweep_once()["credited"] == 0
+        kept = _rows(module, "SELECT referred_status, referrer_status, referrer_reason FROM referrals")[0]
+        assert kept["referred_status"] == "rewarded"
+        assert kept["referrer_status"] == "pending"
+        module.db.suspend_client(module.config.DB_PATH, client_id=referrer, reason="abuse")
+        module.referrals.sweep_once()
+        denied = _rows(module, "SELECT referred_status, referrer_status, referrer_reason FROM referrals")[0]
+        assert denied["referred_status"] == "rewarded"
+        assert denied["referrer_status"] == "denied" and denied["referrer_reason"] == "account_restricted"
+        del referrer_key
+
+
+def test_restriction_and_closed_window_deny_both_shares(tmp_path) -> None:
+    module = _open(tmp_path)
+    created = _stamp(datetime(2026, 12, 10))
+    fixed = _stamp(datetime(2026, 12, 20))
+    module.referrals.now = lambda: fixed
+    with TestClient(module.app) as http:
+        referrer, referred, _code = _ready_pair(module, http, created)
+        module.db.suspend_client(module.config.DB_PATH, client_id=referred, reason="abuse")
+        _attach(module, referred, referrer, fixed)
+        _topup(module, referred, 1500, fixed)
+        module.referrals.on_paid_topup(referred, "restricted", 1500)
+        restricted = _rows(
+            module,
+            "SELECT referred_status, referred_reason, referrer_status, referrer_reason FROM referrals",
+        )[0]
+        assert restricted["referred_reason"] == "account_restricted"
+        assert restricted["referred_status"] == "denied" and restricted["referrer_status"] == "denied"
+        assert restricted["referrer_reason"] == "account_restricted"
+
+        late = created + (181 * 86400)
+        module.referrals.now = lambda: late
+        other_key, other = _account(http)
+        owner_key, owner = _account(http)
+        _accept(http, other_key)
+        _accept(http, owner_key)
+        _payee(module, other, "late-buyer@pay.example")
+        _payee(module, owner, "late-owner@pay.example")
+        _unlock(module, owner)
+        _sql(module, "UPDATE clients SET created_at = ? WHERE id = ?", (created, other))
+        _attach(module, other, owner, late)
+        _topup(module, other, 1500, late)
+        module.referrals.on_paid_topup(other, "late", 1500)
+        closed = _rows(
+            module,
+            "SELECT referred_status, referred_reason, referrer_status, referrer_reason FROM referrals WHERE referred_client_id = ?",
+            (other,),
+        )[0]
+        assert closed["referred_status"] == "denied" and closed["referred_reason"] == "window_closed"
+        assert closed["referrer_status"] == "denied" and closed["referrer_reason"] == "window_closed"
+
+
+def test_monthly_cap_survives_the_window(tmp_path) -> None:
+    module = _open(tmp_path, SATSGATE_REFERRAL_MONTHLY_CAP_SATS="15000")
+    created = _stamp(datetime(2026, 12, 10))
+    fixed = _stamp(datetime(2026, 12, 20))
+    module.referrals.now = lambda: fixed
+    with TestClient(module.app) as http:
+        referrer, referred, _code = _ready_pair(module, http, created)
+        _attach(module, referred, referrer, fixed)
+        _topup(module, referred, 10_000, fixed)
+        module.referrals.on_paid_topup(referred, "cap", 10_000)
+        row = _rows(module, "SELECT referrer_status, referrer_reason FROM referrals")[0]
+        assert row["referrer_status"] == "pending" and row["referrer_reason"] == "monthly_cap"
+        later = fixed + (181 * 86400)
+        module.referrals.now = lambda: later
+        assert module.referrals.sweep_once()["credited"] == 1
+        assert _rows(module, "SELECT referrer_status FROM referrals")[0]["referrer_status"] == "rewarded"
+
+    tight = _open(tmp_path / "tight", SATSGATE_REFERRAL_MONTHLY_CAP_SATS="5000")
+    tight.referrals.now = lambda: fixed
+    with TestClient(tight.app) as http:
+        referrer, referred, _code = _ready_pair(tight, http, created)
+        _attach(tight, referred, referrer, fixed)
+        _topup(tight, referred, 10_000, fixed)
+        tight.referrals.on_paid_topup(referred, "both", 10_000)
+        tight.referrals.now = lambda: fixed + (181 * 86400)
+        assert tight.referrals.sweep_once() == {"credited": 0, "expired": 0}
+        held = _rows(tight, "SELECT referred_status, referred_reason, referrer_status, referrer_reason FROM referrals")[0]
+        assert held["referred_status"] == "pending" and held["referred_reason"] == "monthly_cap"
+        assert held["referrer_status"] == "pending" and held["referrer_reason"] == "monthly_cap"
+
+
+def test_sweep_credits_the_row_past_two_batches(tmp_path) -> None:
+    module = _open(tmp_path)
+    module.referrals.SWEEP_BATCH = 2
+    created = _stamp(datetime(2026, 12, 10))
+    base = _stamp(datetime(2026, 12, 20))
+    last_referred = 0
+    last_referrer = 0
+    with TestClient(module.app) as http:
+        for index in range(5):
+            referrer_key, referrer = _account(http)
+            referred_key, referred = _account(http)
+            _accept(http, referred_key)
+            _payee(module, referred, f"buyer-{index}@pay.example")
+            _sql(module, "UPDATE clients SET created_at = ? WHERE id IN (?, ?)", (created, referrer, referred))
+            when = base + index
+            module.referrals.now = lambda when=when: when
+            _attach(module, referred, referrer, when)
+            _topup(module, referred, 1000, when)
+            module.referrals.on_paid_topup(referred, f"batch-{index}", 1000)
+            last_referred = referred
+            last_referrer = referrer
+            del referrer_key
+    _payee(module, last_referrer, "referrer-last@pay.example")
+    _unlock(module, last_referrer)
+    module.terms.record(last_referrer, "2026-12-10", via="api")
+    module.referrals.now = lambda: base + 10
+    assert module.referrals.sweep_once()["credited"] == 1
+    last = _rows(
+        module,
+        "SELECT referrer_status FROM referrals WHERE referred_client_id = ?",
+        (last_referred,),
+    )[0]
+    assert last["referrer_status"] == "rewarded"
+    earlier = _rows(
+        module,
+        "SELECT COUNT(*) AS n FROM referrals WHERE referred_client_id != ? AND referrer_status = 'pending'",
+        (last_referred,),
+    )[0]
+    assert int(earlier["n"]) == 4
+
+
+def test_detail_credits_the_grant_date_and_counts_past_the_page(tmp_path) -> None:
+    module = _open(tmp_path)
+    created = _stamp(datetime(2026, 12, 10))
+    fixed = _stamp(datetime(2026, 12, 20))
+    granted = _stamp(datetime(2026, 12, 21))
+    module.referrals.now = lambda: fixed
+    with TestClient(module.app) as http:
+        referrer_key, referrer = _account(http)
+        referred_key, referred = _account(http)
+        _accept(http, referrer_key)
+        _accept(http, referred_key)
+        _payee(module, referrer, "owner@pay.example")
+        _payee(module, referred, "buyer@pay.example")
+        _unlock(module, referrer)
+        _sql(module, "UPDATE clients SET created_at = ? WHERE id IN (?, ?)", (created, referrer, referred))
+        _attach(module, referred, referrer, fixed)
+        _topup(module, referred, 1000, fixed)
+        module.referrals.on_paid_topup(referred, "listed", 1000)
+        _sql(
+            module,
+            "UPDATE ledger SET created_at = ? WHERE reason = 'referral_credit' AND ref = ?",
+            (granted, f"referral:{referred}:referrer"),
+        )
+        with module.db._connect(module.config.DB_PATH) as conn:
+            for index in range(100):
+                cur = conn.execute(
+                    "INSERT INTO clients(api_key_hash, credits, created_at) VALUES(?, 0, ?)",
+                    (f"extra-{index}", created),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO referrals(
+                      referred_client_id, referrer_client_id, attached_at, attached_via, updated_at
+                    ) VALUES(?, ?, ?, 'put', ?)
+                    """,
+                    (int(cur.lastrowid), referrer, fixed - index - 1, fixed),
+                )
+        body = http.get("/v1/client/referral", headers={"X-Api-Key": referrer_key}).json()
+        assert body["referred_total"] == 101
+        assert len(body["referred"]) == 100
+        assert body["referred"][0]["status"] == "rewarded"
+        assert body["referred"][0]["at"] == "2026-12-21"
+        del referred_key
+
+
+def test_signup_limits_and_geoblock_still_apply(tmp_path, monkeypatch) -> None:
+    from fastapi.responses import JSONResponse
+
+    monkeypatch.setenv("SATSGATE_SIGNUP_MAX_PER_IP_PER_DAY", "1")
+    limited = _open(tmp_path / "ip", SATSGATE_SIGNUP_MAX_PER_IP_PER_DAY="1")
+    with TestClient(limited.app) as http:
+        first = http.post("/v1/accounts", json={})
+        assert first.status_code == 201, first.text
+        code = _rows(limited, "SELECT code FROM referral_codes")[0]["code"]
+        again = http.post("/v1/accounts", json={"referral_code": code})
+        assert again.status_code == 429, again.text
+        assert again.json()["error"] == "signup_ip_limit"
+        assert _rows(limited, "SELECT COUNT(*) AS n FROM clients")[0]["n"] == 1
+
+    monkeypatch.setenv("SATSGATE_SIGNUP_MAX_GLOBAL_PER_DAY", "1")
+    monkeypatch.setenv("SATSGATE_SIGNUP_MAX_PER_IP_PER_DAY", "10")
+    global_cap = _open(tmp_path / "global", SATSGATE_SIGNUP_MAX_GLOBAL_PER_DAY="1", SATSGATE_SIGNUP_MAX_PER_IP_PER_DAY="10")
+    with TestClient(global_cap.app) as http:
+        assert http.post("/v1/accounts", json={}).status_code == 201
+        code = _rows(global_cap, "SELECT code FROM referral_codes")[0]["code"]
+        capped = http.post("/v1/accounts", json={"referral_code": code})
+        assert capped.status_code == 429 and capped.json()["error"] == "signup_global_limit"
+        assert _rows(global_cap, "SELECT COUNT(*) AS n FROM clients")[0]["n"] == 1
+
+    geo = _open(tmp_path / "geo")
+    region_block = importlib.import_module("app.region_block")
+
+    def seller_block(request, surface="credit_quote", client_id=None):
+        del request, client_id
+        if surface == "signup":
+            return JSONResponse(status_code=451, content={"ok": False, "error": "region_unavailable"})
+        return None
+
+    monkeypatch.setattr(region_block, "seller_block", seller_block)
+    with TestClient(geo.app) as http:
+        owner = http.post("/v1/accounts", json={})
+        assert owner.status_code == 451 and owner.json()["error"] == "region_unavailable"
+        coded = http.post("/v1/accounts", json={"referral_code": "ref-7KQ2M9"})
+        assert coded.status_code == 451 and coded.json()["error"] == "region_unavailable"
+        assert _rows(geo, "SELECT COUNT(*) AS n FROM clients")[0]["n"] == 0
+
+
+def test_powered_by_on_usdc_only_and_on_both(tmp_path, monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from eth_account import Account
+    from satsgate_gate.app import _challenge_response
+    from satsgate_gate.core_client import Challenge, CoreResult
+    from test_satsgate_gate import _settings
+
+    block = {"name": "Satsgate", "url": "https://satsgate.org/?ref=ref-7KQ2M9", "install": "uvx satsgate init --ref ref-7KQ2M9"}
+    usdc = Challenge(
+        resource="gate:my-shop:/paid",
+        max_uses=1,
+        access_seconds=None,
+        payment_required="usdc-header",
+        x402={"testing": True, "x402_mode": "test"},
+        powered_by=block,
+    )
+    both = Challenge(
+        resource="gate:my-shop:/paid",
+        max_uses=1,
+        access_seconds=None,
+        macaroon="mac",
+        invoice="lnbc1invoice",
+        payment_hash="ab" * 32,
+        invoice_expires_at=1,
+        amount_sats=21,
+        www_authenticate='L402 macaroon="mac", invoice="lnbc1invoice"',
+        payment_required="both-header",
+        x402={"testing": False, "x402_mode": "live"},
+        powered_by=block,
+    )
+    settings = _settings(abuse_contact="abuse@example.com")
+    site = SimpleNamespace(origin_url="https://origin.example")
+    for challenge, header in ((usdc, "usdc-header"), (both, "both-header")):
+        response = _challenge_response(CoreResult(action="challenge", challenge=challenge), None, site, "/paid", settings)
+        payload = json.loads(response.body)
+        assert response.status_code == 402
+        assert list(payload)[-1] == "powered_by"
+        assert list(payload).count("powered_by") == 1
+        assert response.headers["payment-required"] == header
+        if challenge.invoice:
+            assert payload["invoice"] == "lnbc1invoice"
+            assert response.headers["www-authenticate"].startswith("L402 ")
+        else:
+            assert "invoice" not in payload
+
+    module = _open(tmp_path)
+    module.config.FREE_QUOTA = 500
+    _patch_dns(monkeypatch, module)
+    address = Account.create().address
+    with TestClient(module.app) as http:
+        key, client_id = _account(http)
+        _accept(http, key)
+        _evm(module, client_id, address)
+        _payee(module, client_id, PAYEE)
+        body = {
+            "resource": "notes/1",
+            "amount_sats": 21,
+            "x402": True,
+            "resource_url": "https://shop.example/paid",
+        }
+        asked = http.post(
+            "/v1/paywall/challenge",
+            headers={"X-Api-Key": key, "X-Satsgate-Powered-By": "1"},
+            json=body,
+        )
+        assert asked.status_code == 200, asked.text
+        payload = asked.json()
+        assert "invoice" in payload and "x402" in payload
+        assert list(payload)[-1] == "powered_by"
+        assert list(payload).count("powered_by") == 1
+
+        created = http.post(
+            "/v1/sites",
+            headers={"X-Api-Key": key},
+            json={
+                "slug": "my-shop",
+                "display_name": "My Shop",
+                "origin_url": "https://origin.example",
+                "listed": False,
+                "accept_terms": "2026-12-10",
+            },
+        )
+        assert created.status_code == 200, created.text
+        updated = http.patch(
+            "/v1/sites/my-shop",
+            headers={"X-Api-Key": key},
+            json={"rail_lightning": False, "rail_x402": True, "x402_mode": "test"},
+        )
+        assert updated.status_code == 200, updated.text
+        route = http.post(
+            "/v1/sites/my-shop/routes",
+            headers={"X-Api-Key": key},
+            json={"path": "/paid", "price_currency": "usd", "price_usd_atomic": 1_000_000},
+        )
+        assert route.status_code == 200, route.text
+        approved = http.post("/v1/admin/sites/my-shop/approve", headers={"X-Admin-Token": "test-admin-token"})
+        assert approved.status_code == 200, approved.text
+        challenge = _gate(http, "POST", "/internal/gate/challenge", json={"slug": "my-shop", "path": "/paid"})
+        assert challenge.status_code == 200, challenge.text
+        usdc_body = challenge.json()
+        assert "invoice" not in usdc_body
+        assert "x402" in usdc_body
+        assert list(usdc_body)[-1] == "powered_by"
+        assert list(usdc_body).count("powered_by") == 1

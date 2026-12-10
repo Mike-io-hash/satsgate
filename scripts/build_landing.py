@@ -44,6 +44,17 @@ def _plans() -> dict:
     return plans_document()
 
 
+def _reward_numbers() -> tuple[int, int]:
+    os.environ.setdefault("SATSGATE_ENV", "development")
+    os.environ.setdefault("SATSGATE_MACAROON_SECRET", "landing-build-placeholder-secret-32b")
+    os.environ.setdefault("SATSGATE_WALLET_MODE", "mock")
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from app.referrals import REWARD_MAX_SATS, WINDOW_DAYS
+
+    return int(REWARD_MAX_SATS), int(WINDOW_DAYS)
+
+
 def render(plans: dict, *, code: str | None) -> str:
     """One page. ``code`` None is the generic page. A code is a Caddy placeholder, not a value."""
     quota = int(plans["quota"])
@@ -55,10 +66,12 @@ def render(plans: dict, *, code: str | None) -> str:
         command = "uvx satsgate init"
         terms = "/terms"
     else:
+        reward_max, window_days = _reward_numbers()
         box = (
             '<div class="box"><p>Someone shared Satsgate with you. '
-            "Install with this command. When your account makes its first paid top-up within 180 days, "
-            "Satsgate adds extra prepaid service credit equal to that top-up, up to 10,000 sats. "
+            f"Install with this command. When your account makes its first paid top-up within {window_days} days, "
+            "Satsgate adds extra prepaid service credit equal to that top-up, "
+            f"up to {reward_max:,} sats. "
             'Referral credit is not money. <a href="/terms#referral-program">Terms</a></p></div>'
         )
         command = "uvx satsgate init --ref " + code
@@ -80,7 +93,7 @@ def build_files(plans: dict | None = None) -> dict[str, str]:
     document = _plans() if plans is None else plans
     return {
         "index.html": render(document, code=None),
-        "ref.html": render(document, code='{{.Req.URL.Query.Get "ref"}}'),
+        "ref.html": render(document, code='{{html (.Req.URL.Query.Get "ref")}}'),
     }
 
 

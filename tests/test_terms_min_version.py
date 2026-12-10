@@ -171,6 +171,10 @@ def test_no_version_comparison_remains_outside_the_helper() -> None:
     terms = (ROOT / "docs" / "hosted-gate-terms.md").read_text(encoding="utf-8")
     for phrase in ("10,000 sats", "180 days", "20 rewards", "365 days", "2026-12-10"):
         assert phrase in terms
+    assert (
+        "A vendor who does not accept a new version must stop using the service, "
+        "unless the new version says that an earlier version they accepted still applies."
+    ) in terms
 
 
 def test_older_terms_html_is_unchanged_and_the_new_page_has_anchors() -> None:

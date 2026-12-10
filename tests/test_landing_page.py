@@ -38,8 +38,12 @@ def test_prices_come_from_the_plans_document() -> None:
     assert "7 free unlocks a month." in changed
     assert "3 sats per unlock, capped at 5%" in changed
     assert "500 free" not in changed
-    ref = build_landing.render(_plans(), code='{{.Req.URL.Query.Get "ref"}}')
-    assert "uvx satsgate init --ref {{.Req.URL.Query.Get \"ref\"}}" in ref
+    ref = build_landing.render(_plans(), code='{{html (.Req.URL.Query.Get "ref")}}')
+    assert 'uvx satsgate init --ref {{html (.Req.URL.Query.Get "ref")}}' in ref
+    from app.referrals import REWARD_MAX_SATS, WINDOW_DAYS
+
+    assert f"within {WINDOW_DAYS} days" in ref
+    assert f"up to {REWARD_MAX_SATS:,} sats" in ref
     assert "10,000 sats" in ref
     assert 'href="/terms#referral-program"' in ref
     assert "No KYC and non-custodial." in generic

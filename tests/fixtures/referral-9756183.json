@@ -1,0 +1,218 @@
+{
+  "signup": {
+    "status": 201,
+    "body": {
+      "ok": true,
+      "api_key": "<volatile>",
+      "client_id": "<volatile>",
+      "balance_msat": 0,
+      "balance_sats": "0.000",
+      "quota_remaining": 500,
+      "quota_resets_at": "2027-01-01T00:00:00Z",
+      "quota_resets_at_local": "2026-12-31T21:00:00-03:00",
+      "estimated_unlocks_remaining": 500,
+      "free_unlocks_remaining": 500,
+      "paid_unlocks_estimate": 0,
+      "unlocks_estimate_basis": {
+        "kind": "standard_fee_msat",
+        "standard_fee_msat": 2000,
+        "note": "Estimate at the standard 2-sat (2,000 msat) rate. Actual remaining unlocks may be higher when the 10% cap makes the fee smaller, or lower when the USDC floor makes the fee larger than 2 sats (if BTC is cheap). The free part is this account's shared bucket, and the paid part is this account's balance only, so the sum is what this account could still do if it were the only one drawing on the bucket. Not a reservation, and not a guarantee."
+      },
+      "terms_url": "https://satsgate.org/terms"
+    }
+  },
+  "terms": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "client_id": "<volatile>",
+      "terms_url": "https://satsgate.org/terms",
+      "terms_version": "2026-12-05",
+      "terms_accepted": true,
+      "terms_accepted_at": "<volatile>",
+      "terms_grace_until": null,
+      "terms_can_charge": true,
+      "terms_next_step": null
+    }
+  },
+  "client": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "client_id": "<volatile>",
+      "balance_msat": 0,
+      "balance_sats": "0.000",
+      "quota_remaining": 500,
+      "quota_resets_at": "2027-01-01T00:00:00Z",
+      "quota_resets_at_local": "2026-12-31T21:00:00-03:00",
+      "estimated_unlocks_remaining": 500,
+      "free_unlocks_remaining": 500,
+      "paid_unlocks_estimate": 0,
+      "unlocks_estimate_basis": {
+        "kind": "standard_fee_msat",
+        "standard_fee_msat": 2000,
+        "note": "Estimate at the standard 2-sat (2,000 msat) rate. Actual remaining unlocks may be higher when the 10% cap makes the fee smaller, or lower when the USDC floor makes the fee larger than 2 sats (if BTC is cheap). The free part is this account's shared bucket, and the paid part is this account's balance only, so the sum is what this account could still do if it were the only one drawing on the bucket. Not a reservation, and not a guarantee."
+      },
+      "payee_lightning_address": null,
+      "payee_evm_address": null,
+      "payee_evm_verified": false,
+      "payee_evm_kind": "eoa",
+      "payee_flagged": false,
+      "payee_flag_next_step": null,
+      "alert_email": null,
+      "alert_email_status": "none",
+      "alert_email_pending": null,
+      "email_alerts_available": false,
+      "suspended": false,
+      "terms_url": "https://satsgate.org/terms",
+      "terms_version": "2026-12-05",
+      "terms_accepted": true,
+      "terms_accepted_at": 1796432400,
+      "terms_grace_until": null,
+      "terms_can_charge": true,
+      "terms_next_step": null
+    }
+  },
+  "challenge": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "resource": "notes/1",
+      "amount_sats": 21,
+      "payee_lightning_address": "merchant@pay.example",
+      "payee_saved": true,
+      "payee_note": "Saved payee_lightning_address as this client's payee. Later challenges use it. Change it with POST /v1/client/payee.",
+      "macaroon": "<volatile>",
+      "invoice": "<volatile>",
+      "payment_hash": "<volatile>",
+      "valid_until": "<volatile>",
+      "claim_until": "<volatile>",
+      "invoice_expires_at": "<volatile>",
+      "cache_until": "<volatile>",
+      "max_uses": null,
+      "access_seconds": null,
+      "uses_consumed": 0,
+      "uses_remaining": null,
+      "access_until": null,
+      "settled_at": null,
+      "reused": false,
+      "buyer_ip_accepted": false,
+      "www_authenticate": "<volatile>",
+      "token_version": 2,
+      "note": "invoice_expires_at is when the Lightning invoice stops being payable. claim_until and valid_until are when a payment of that invoice can still be unlocked (invoice expiry plus grace, and never later than the claim cap). valid_until is the macaroon expiry. cache_until on a successful unlock is how long to cache that result. How long the buyer may use your product is your decision."
+    }
+  },
+  "site_create": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "origin_secret": "<volatile>",
+      "site": {
+        "id": "<volatile>",
+        "slug": "my-shop",
+        "display_name": "My Shop",
+        "description": null,
+        "origin_url": "https://origin.example",
+        "status": "pending",
+        "listed": false,
+        "gate_url": "https://gate.satsgate.org/my-shop/",
+        "secret_fingerprint": "<volatile>",
+        "created_at": "<volatile>",
+        "updated_at": "<volatile>",
+        "approved_at": null,
+        "origin_verified_at": null,
+        "terms_version": "2026-12-05",
+        "terms_accepted_at": "<volatile>",
+        "rail_lightning": true,
+        "rail_x402": false,
+        "x402_paused": false,
+        "x402_mode": null,
+        "x402_testing": false,
+        "routes": [],
+        "activation": {
+          "live": false,
+          "reasons": [
+            {
+              "code": "operator_review",
+              "detail": "On this server an operator approves new sites. Nothing else is needed from you."
+            }
+          ]
+        }
+      },
+      "note": "Save this origin secret. We will not show it again. Your origin uses it to check Satsgate-Receipt and to answer the origin check. On this server an operator approves new sites. site.activation shows the current state."
+    }
+  },
+  "site_get": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "site": {
+        "id": "<volatile>",
+        "slug": "my-shop",
+        "display_name": "My Shop",
+        "description": null,
+        "origin_url": "https://origin.example",
+        "status": "pending",
+        "listed": false,
+        "gate_url": "https://gate.satsgate.org/my-shop/",
+        "secret_fingerprint": "<volatile>",
+        "created_at": "<volatile>",
+        "updated_at": "<volatile>",
+        "approved_at": null,
+        "origin_verified_at": null,
+        "terms_version": "2026-12-05",
+        "terms_accepted_at": "<volatile>",
+        "rail_lightning": true,
+        "rail_x402": false,
+        "x402_paused": false,
+        "x402_mode": null,
+        "x402_testing": false,
+        "routes": [],
+        "activation": {
+          "live": false,
+          "reasons": [
+            {
+              "code": "operator_review",
+              "detail": "On this server an operator approves new sites. Nothing else is needed from you."
+            }
+          ]
+        }
+      }
+    }
+  },
+  "connect_link": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "connect_url": "<volatile>",
+      "expires_at": "<volatile>",
+      "note": "Open this link in a browser to connect a wallet. It works once and expires at expires_at. Do not share it."
+    }
+  },
+  "connect": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "client_id": "<volatile>",
+      "current_payee_evm_address": null,
+      "current_payee_evm_verified": false,
+      "payee_evm_kind": "eoa",
+      "expires_at": "<volatile>",
+      "challenge_seconds": 1800,
+      "alert_email": null,
+      "alert_email_status": "none",
+      "alert_email_pending": null,
+      "email_alerts_available": false,
+      "usdc_sites_on": 0,
+      "usdc_sites_paused": 0,
+      "payee_flagged": false,
+      "terms_url": "https://satsgate.org/terms",
+      "terms_version": "2026-12-05",
+      "terms_accepted": true,
+      "terms_accepted_at": 1796432400,
+      "terms_grace_until": null,
+      "terms_can_charge": true,
+      "terms_next_step": null
+    }
+  }
+}
