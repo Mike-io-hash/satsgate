@@ -717,23 +717,11 @@ ORDER BY COALESCE(first_topup_at, 0), referred_client_id
 LIMIT ?
 """
 
-_PAID_TOPUP = """
-status = 'settled' AND (
-  (COALESCE(rail, '') != 'x402' AND (network IS NULL OR network = ''))
-  OR network = 'eip155:8453'
-)
-"""
-
-
 def _bind_sweep_state() -> None:
     if _SWEEP_STATE["db"] != config.DB_PATH:
         _SWEEP_STATE["db"] = config.DB_PATH
         _SWEEP_STATE["full_at"] = 0
         _SWEEP_STATE["watermark"] = None
-
-
-def _paid_topup_sql(where: str) -> str:
-    return f"SELECT rowid, client_id FROM topups WHERE {_PAID_TOPUP} AND {where}"
 
 
 def _watermark_clients() -> list[int]:
@@ -742,9 +730,12 @@ def _watermark_clients() -> list[int]:
     with db._connect(config.DB_PATH) as conn:
         if _SWEEP_STATE["watermark"] is None:
             row = conn.execute(
-                f"""
+                """
                 SELECT COALESCE(MAX(rowid), 0) FROM topups
-                WHERE {_PAID_TOPUP}
+                WHERE status = 'settled' AND (
+                  (COALESCE(rail, '') != 'x402' AND (network IS NULL OR network = ''))
+                  OR network = 'eip155:8453'
+                )
                   AND client_id NOT IN (
                     SELECT referred_client_id FROM referrals WHERE first_topup_ref IS NULL
                   )
