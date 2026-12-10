@@ -15,7 +15,6 @@ from typing import Any, TextIO
 
 import httpx
 from satsgate_sdk import SatsgateError
-from satsgate_sdk.client import _accept
 
 from satsgate import modes
 from satsgate.init import (
@@ -38,6 +37,7 @@ DISABLED_FIX = "uvx satsgate status"
 MISSING_DETAIL = "No account in .satsgate/. Run satsgate try or satsgate init here."
 MISSING_FIX = "uvx satsgate init"
 REJECTED_DETAIL = "The account key was rejected."
+REJECTED_FIX = "uvx satsgate status"
 SHARE_LINK = "Share Satsgate: {link}"
 SHARE_DETAIL = (
     "  When an account you refer makes its first paid top-up, you both get prepaid service credit. "
@@ -140,7 +140,42 @@ def create_with_code(base_url: str, code: str, transport: Any) -> dict:
         response = http.post(url, json={"referral_code": code}, headers={"Content-Type": "application/json"})
     if response.status_code == 422:
         raise SignupRejected()
-    return _accept(response, statuses={201})
+    return _accept_created(response)
+
+
+def _accept_created(response: httpx.Response) -> dict:
+    """Accept 201 the way the SDK accepts a created account. Other statuses raise ``SatsgateError``."""
+    try:
+        data = response.json()
+    except Exception as exc:
+        raise SatsgateError(
+            f"request failed ({response.status_code}): non-json response",
+            status_code=response.status_code,
+            data=None,
+        ) from exc
+    if not isinstance(data, dict):
+        raise SatsgateError(
+            f"request failed ({response.status_code}): non-json response",
+            status_code=response.status_code,
+            data=None,
+        )
+    if response.status_code == 201:
+        return data
+    code = data.get("error")
+    detail = code if isinstance(code, str) else "error"
+    text = data.get("detail")
+    if isinstance(text, str):
+        shown = text.strip()
+        if len(shown) > 300:
+            shown = shown[:297] + "..."
+        if shown and shown != detail:
+            detail = f"{detail}: {shown}"
+    raise SatsgateError(
+        f"request failed ({response.status_code}): {detail}",
+        status_code=response.status_code,
+        data=data,
+        error=code if isinstance(code, str) else None,
+    )
 
 
 def _read_json(response: httpx.Response) -> dict:
@@ -175,9 +210,13 @@ def put_code(base_url: str, key: str, code: str, transport: Any) -> dict[str, An
         raise exc
     data = _read_json(response)
     if _old_core(response, data):
-        return {"referred_by": {"status": "disabled"}, "lines": [notice_disabled(code)]}
+        return {
+            "referred_by": {"status": "disabled"},
+            "lines": [notice_disabled(code)],
+            "status_code": response.status_code,
+        }
     if response.status_code == 200 and data.get("ok") is True:
-        return {"referred_by": {"status": "attached"}, "lines": [], "body": data}
+        return {"referred_by": {"status": "attached"}, "lines": [], "body": data, "status_code": 200}
     error = data.get("error") if isinstance(data.get("error"), str) else "request_failed"
     detail = data.get("detail") if isinstance(data.get("detail"), str) else ""
     fix = data.get("fix") if isinstance(data.get("fix"), str) else ""
@@ -185,6 +224,7 @@ def put_code(base_url: str, key: str, code: str, transport: Any) -> dict[str, An
         "referred_by": {"status": "not_attached", "error": error, "detail": detail, "fix": fix},
         "lines": [line for line in (detail, fix) if line],
         "body": data,
+        "status_code": response.status_code,
     }
 
 
@@ -362,6 +402,20 @@ def _use(console: _Console, api_url: str, key: str, code: str, transport: Any) -
         return _network(console, exc)
     except SatsgateError as exc:
         return _rejected_or_error(console, exc)
+    status_code = int(outcome.get("status_code") or 0)
+    if status_code == 401:
+        return _rejected(console, outcome.get("body") or {})
+    if status_code == 403:
+        data = outcome.get("body") or {}
+        error = data.get("error") if isinstance(data.get("error"), str) else "request_failed"
+        detail = data.get("detail") if isinstance(data.get("detail"), str) else ""
+        fix = data.get("fix") if isinstance(data.get("fix"), str) else ""
+        return _emit(
+            console,
+            human_lines_out=[line for line in (detail, fix) if line],
+            payload=_error_body(exit_code=1, error=error, detail=detail, fix=fix),
+            exit_code=1,
+        )
     referred = outcome["referred_by"]
     if referred.get("status") == "attached":
         body = outcome.get("body") or {}
@@ -421,7 +475,7 @@ def _rejected(console: _Console, data: dict) -> int:
     return _emit(
         console,
         human_lines_out=[REJECTED_DETAIL],
-        payload=_error_body(exit_code=3, error=error, detail=REJECTED_DETAIL, fix="uvx satsgate init --new-account"),
+        payload=_error_body(exit_code=3, error=error, detail=REJECTED_DETAIL, fix=REJECTED_FIX),
         exit_code=3,
     )
 

@@ -264,6 +264,43 @@ def test_old_core_is_shown_as_referrals_disabled(tmp_path: Path, status: int) ->
         assert payload["fix"] == DISABLED_FIX
 
 
+def test_use_rejected_key_401_and_403(tmp_path: Path) -> None:
+    root = _folder(tmp_path)
+
+    def unauthorized(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"ok": False, "error": "invalid_api_key"})
+
+    code, body, text = _run(root, _Core(unauthorized), human=True, use=CODE)
+    assert code == 3
+    assert text.strip() == "The account key was rejected."
+    assert KEY not in text
+    coded, payload, raw = _run(root, _Core(unauthorized), use=CODE)
+    assert coded == 3
+    assert payload["error"] == "invalid_api_key"
+    assert payload["detail"] == "The account key was rejected."
+    assert payload["fix"] == "uvx satsgate status"
+    assert KEY not in raw
+
+    detail = "This API key can only create paywall challenges, check their status, and verify them."
+
+    def forbidden(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            403,
+            json={"ok": False, "error": "insufficient_scope", "scope": "paywall", "detail": detail, "fix": "uvx satsgate status"},
+        )
+
+    code, body, text = _run(root, _Core(forbidden), human=True, use=CODE)
+    assert code == 1
+    assert text.splitlines()[:2] == [detail, "uvx satsgate status"]
+    assert KEY not in text
+    coded, payload, raw = _run(root, _Core(forbidden), use=CODE)
+    assert coded == 1
+    assert payload["error"] == "insufficient_scope"
+    assert payload["detail"] == detail
+    assert payload["fix"] == "uvx satsgate status"
+    assert KEY not in raw
+
+
 def test_missing_account_rejected_key_and_network(tmp_path: Path) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()

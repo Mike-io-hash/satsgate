@@ -9,7 +9,6 @@ from pathlib import Path
 import httpx
 import pytest
 from init_harness import Scripted, invoke
-from satsgate_proxy import __version__ as proxy_version
 from try_harness import Core
 
 from satsgate.referral import CODE_RE, FIX_USE
@@ -386,6 +385,87 @@ def test_closing_lines_follow_the_mode_and_json_prints_none(tmp_path: Path) -> N
         core.close()
 
 
+def test_fly_cloudflare_and_gate_closing_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    core = _core(tmp_path)
+    detail = (
+        "  When an account you refer makes its first paid top-up, you both get prepaid service credit. "
+        "Details: uvx satsgate referral"
+    )
+    powered = (
+        'Your 402 responses include a "Powered by Satsgate" link with your referral code: '
+        "every seller who installs from it earns you free credit."
+    )
+    try:
+        fly = _work(tmp_path, "fly-share")
+        code, _body, out, err = _human(
+            fly,
+            core,
+            target="fly",
+            origin_url="https://api.example.com",
+            app_name="my-api",
+            framework="none",
+        )
+        assert code == 0, out + err
+        assert detail in out and powered in out
+        assert "Share Satsgate: https://satsgate.org/?ref=" in out
+
+        worker = _work(tmp_path, "worker-share")
+        (worker / "src").mkdir()
+        (worker / "src" / "server.py").write_text(
+            "from fastapi import FastAPI\napp = FastAPI()\n",
+            encoding="utf-8",
+        )
+        code, _body, out, err = _human(
+            worker,
+            core,
+            target="cloudflare",
+            mode="protect",
+            framework=None,
+            path=None,
+            prices=[("/weather", 15)],
+            usdc="off",
+            stdin=Scripted(["\n", "n\n"], tty=True),
+        )
+        assert code == 0, out + err
+        assert detail in out and powered in out
+
+        import importlib
+        import socket
+
+        from test_paso_e2 import Origin
+
+        origin = Origin()
+
+        def fake_dns(host, port, family=0, socktype=0, proto=0, flags=0):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", port))]
+
+        def check(url, *, headers, resolver=None, timeout=5.0, max_bytes=4096):
+            return 200, b"ok"
+
+        monkeypatch.setattr(core.module.ssrf.socket, "getaddrinfo", fake_dns)
+        monkeypatch.setattr(importlib.import_module("app.origin_check"), "safe_get_response", check)
+        gate = _work(tmp_path, "shop-share")
+        code, _body, out, err = _human(
+            gate,
+            core,
+            mode="gate",
+            public_url="https://shop.example.com",
+            site="my-shop",
+            framework="none",
+            path=None,
+            prices=[("/weather", 15)],
+            usdc="off",
+            upstream=origin,
+            stdin=Scripted(["n\n"], tty=True),
+        )
+        assert code == 0, out + err
+        assert detail in out
+        assert "Share Satsgate: https://satsgate.org/?ref=" in out
+        assert powered not in out
+    finally:
+        core.close()
+
+
 def test_no_referral_block_prints_no_share_lines(tmp_path: Path) -> None:
     core = _core(tmp_path, {"SATSGATE_REFERRALS": "0"})
     try:
@@ -403,7 +483,7 @@ def test_docker_and_fly_write_the_installed_proxy_image(tmp_path: Path) -> None:
         status, _body, out, err = invoke(work, core.transport, docker=True, path="/paid/**", accept_terms=True)
         assert status == 0, out + err
         compose = (work / "docker-compose.satsgate.yml").read_text(encoding="utf-8")
-        assert f"ghcr.io/mike-io-hash/satsgate-proxy:{proxy_version}" in compose
+        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.0" in compose
         fly = _work(tmp_path, "fly")
         status, body, out, err = invoke(
             fly,
@@ -415,7 +495,42 @@ def test_docker_and_fly_write_the_installed_proxy_image(tmp_path: Path) -> None:
             path="/paid/**", accept_terms=True,
         )
         assert status == 0, out + err
-        assert f"ghcr.io/mike-io-hash/satsgate-proxy:{proxy_version}" in (fly / "fly.toml").read_text(encoding="utf-8")
-        assert body["target"]["image"].endswith(proxy_version)
+        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.0" in (fly / "fly.toml").read_text(encoding="utf-8")
+        assert body["target"]["image"].endswith(":0.21.0")
+    finally:
+        core.close()
+
+
+def _stable_init(body: dict) -> dict:
+    """Drop the referral key and the values a new account generates."""
+    copied = json.loads(json.dumps(body))
+    copied.pop("referral", None)
+    copied["account"]["key_preview"] = "sg_"
+    copied["account"]["fingerprint"] = "fingerprint"
+    copied["route"]["key_preview"] = "sgr_"
+    copied["route"]["fingerprint"] = "fingerprint"
+    return copied
+
+
+def test_init_json_matches_0101_except_the_referral_key(tmp_path: Path) -> None:
+    fixture = json.loads(
+        (Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "init_0101_proxy.json").read_text(encoding="utf-8")
+    )
+    core = _core(tmp_path)
+    try:
+        status, body, out, err = invoke(
+            _work(tmp_path),
+            core.transport,
+            path="/paid/**",
+            accept_terms=True,
+            framework="none",
+            mode="proxy",
+            kind="api",
+        )
+        assert status == 0, out + err
+        assert list(body).index("referral") == list(body).index("terms") + 1
+        assert body["referral"]["referred_by"] is None
+        assert _signups(core)[-1].content == b"{}"
+        assert _stable_init(body) == fixture
     finally:
         core.close()
