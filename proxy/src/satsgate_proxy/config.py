@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import logging
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -737,6 +738,52 @@ def load_settings(path: str | Path) -> Settings:
     except yaml.YAMLError as exc:
         raise ConfigError("config is not valid YAML") from exc
     return settings_from_mapping(_mapping(loaded, "config"))
+
+
+# Platform mode: a platform with no file to mount (Render, Railway, Cloud Run) gives the whole
+# config in this variable and the listen port in PORT. PORT is read only in this mode.
+PLATFORM_YAML_ENV = "SATSGATE_PROXY_YAML"
+
+
+def settings_from_yaml_text(text: str, *, source: str) -> Settings:
+    """Settings from YAML (or JSON, which is YAML) held in an environment variable.
+
+    Same checks as a file. Every error names ``source`` so a platform log says where to look.
+    """
+    try:
+        loaded = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{source} is not valid YAML") from exc
+    if not isinstance(loaded, Mapping):
+        raise ConfigError(f"{source} must hold the content of satsgate-proxy.yaml, not a single value")
+    try:
+        return settings_from_mapping(loaded)
+    except ConfigError as exc:
+        raise ConfigError(f"{exc} (config from {source})") from exc
+
+
+def apply_platform_port(settings: Settings, raw_port: str | None) -> Settings:
+    """Platform mode only: listen on PORT, and on every interface when the config says loopback.
+
+    A host that is not loopback (for example 0.0.0.0 or a private address) is kept. An empty or
+    missing PORT changes nothing. A PORT that is not a port is an error.
+    """
+    value = (raw_port or "").strip()
+    if not value:
+        return settings
+    if not re.fullmatch(r"[0-9]{1,5}", value) or not 1 <= int(value) <= 65535:
+        raise ConfigError("PORT must be an integer from 1 to 65535")
+    host = settings.host
+    if host == "localhost" or _is_loopback(host):
+        host = "0.0.0.0"  # nosec B104 - platform mode: the platform's router must reach the container
+    return replace(settings, host=host, port=int(value))
+
+
+def _is_loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def settings_from_mapping(data: Mapping[str, object], *, environ: Mapping[str, str] | None = None) -> Settings:

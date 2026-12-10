@@ -1,6 +1,6 @@
 # Deploy the Satsgate proxy anywhere
 
-The proxy is one container. This guide gets it running on any VPS or container platform that lets you run a long-lived process behind your own domain. It does not need a specific provider.
+The proxy is one container. This guide gets it running on any VPS or container platform that lets you run a long-lived process behind your own domain. It does not need a specific provider. For Render, Railway and Cloud Run, which give you no file to mount, jump to [Render, Railway and Cloud Run](#render-railway-and-cloud-run).
 
 You need:
 
@@ -73,9 +73,103 @@ You should get `402 Payment Required` with a Lightning invoice. Nothing is paid 
 
 To change a price: `satsgate price /route=SATS`, then `docker compose -f docker-compose.satsgate.yml restart`.
 
+## Render, Railway and Cloud Run
+
+These platforms run the public proxy image `ghcr.io/mike-io-hash/satsgate-proxy:0.20.1` and give you environment variables, but no file to mount. So you paste the config as one variable. The proxy reads it, and listens on `0.0.0.0` and on the port the platform gives it in `PORT`. You do not set a start command. This applies only when the config comes from `SATSGATE_PROXY_YAML`. If you run the proxy from a config file (Docker Compose, a VPS, Fly.io), `PORT` is ignored, as before.
+
+You need `satsgate-proxy` 0.20.1 or later. The image tag below pins it.
+
+### 1. Write the config on your machine
+
+```
+uvx satsgate init --upstream https://api.example.com
+```
+
+`init` writes `satsgate-proxy.yaml` (the config and your prices) and `.env` (your proxy key and the origin secret). Keep `.env` private and out of git.
+
+### 2. Create the service from the image
+
+| Platform | Where |
+|---|---|
+| Render | New > Web Service > Existing Image: `ghcr.io/mike-io-hash/satsgate-proxy:0.20.1` |
+| Railway | New Project > Empty > Add a Service > Docker Image: `ghcr.io/mike-io-hash/satsgate-proxy:0.20.1` |
+| Cloud Run | Deploy container > existing image: `ghcr.io/mike-io-hash/satsgate-proxy:0.20.1`. Allow unauthenticated invocations so buyers can reach it. |
+
+Leave the start command empty.
+
+### 3. Set three variables
+
+| Variable | Value |
+|---|---|
+| `SATSGATE_PROXY_YAML` | The full content of `satsgate-proxy.yaml`, pasted as is. It holds no secrets. |
+| `SATSGATE_API_KEY` | `SATSGATE_API_KEY` from `.env` |
+| `SATSGATE_ORIGIN_SECRET` | `SATSGATE_ORIGIN_SECRET` from `.env` |
+
+Your API must be reachable from the internet at the `upstream.base_url` in the YAML. If that URL is `http://127.0.0.1:...`, it points to your own machine, and the platform cannot reach it.
+
+### 4. Check it
+
+Open `https://<your-service-url>/healthz`. You should see `{"ok":true,"component":"satsgate-proxy","version":"0.20.1"}`.
+
+```
+curl -i https://<your-service-url>/your-priced-route
+```
+
+You should get `402 Payment Required` with a Lightning invoice. Nothing is paid by checking.
+
+### 5. Close the direct path to your API
+
+A request that skips the proxy is not charged. See [Close the direct path to your API](#4-close-the-direct-path-to-your-api) above.
+
+### If the platform's form joins lines
+
+The variable can also hold the config as one line of JSON (JSON is valid YAML). On your machine:
+
+```
+uvx --from satsgate python -c "import sys,json,yaml;print(json.dumps(yaml.safe_load(sys.stdin),separators=(',',':')))" < satsgate-proxy.yaml
+```
+
+Paste the output as the value of `SATSGATE_PROXY_YAML`.
+
+### Changing a price
+
+Run `satsgate price /route=SATS` on your machine, paste the updated `satsgate-proxy.yaml` into `SATSGATE_PROXY_YAML`, and redeploy.
+
+### Notes per platform
+
+- **Render.** The free compute plan spins down after 15 minutes without traffic and takes about a minute to wake; Render says not to use it for production. Use a paid compute plan to charge buyers. Optional: set the HTTP health check path to `/healthz`.
+- **Railway.** Railway allows reverse proxies that serve your own Railway services; if your API runs elsewhere, ask Railway first. Free plan services sleep when idle. Optional: set the healthcheck path to `/healthz`. Railway runs that check from the host `healthcheck.railway.app`; the proxy does not filter by host, so there is nothing to allow.
+- **Cloud Run.** Cloud Run needs a billing account. To pass the secrets from Secret Manager instead of plain variables, map them to `SATSGATE_API_KEY` and `SATSGATE_ORIGIN_SECRET`. In the console, add the three variables in the container's Variables tab. With `gcloud`, a config has commas and line breaks, which `--update-env-vars` cannot carry, so use a file. This writes `env.yaml` (put your two values between the quotes); keep it private and out of git:
+  ```
+  { echo 'SATSGATE_PROXY_YAML: |'; sed 's/^/  /' satsgate-proxy.yaml
+    echo "SATSGATE_API_KEY: '<value from .env>'"; echo "SATSGATE_ORIGIN_SECRET: '<value from .env>'"; } > env.yaml
+  gcloud run deploy my-proxy --image ghcr.io/mike-io-hash/satsgate-proxy:0.20.1 --allow-unauthenticated --env-vars-file env.yaml
+  ```
+  To change one variable later, use `--update-env-vars`. `--set-env-vars` replaces the whole list.
+
+### Buyer IP on these platforms
+
+The proxy sees the platform's edge as the caller, so it does not know each buyer's IP. Payments and prices work the same. With the hosted Satsgate API, per-buyer limits are not applied for a proxy unless an operator trusts it, so nothing is lost here. Do not add the platform's edge to `server.trusted_proxies` unless you know its address and it is stable.
+
+## Known errors
+
+| You see | Why | Fix |
+|---|---|---|
+| Render: `no open ports detected` | The proxy listens on `127.0.0.1`, or on a port other than `PORT`. Happens with a proxy older than 0.20.1, or a custom start command. | Use image tag `0.20.1` or later and leave the start command empty. Check the startup log line `listen ...`: it must say `0.0.0.0:<PORT>`. |
+| Railway or Cloud Run: `502` | Same cause: the platform cannot reach the proxy. | Same fix. |
+| `satsgate-proxy: SATSGATE_PROXY_YAML is not valid YAML` | The text is cut off, or a line was joined or lost when you pasted it. | Paste the full text of `satsgate-proxy.yaml`, starting with its first line. If the platform's form joins lines, use the one-line form above. |
+| `satsgate-proxy: SATSGATE_PROXY_YAML must hold the content of satsgate-proxy.yaml, not a single value` | The variable holds base64, a file name or one word instead of the config. | Paste the text of `satsgate-proxy.yaml` itself. |
+| `satsgate-proxy: cannot read config /etc/satsgate/proxy.yaml` | `SATSGATE_PROXY_YAML` is empty or not set, and the image has no config file. | Set `SATSGATE_PROXY_YAML` on the service. |
+| `satsgate-proxy: PORT must be an integer from 1 to 65535` | `SATSGATE_PROXY_YAML` is set and `PORT` is not a port from 1 to 65535. (With a config file, `PORT` is ignored and this error does not appear.) | Remove your `PORT` variable and let the platform set it. |
+| Locally or in Docker Compose, the proxy moved to another port | `SATSGATE_PROXY_YAML` is set in a local `.env` or in the shell, so the proxy runs in platform mode and uses `PORT`. | Unset `SATSGATE_PROXY_YAML` there and use the config file. |
+| Cloud Run: variables disappeared after a deploy | `gcloud run deploy --set-env-vars` replaces the whole list. | Use `--update-env-vars`, or list all three variables again. |
+| Railway: deploy fails with `service unavailable` on the healthcheck | The healthcheck path is wrong, or the proxy is not listening on `PORT`. | Set the healthcheck path to `/healthz`, and check `listen ...` in the logs. |
+| Render free: the first buyer waits about a minute | The free plan spun the service down. | Use a paid compute plan. |
+| Every request is free, or returns the origin directly | The route in the YAML does not match the path, or the request goes straight to your API. | Check `routes` in the YAML, and close the direct path (step 5). |
+
 ## Platforms that do not fit the proxy
 
-The proxy needs a long-lived process. Vercel runs functions, and its fair-use rules list proxies as never fair use, so the proxy mode is not for Vercel. On any platform, read its terms before you deploy. Railway, for example, allows reverse proxies that serve your own Railway services; if your API runs elsewhere, ask Railway first. Alternatives that do not need a proxy:
+The proxy needs a long-lived process. Vercel runs functions, and its fair-use rules list proxies as never fair use, so the proxy mode is not for Vercel. On any platform, read its terms before you deploy. Alternatives that do not need a proxy:
 
 - `satsgate init --mode protect`: one line inside your own Python app (FastAPI, Starlette or an MCP server).
 - `satsgate init --mode gate`: buyers pay on the hosted gate and your app checks a receipt. Nothing to deploy on Satsgate's side.

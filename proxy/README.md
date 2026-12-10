@@ -4,7 +4,7 @@ Charge AI agents in Lightning and USDC on the same 402. Payments go straight to 
 
 A reverse proxy a merchant runs beside an existing HTTP API. The buyer hits the proxy. The proxy sells the request through [Satsgate](https://api.satsgate.org) and forwards only a paid request to the origin. The merchant does not write paywall code.
 
-The proxy is version **0.20.0**. It works with core 0.20.3 or later and with gate 0.15.2 or later. Default `mode: paywall` talks to the Satsgate core paywall (challenge, verify, status, charge, and x402 verify/settle). `mode: receipt` does not call core and does not use an API key. It checks `Satsgate-Receipt` with the site secret and forwards a successful check to the origin. The proxy does not sell prepaid balance and does not call the facilitator. Top up on the core with `POST /v1/topup/lightning` or `POST /v1/topup/usdc`. On api.satsgate.org a USDC top-up is Base mainnet USDC (a self-hosted core needs `SATSGATE_X402_CDP=1`; see [self-hosting](https://github.com/Mike-io-hash/satsgate/blob/main/docs/self-hosting.md)). The hosted gate is a separate program and only sells receipts. Buyer USDC on a proxied paywall route goes to the merchant's verified `payTo`. In receipt mode the buyer already paid the gate.
+The proxy is version **0.20.1**. It works with core 0.20.3 or later and with gate 0.15.2 or later. Default `mode: paywall` talks to the Satsgate core paywall (challenge, verify, status, charge, and x402 verify/settle). `mode: receipt` does not call core and does not use an API key. It checks `Satsgate-Receipt` with the site secret and forwards a successful check to the origin. The proxy does not sell prepaid balance and does not call the facilitator. Top up on the core with `POST /v1/topup/lightning` or `POST /v1/topup/usdc`. On api.satsgate.org a USDC top-up is Base mainnet USDC (a self-hosted core needs `SATSGATE_X402_CDP=1`; see [self-hosting](https://github.com/Mike-io-hash/satsgate/blob/main/docs/self-hosting.md)). The hosted gate is a separate program and only sells receipts. Buyer USDC on a proxied paywall route goes to the merchant's verified `payTo`. In receipt mode the buyer already paid the gate.
 
 ## Install
 
@@ -21,7 +21,7 @@ uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 or
 
 ```bash
-docker pull ghcr.io/mike-io-hash/satsgate-proxy:0.20.0
+docker pull ghcr.io/mike-io-hash/satsgate-proxy:0.20.1
 ```
 
 `satsgate init --docker` writes a compose file for that image. The minor tag is `ghcr.io/mike-io-hash/satsgate-proxy:0.20`.
@@ -71,11 +71,17 @@ Satsgate never custodies, receives, forwards, or refunds buyer funds. The USDC m
    uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
    ```
 
-   Buyers use the proxy's published port. `GET /healthz` is the proxy (`{"ok":true,"component":"satsgate-proxy","version":"0.20.0"}`). It is not forwarded.
+   Buyers use the proxy's published port. `GET /healthz` is the proxy (`{"ok":true,"component":"satsgate-proxy","version":"0.20.1"}`). It is not forwarded.
 
    Startup logs `key fp` and 12 hex characters. That is the start of SHA-256 of the API key. It is not a prefix of the key, and the key itself is not written to the log.
 
 The image listens as uid 65532.
+
+### Config from a variable (Render, Railway, Cloud Run)
+
+A platform with no file to mount can give the proxy its whole config in `SATSGATE_PROXY_YAML` (YAML, or JSON on one line). The variable wins over `--config` and `SATSGATE_PROXY_CONFIG`. It holds no secrets: the `sgr_` key and the origin secret stay in `SATSGATE_API_KEY` and `SATSGATE_ORIGIN_SECRET`.
+
+Only in this mode, `PORT` sets the port, and a loopback `server.host` (or `listen`) becomes `0.0.0.0`, so the platform's router can reach the proxy. A host that is not loopback is kept. A `PORT` that is not an integer from 1 to 65535 stops the proxy with `satsgate-proxy: PORT must be an integer from 1 to 65535`. With a config file, `PORT` is ignored. The startup log says `config from SATSGATE_PROXY_YAML` or `config from file`. Do not set `SATSGATE_PROXY_YAML` in a local `.env` or in Docker Compose. See [Deploy the proxy anywhere](https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md).
 
 ## Charge from inside a Python app
 
@@ -442,7 +448,7 @@ A retry of the same token takes another use when the bundle still has one. A `pe
 
 ## Contributors' note
 
-From a checkout: `pip install -e proxy`. Build the image from the repo root with `docker build -f proxy/Dockerfile -t satsgate-proxy:0.20.0 .`, or `docker compose -f proxy/docker-compose.yml up --build`.
+From a checkout: `pip install -e proxy`. Build the image from the repo root with `docker build -f proxy/Dockerfile -t satsgate-proxy:0.20.1 .`, or `docker compose -f proxy/docker-compose.yml up --build`.
 
 ## Mainnet check with a small payment
 

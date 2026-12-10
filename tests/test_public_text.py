@@ -727,6 +727,20 @@ def test_deploy_guides_are_linked_from_the_readmes() -> None:
     assert "On Fly.io, see [deploy-fly.md](deploy-fly.md)." in anywhere
 
 
+def test_deploy_anywhere_covers_render_railway_and_cloud_run() -> None:
+    anywhere = (ROOT / "docs" / "deploy-anywhere.md").read_text(encoding="utf-8")
+    for phrase in (
+        "SATSGATE_PROXY_YAML",
+        "/healthz",
+        "ghcr.io/mike-io-hash/satsgate-proxy:0.20.1",
+        "--update-env-vars",
+        "healthcheck.railway.app",
+    ):
+        assert phrase in anywhere
+    assert "docs/deploy-anywhere.md" in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "[deploy-anywhere.md](deploy-anywhere.md)" in (ROOT / "docs" / "deploy-fly.md").read_text(encoding="utf-8")
+
+
 def test_t_dm_3_3_anchors_and_relative_links() -> None:
     assert "hosted-gate-x402" in github_slugs((ROOT / "README.md").read_text(encoding="utf-8"))
     assert "rotate-the-account-key" in github_slugs((ROOT / "CUSTOMER_QUICKSTART.md").read_text(encoding="utf-8"))
