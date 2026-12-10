@@ -13,7 +13,14 @@ import uvicorn
 from satsgate_proxy import __version__
 from satsgate_proxy.app import build_app
 from satsgate_proxy.client_ip import CLIENT_IP_LINES
-from satsgate_proxy.config import ConfigError, key_fingerprint, load_settings
+from satsgate_proxy.config import (
+    PLATFORM_YAML_ENV,
+    ConfigError,
+    apply_platform_port,
+    key_fingerprint,
+    load_settings,
+    settings_from_yaml_text,
+)
 from satsgate_proxy.core_client import fix_command, seller_line
 
 
@@ -79,13 +86,27 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="satsgate-proxy")
     parser.add_argument(
         "--config",
-        default=os.environ.get("SATSGATE_PROXY_CONFIG", "satsgate-proxy.yaml"),
-        help="Path to the YAML config. Defaults to SATSGATE_PROXY_CONFIG or ./satsgate-proxy.yaml.",
+        default=None,
+        help=(
+            "Path to the YAML config. Defaults to SATSGATE_PROXY_CONFIG or ./satsgate-proxy.yaml. "
+            "Ignored when SATSGATE_PROXY_YAML is set."
+        ),
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    platform_yaml = os.environ.get(PLATFORM_YAML_ENV, "")
+    platform_mode = bool(platform_yaml.strip())
     try:
-        settings = load_settings(args.config)
+        if platform_mode:
+            settings = settings_from_yaml_text(platform_yaml, source=PLATFORM_YAML_ENV)
+            settings = apply_platform_port(settings, os.environ.get("PORT"))
+        else:
+            config_path = (
+                args.config
+                if args.config is not None
+                else os.environ.get("SATSGATE_PROXY_CONFIG", "satsgate-proxy.yaml")
+            )
+            settings = load_settings(config_path)
     except ConfigError as exc:
         print(f"satsgate-proxy: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
@@ -102,6 +123,9 @@ def main(argv: list[str] | None = None) -> None:
         len(settings.routes),
         names,
     )
+    log.info("config from %s", PLATFORM_YAML_ENV if platform_mode else "file")
+    if platform_mode and args.config is not None:
+        log.warning("%s is set, so --config %s is ignored.", PLATFORM_YAML_ENV, args.config)
     log.info("%s", CLIENT_IP_LINES[settings.client_ip_source])
     threading.Thread(target=lambda: log_self_check(log, self_check(settings)), daemon=True).start()
     uvicorn.run(build_app(settings), host=settings.host, port=settings.port, log_level="info")
