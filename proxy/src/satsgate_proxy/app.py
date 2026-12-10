@@ -244,6 +244,8 @@ def _price_notice(challenge, reason: str | None, route: PayRoute, notice: _Notic
     if document is not None:
         parts.append(_IN_BAND_X402_HINT)
     structured["hint"] = " ".join(parts)
+    if challenge.powered_by is not None:
+        structured["powered_by"] = challenge.powered_by
     return _in_band_envelope(structured, notice)
 
 
@@ -279,6 +281,8 @@ def _challenge_response(
         if "x402_mode" in challenge.x402:
             body["x402_mode"] = challenge.x402["x402_mode"]
         headers["PAYMENT-REQUIRED"] = challenge.payment_required
+    if challenge.powered_by is not None:
+        body["powered_by"] = challenge.powered_by
     if notice is None:
         return JSONResponse(body, status_code=402, headers=headers)
     return _price_notice(challenge, reason, route, notice)

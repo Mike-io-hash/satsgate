@@ -1,0 +1,25 @@
+{
+  "body": "{\"ok\":false,\"error\":\"payment_required\",\"amount_sats\":100,\"payment_hash\":\"0000000000000000000000000000000000000000000000000000000000000001\",\"invoice\":\"lnbc1testinvoice\",\"invoice_expires_at\":1893456000,\"macaroon\":\"bWFjYXJvb24\",\"resource\":\"route:article\",\"max_uses\":1,\"access_seconds\":null,\"hint\":\"Pay the invoice, then retry with Authorization: L402 <macaroon>:<preimage>. If the wallet does not return a preimage, retry with Authorization: L402 <macaroon> and this proxy will poll until the invoice settles.\"}",
+  "headers": {
+    "cache-control": "no-store",
+    "payment-required": null,
+    "www-authenticate": "L402 macaroon=\"bWFjYXJvb24\", invoice=\"lnbc1testinvoice\""
+  },
+  "request_body": {
+    "amount_sats": 100,
+    "max_uses": 1,
+    "memo": "Read an article",
+    "resource": "route:article"
+  },
+  "request_headers": {
+    "accept": "application/json",
+    "accept-encoding": "gzip, deflate",
+    "connection": "keep-alive",
+    "content-length": "84",
+    "content-type": "application/json",
+    "host": "core.test",
+    "user-agent": "python-httpx/0.29.0",
+    "x-api-key": "sgr_testkeyvalue"
+  },
+  "status": 402
+}

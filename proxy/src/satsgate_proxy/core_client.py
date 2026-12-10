@@ -196,6 +196,7 @@ class Challenge:
     resource: str
     payment_required: str = ""
     x402: dict | None = None
+    powered_by: dict | None = None
 
     @property
     def offers_x402(self) -> bool:
@@ -255,6 +256,28 @@ def _auth_headers(settings: Settings, buyer_ip: str | None, authorization: str |
     if authorization:
         headers["Authorization"] = authorization
     return headers
+
+
+def _challenge_headers(settings: Settings, buyer_ip: str | None) -> dict[str, str]:
+    """Auth headers for POST /v1/paywall/challenge, plus the Powered by request when it is on."""
+    headers = _auth_headers(settings, buyer_ip)
+    if settings.powered_by:
+        headers["X-Satsgate-Powered-By"] = "1"
+    return headers
+
+
+def _powered_by_block(value: object) -> dict | None:
+    """The seller link from the core. A missing or odd block is ignored."""
+    if not isinstance(value, dict):
+        return None
+    name = value.get("name")
+    url = value.get("url")
+    install = value.get("install")
+    if name != "Satsgate" or not isinstance(url, str) or not url.startswith("https://"):
+        return None
+    if not isinstance(install, str) or not install or any(char in install for char in "\r\n") or len(install) > 200:
+        return None
+    return {"name": name, "url": url, "install": install}
 
 
 # The core refused the address of this server (seller side). The buyer gets the
@@ -384,7 +407,7 @@ async def create_challenge(
     request = client.build_request(
         "POST",
         f"{settings.core_base_url}/v1/paywall/challenge",
-        headers=_auth_headers(settings, buyer_ip),
+        headers=_challenge_headers(settings, buyer_ip),
         json=payload,
     )
     try:
@@ -401,7 +424,7 @@ async def create_challenge(
             request = client.build_request(
                 "POST",
                 f"{settings.core_base_url}/v1/paywall/challenge",
-                headers=_auth_headers(settings, buyer_ip),
+                headers=_challenge_headers(settings, buyer_ip),
                 json=payload,
             )
             response = await _send(client, request, settings.core_timeout)
@@ -510,6 +533,7 @@ async def create_challenge(
             resource=route.resource,
             payment_required=payment_required,
             x402=x402_body,
+            powered_by=_powered_by_block(body.get("powered_by")) if settings.powered_by else None,
         ),
     )
 
