@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -60,6 +61,7 @@ class Answers:
 
 class Core:
     def __init__(self, tmp_path: Path, terms_env: dict[str, str] | None = None) -> None:
+        self._saved_env = os.environ.copy()
         self.module = _load_app(tmp_path, SATSGATE_FREE_QUOTA="500", **(terms_env or {}))
         self.http = TestClient(self.module.app)
         self.http.__enter__()
@@ -67,6 +69,8 @@ class Core:
 
     def close(self) -> None:
         self.http.__exit__(None, None, None)
+        os.environ.clear()
+        os.environ.update(self._saved_env)
 
     def preimage(self, payment_hash: str) -> str:
         return str(self.http.get(f"/dev/mock/pay/{payment_hash}").json()["preimage"])
