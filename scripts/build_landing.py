@@ -115,12 +115,23 @@ def write_dest(dest: Path, files: dict[str, str]) -> None:
         (dest / name).write_text(content, encoding="utf-8")
 
 
+_IMAGE_HINT = (
+    'build_landing.py needs the core\'s Python packages. Run it inside the core image: '
+    'docker compose run --rm --no-deps --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo satsgate '
+    "python scripts/build_landing.py"
+)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build the public landing page.")
     parser.add_argument("--check", action="store_true", help="Exit non-zero if dist is missing or stale. Do not write.")
     parser.add_argument("--dest", type=Path, default=DEST)
     args = parser.parse_args(argv)
-    files = build_files()
+    try:
+        files = build_files()
+    except ModuleNotFoundError:
+        print(_IMAGE_HINT, file=sys.stderr)
+        return 2
     if args.check:
         return check_dest(args.dest, files)
     write_dest(args.dest, files)
