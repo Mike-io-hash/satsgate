@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-10
 
+`satsgate-proxy` 0.20.1. `satsgate` 0.10.1, `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate-proxy` only (PyPI, then the GHCR image, as in `docs/publishing.md`). `satsgate` 0.10.1 picks up 0.20.1 through its `satsgate-proxy>=0.20.0,<0.21` pin and writes the `0.20.1` image tag into `fly.toml` and the compose file.
+
+### Added
+- `satsgate-proxy` 0.20.1: when `SATSGATE_PROXY_YAML` is set, the proxy reads its config from that variable (YAML, or JSON) instead of a file, and listens on `0.0.0.0` at `PORT` when the platform sets `PORT`. It is for platforms with no file to mount (Render, Railway, Cloud Run). The variable wins over `--config`. With a config file nothing changes, and `PORT` is ignored. An invalid `PORT` stops the proxy with exit code 2. The startup log says `config from SATSGATE_PROXY_YAML` or `config from file`.
+- `docs/deploy-anywhere.md`: Render, Railway and Cloud Run with the public image, three variables and no start command, with the known errors and their fixes.
+
+Upgrade with `pip install -U satsgate-proxy`, or pull `ghcr.io/mike-io-hash/satsgate-proxy:0.20.1`.
+
+## [Package release] - 2026-12-10
+
 `satsgate` 0.10.1. `satsgate-proxy` 0.20.0, `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate` only.
 
 ### Changed

@@ -34,7 +34,7 @@ def _check_tag():
 def test_rl_1_1_release_tags_match_the_tree() -> None:
     check_tag = _check_tag()
     expected = {
-        "proxy-v0.20.0": ("satsgate-proxy", "0.20.0"),
+        "proxy-v0.20.1": ("satsgate-proxy", "0.20.1"),
         "mcp-v0.15.0": ("satsgate-mcp", "0.15.0"),
         "satsgate-v0.10.1": ("satsgate", "0.10.1"),
         "sdk-v0.11.1": ("satsgate-sdk", "0.11.1"),
@@ -66,6 +66,9 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
     assert heading == "## [Package release] - 2026-12-10"
+    proxy_patch, after = after.split("## [Package release] - 2026-12-10\n", 1)
+    assert "`satsgate-proxy` 0.20.1" in proxy_patch and "`satsgate` 0.10.1" in proxy_patch
+    assert "SATSGATE_PROXY_YAML" in proxy_patch and "## [" not in proxy_patch
     account_patch, after = after.split("## [Package release] - 2026-12-09\n", 1)
     assert "`satsgate` 0.10.1" in account_patch and "`satsgate-proxy` 0.20.0" in account_patch
     assert "## [" not in account_patch
