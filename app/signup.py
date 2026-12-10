@@ -155,6 +155,10 @@ def create_account(db_path: str, *, ip: str | None, now: int | None = None) -> t
             )
             consume_signup(conn, ip=ip, now=now)
             api_key, client_id = _insert_client(conn, now)
+            if config.REFERRALS:
+                from . import referrals
+
+                referrals.ensure_code(conn, client_id, now)
         except SignupLimited:
             conn.execute("ROLLBACK")
             raise

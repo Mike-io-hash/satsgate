@@ -65,7 +65,11 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [Package release] - 2026-12-10"
+    assert heading == "## [0.21.0] - 2026-12-10"
+    core, after = after.split("## [Terms] - 2026-12-10\n", 1)
+    assert "Referral program" in core and "powered_by" in core and "## [" not in core
+    terms_note, after = after.split("## [Package release] - 2026-12-10\n", 1)
+    assert "2026-12-05" in terms_note and "## [" not in terms_note
     proxy_patch, after = after.split("## [Package release] - 2026-12-10\n", 1)
     assert "`satsgate-proxy` 0.20.1" in proxy_patch and "`satsgate` 0.10.1" in proxy_patch
     assert "SATSGATE_PROXY_YAML" in proxy_patch and "## [" not in proxy_patch

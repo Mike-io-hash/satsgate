@@ -116,8 +116,8 @@ def test_t_b_4_4_versions_match() -> None:
     assert mcp_project["project"]["version"] == "0.15.0"
     assert '__version__ = "0.15.0"' in mcp_init
 
-    assert 'APP_VERSION = "0.20.12"' in _text(ROOT / "app" / "config.py")
-    assert '__version__ = "0.15.5"' in _text(ROOT / "gate" / "src" / "satsgate_gate" / "__init__.py")
+    assert 'APP_VERSION = "0.21.0"' in _text(ROOT / "app" / "config.py")
+    assert '__version__ = "0.15.6"' in _text(ROOT / "gate" / "src" / "satsgate_gate" / "__init__.py")
 
 
 def test_t_b_4_5_headline_stays_and_readmes_drop_pack_urls() -> None:

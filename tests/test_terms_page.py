@@ -51,7 +51,7 @@ NO_DUTY = (
     "Satsgate has no duty to monitor vendor content or activity. "
     "It may disable a site or account used for illegal or sanctioned activity."
 )
-CURRENT_DATE = "2026-12-05"
+CURRENT_DATE = "2026-12-10"
 ARCHIVE_DATE = "2026-11-13"
 CONTACT = "satsgateapp@proton.me"
 _OLD_UNIT = "mili" + "satoshis"

@@ -103,12 +103,22 @@ async def _lifespan(_app: FastAPI):
             target=webhook_send.loop, args=(webhook_stop,), name="satsgate-webhook", daemon=True
         )
         webhook_thread.start()
+    from . import referrals
+
+    referral_stop = threading.Event()
+    referral_thread = None
+    if referrals.should_run():
+        referral_thread = threading.Thread(
+            target=referrals.loop, args=(referral_stop,), name="satsgate-referrals", daemon=True
+        )
+        referral_thread.start()
     try:
         yield
     finally:
         stop.set()
         email_stop.set()
         webhook_stop.set()
+        referral_stop.set()
         email_send.wake.set()
         webhook_send.wake.set()
         if thread is not None:
@@ -117,6 +127,8 @@ async def _lifespan(_app: FastAPI):
             email_thread.join(timeout=1)
         if webhook_thread is not None:
             webhook_thread.join(timeout=1)
+        if referral_thread is not None:
+            referral_thread.join(timeout=1)
         ssrf.close()
 
 
@@ -431,7 +443,7 @@ def well_known_satsgate(request: Request) -> dict:
 
     base_url = str(request.base_url).rstrip("/")
 
-    return {
+    payload = {
         "schema": "satsgate.manifest.v1",
         "name": "satsgate",
         "version": app.version,
@@ -519,6 +531,9 @@ def well_known_satsgate(request: Request) -> dict:
         "terms_version": config.TERMS_VERSION or None,
         "delivery": "receipt",
     }
+    if config.REFERRALS:
+        payload["api"]["endpoints"]["client_referral"] = {"method": "GET", "path": "/v1/client/referral"}
+    return payload
 
 
 @app.head("/.well-known/satsgate.json", include_in_schema=False)
@@ -597,6 +612,22 @@ def v1_plans() -> dict:
 
     body = plans_document()
     body["terms_url"] = config.TERMS_URL or None
+    if config.REFERRALS:
+        from .referrals import (
+            MAX_PER_YEAR,
+            REFERRAL_TERMS_VERSION,
+            REWARD_MAX_SATS,
+            WINDOW_DAYS,
+        )
+
+        body["referral_program"] = {
+            "reward": "equal to the first paid top-up",
+            "reward_max_sats": REWARD_MAX_SATS,
+            "window_days": WINDOW_DAYS,
+            "max_rewards_per_365_days": MAX_PER_YEAR,
+            "terms_version": REFERRAL_TERMS_VERSION,
+            "terms_url": "https://satsgate.org/terms#referral-program",
+        }
     return body
 
 
@@ -605,7 +636,14 @@ def v1_balance(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
     client = _reader_client(x_api_key)
     if isinstance(client, JSONResponse):
         return client
-    return {"ok": True, "client_id": client.id, **_balance_fields(client)}
+    body = {"ok": True, "client_id": client.id, **_balance_fields(client)}
+    if config.REFERRALS:
+        from . import referrals
+
+        extra = referrals.summary(client.id)
+        if extra is not None:
+            body["referral"] = extra
+    return body
 
 
 @app.get("/v1/client")
@@ -616,7 +654,7 @@ def v1_client(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
 
     evm = db_x402.get_evm_payee(config.DB_PATH, client_id=client.id)
     alerts = db_alert_email.describe(config.DB_PATH, client_id=client.id)
-    return {
+    body = {
         "ok": True,
         "client_id": client.id,
         **_balance_fields(client),
@@ -634,6 +672,13 @@ def v1_client(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
         "terms_url": config.TERMS_URL or None,
         **terms_mod.standing(client.id),
     }
+    if config.REFERRALS:
+        from . import referrals
+
+        extra = referrals.summary(client.id)
+        if extra is not None:
+            body["referral"] = extra
+    return body
 
 
 class TermsAcceptIn(BaseModel):
@@ -652,6 +697,42 @@ def v1_client_terms(body: TermsAcceptIn, x_api_key: str | None = Header(default=
     except terms_mod.TermsError:
         return terms_mod.mismatch_response()
     return {"ok": True, "client_id": client.id, "terms_url": config.TERMS_URL or None, **terms_mod.standing(client.id)}
+
+
+class ReferralPutIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    code: str = ""
+
+
+@app.get("/v1/client/referral")
+def v1_client_referral_get(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
+    """This account's referral code, and the accounts that used it. Account key only."""
+    client = _account_client(x_api_key)
+    if isinstance(client, JSONResponse):
+        return client
+    from . import referrals
+
+    if not config.REFERRALS:
+        result = referrals.attach_put(client.id, None)
+        status = int(result.pop("status"))
+        return JSONResponse(status_code=status, content=result)
+    return referrals.detail(client.id)
+
+
+@app.put("/v1/client/referral")
+def v1_client_referral_put(
+    body: ReferralPutIn,
+    x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
+):
+    """Add one referral code before the first paid top-up. Account key only."""
+    client = _account_client(x_api_key)
+    if isinstance(client, JSONResponse):
+        return client
+    from . import referrals
+
+    result = referrals.attach_put(client.id, body.code)
+    status = int(result.pop("status"))
+    return JSONResponse(status_code=status, content=result)
 
 
 @app.get("/v1/ledger")
@@ -1044,7 +1125,7 @@ async def v1_connect_evm_verify(
         return parsed
     address, signature = parsed
     accept_terms = await _read_accept_terms(request)
-    if accept_terms is not None and accept_terms != config.TERMS_VERSION:
+    if accept_terms is not None and not terms_mod.acceptable_submission(accept_terms, int(session["client_id"])):
         return terms_mod.mismatch_response()
 
     def _verify():
@@ -1564,7 +1645,7 @@ def _activation(site: dict, client_id: int) -> dict:
                     ),
                 }
             )
-        if site.get("terms_version") != config.TERMS_VERSION:
+        if not terms_mod.site_terms_ok(site.get("terms_version")):
             reasons.append(
                 {
                     "code": "terms_not_accepted",
@@ -1638,11 +1719,11 @@ def v1_sites_create(
     if db.client_is_suspended(config.DB_PATH, client_id=auth.client.id):
         return JSONResponse(status_code=403, content={"ok": False, "error": "account_suspended"})
     site_terms = body.accept_terms
-    if config.TERMS_VERSION and body.accept_terms != config.TERMS_VERSION:
+    if config.TERMS_VERSION and not terms_mod.acceptable_submission(body.accept_terms, auth.client.id):
         # One acceptance covers the account and its sites: no second ask when the account already accepted.
         if body.accept_terms is not None or terms_mod.accepted_at(auth.client.id) is None:
             return _terms_not_accepted()
-        site_terms = config.TERMS_VERSION
+        site_terms = terms_mod.accepted_version(auth.client.id)
     try:
         created = db_sites.create_site(
             config.DB_PATH,
@@ -1657,7 +1738,7 @@ def v1_sites_create(
         )
     except (ValueError, db_sites.OriginError) as exc:
         return _sites_error(exc)
-    if config.TERMS_VERSION and body.accept_terms == config.TERMS_VERSION:
+    if config.TERMS_VERSION and terms_mod.acceptable_submission(body.accept_terms, auth.client.id):
         terms_mod.record(auth.client.id, body.accept_terms, via="site")
     secret = created.pop("origin_secret")
     if config.SITES_AUTO_APPROVE:
@@ -1731,7 +1812,7 @@ def v1_sites_update(
         return _sites_error(exc, slug=slug)
     if updated is None:
         return _site_not_found(slug)
-    if "accept_terms" in fields and config.TERMS_VERSION and body.accept_terms == config.TERMS_VERSION:
+    if "accept_terms" in fields and terms_mod.acceptable_submission(body.accept_terms, auth.client.id):
         terms_mod.record(auth.client.id, body.accept_terms, via="site")
     return {"ok": True, "site": _owner_view(updated, auth.client.id)}
 
@@ -2147,6 +2228,10 @@ def _claim_topup(
         payment_hash=payment_hash,
         client_id=credit_client_id,
     )
+    if res.get("client_id") is not None:
+        from . import referrals
+
+        referrals.on_paid_topup(int(res["client_id"]), payment_hash, 0)
     return _topup_success_body(plan=plan, payment_hash=payment_hash, res=res)
 
 
@@ -2198,9 +2283,10 @@ def v1_topup_status(
 
 
 class SignupIn(BaseModel):
-    """Empty object only. Personal data is refused."""
+    """Empty object, plus an optional referral code of any JSON type. Other fields are refused."""
 
     model_config = {"extra": "forbid"}
+    referral_code: Any = None
 
 
 @app.post("/v1/accounts")
@@ -2210,7 +2296,6 @@ def v1_accounts(
     body: SignupIn | None = Body(default=None),
 ):
     """Open an account. The sg_ key is returned once. No invoice and no personal data."""
-    del body
     from .signup import SignupLimited, create_account
 
     if x_api_key:
@@ -2239,16 +2324,18 @@ def v1_accounts(
         )
     client = db.get_client_by_id(config.DB_PATH, client_id)
     assert client is not None
-    return JSONResponse(
-        status_code=201,
-        content={
-            "ok": True,
-            "api_key": api_key,
-            "client_id": client_id,
-            **_balance_fields(client),
-            "terms_url": config.TERMS_URL or None,
-        },
-    )
+    content = {
+        "ok": True,
+        "api_key": api_key,
+        "client_id": client_id,
+        **_balance_fields(client),
+        "terms_url": config.TERMS_URL or None,
+    }
+    if body is not None and "referral_code" in body.model_fields_set:
+        from . import referrals
+
+        content["referral"] = referrals.attach_signup(client_id, body.referral_code)
+    return JSONResponse(status_code=201, content=content)
 
 
 class UsdcTopupIn(BaseModel):
@@ -2811,12 +2898,35 @@ def _buyer_hash_for(request: Request, header: str | None) -> str | None:
     return hash_buyer_ip(buyer_ip, secret=config.MACAROON_SECRET)
 
 
+def _powered_by_value(client: db.Client, asked: bool) -> dict | None:
+    if not asked:
+        return None
+    from . import referrals
+
+    return referrals.powered_by_block(
+        client.id,
+        suspended=client.suspended_at is not None,
+        flagged=client.payee_flagged_at is not None,
+    )
+
+
+def _with_powered_by(body: dict, client: db.Client, asked: bool) -> dict:
+    block = _powered_by_value(client, asked)
+    if block is None:
+        return body
+    out = dict(body)
+    out.pop("powered_by", None)
+    out["powered_by"] = block
+    return out
+
+
 def _attach_x402_quote(
     lightning_body: dict,
     body: PaywallChallengeIn,
     request: Request,
     auth: db_keys.Principal,
     buyer_header: str | None,
+    powered_by: dict | None = None,
 ) -> JSONResponse | dict:
     """Keep the Lightning challenge and attach the locked USDC quote when a rate exists."""
     from . import x402_service
@@ -2859,6 +2969,10 @@ def _attach_x402_quote(
         max_uses=body.max_uses,
         access_seconds=body.access_seconds,
     )
+    if powered_by is not None:
+        merged = dict(merged)
+        merged.pop("powered_by", None)
+        merged["powered_by"] = powered_by
     response = JSONResponse(content=merged, headers={"Cache-Control": "no-store"})
     if merged.get("payment_required"):
         response.headers["PAYMENT-REQUIRED"] = str(merged["payment_required"])
@@ -2930,9 +3044,12 @@ def v1_paywall_challenge(
                 headers={"Cache-Control": "no-store"},
             )
     issued = _issue_paywall_challenge(body, request, auth, x_satsgate_buyer_ip)
+    asked = request.headers.get("x-satsgate-powered-by") == "1"
     if isinstance(issued, JSONResponse) or not body.x402:
+        if isinstance(issued, dict):
+            issued = _with_powered_by(issued, auth.client, asked)
         return issued
-    return _attach_x402_quote(issued, body, request, auth, x_satsgate_buyer_ip)
+    return _attach_x402_quote(issued, body, request, auth, x_satsgate_buyer_ip, powered_by=_powered_by_value(auth.client, asked))
 
 
 def _topup_paused_response() -> JSONResponse:

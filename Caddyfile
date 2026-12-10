@@ -31,6 +31,19 @@
 	}
 }
 
+# The landing is one path, so its stylesheet is inline. style-src allows that
+# and nothing else. Every other header matches the terms page.
+(satsgate_landing_headers) {
+	header {
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Strict-Transport-Security "max-age=31536000"
+		Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
+	}
+}
+
 {$SATSGATE_HOSTNAME} {
 	encode zstd gzip
 
@@ -164,6 +177,25 @@ gate.satsgate.org {
 			header @current Cache-Control "no-store"
 			root * /srv/terms
 			try_files {path} {path}/index.html
+			file_server
+		}
+	}
+
+	# Only the exact path /. Every other path keeps the redirect below.
+	# A ref query that is not one code serves the generic file, not the template.
+	handle / {
+		import satsgate_landing_headers
+		header Content-Type "text/html; charset=utf-8"
+		header Cache-Control "no-store"
+		root * /srv/landing
+		@ref expression {query.ref}.matches('^ref-[0-9A-HJKMNP-TV-Z]{6}$') && {http.request.uri.query}.matches('^ref=ref-[0-9A-HJKMNP-TV-Z]{6}$')
+		handle @ref {
+			templates
+			rewrite * /ref.html
+			file_server
+		}
+		handle {
+			rewrite * /index.html
 			file_server
 		}
 	}

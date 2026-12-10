@@ -23,7 +23,7 @@ import secrets
 import time
 from dataclasses import dataclass
 
-from .db import Client, _connect, hash_api_key
+from .db import Client, _client_from_row, _connect, hash_api_key
 
 # Account keys are "sg_" + token. Restricted keys are "sgr_" + token.
 # "sgr_" does not start with "sg_", so the two prefixes do not overlap.
@@ -113,12 +113,7 @@ def _public_key(row) -> dict:
 
 def _principal_from_restricted(row) -> Principal:
     return Principal(
-        client=Client(
-            id=int(row["client_id"]),
-            credits=int(row["credits"]),
-            payee_lightning_address=row["payee_lightning_address"],
-            balance_msat=int(row["balance_msat"] or 0),
-        ),
+        client=_client_from_row(row, id_key="client_id"),
         api_key_id=int(row["id"]),
         scope=str(row["scope"]),
         resource_prefix=row["resource_prefix"],
@@ -131,7 +126,7 @@ def _lookup_restricted(conn, key_hash: str):
         """
         SELECT
           k.id, k.client_id, k.label, k.scope, k.resource_prefix, k.revoked_at, k.last_used_at,
-          c.credits, c.balance_msat, c.payee_lightning_address
+          c.credits, c.balance_msat, c.payee_lightning_address, c.suspended_at, c.payee_flagged_at
         FROM api_keys k
         JOIN clients c ON c.id = k.client_id
         WHERE k.key_hash = ?
@@ -188,18 +183,16 @@ def authenticate(db_path: str, api_key: str) -> Principal:
     with _connect(db_path) as conn:
         if kind == "account":
             row = conn.execute(
-                "SELECT id, credits, balance_msat, payee_lightning_address FROM clients WHERE api_key_hash = ?",
+                """
+                SELECT id, credits, balance_msat, payee_lightning_address, suspended_at, payee_flagged_at
+                FROM clients WHERE api_key_hash = ?
+                """,
                 (key_hash,),
             ).fetchone()
             if not row:
                 raise AuthError("invalid_api_key")
             return Principal(
-                client=Client(
-                    id=int(row["id"]),
-                    credits=int(row["credits"]),
-                    payee_lightning_address=row["payee_lightning_address"],
-                    balance_msat=int(row["balance_msat"] or 0),
-                ),
+                client=_client_from_row(row),
                 api_key_id=None,
                 scope=SCOPE_ACCOUNT,
                 resource_prefix=None,

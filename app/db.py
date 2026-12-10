@@ -14,6 +14,8 @@ class Client:
     credits: int
     payee_lightning_address: str | None = None
     balance_msat: int = 0
+    suspended_at: int | None = None
+    payee_flagged_at: int | None = None
 
 
 def _connect(db_path: str) -> sqlite3.Connection:
@@ -748,6 +750,56 @@ def _migrate_pricing(conn: sqlite3.Connection) -> None:
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_terms_acceptances_client_version "
         "ON terms_acceptances(client_id, terms_version)"
     )
+    _migrate_referrals(conn)
+
+
+def _migrate_referrals(conn: sqlite3.Connection) -> None:
+    """Referral codes and one referrer per account. Additive. Safe to run twice."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS referral_codes (
+          client_id INTEGER PRIMARY KEY,
+          code TEXT NOT NULL UNIQUE,
+          created_at INTEGER NOT NULL,
+          FOREIGN KEY(client_id) REFERENCES clients(id)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS referrals (
+          referred_client_id INTEGER PRIMARY KEY,
+          referrer_client_id INTEGER NOT NULL,
+          attached_at INTEGER NOT NULL,
+          attached_via TEXT NOT NULL,
+          first_topup_ref TEXT,
+          first_topup_at INTEGER,
+          principal_sats INTEGER,
+          reward_msat INTEGER,
+          referred_status TEXT,
+          referred_reason TEXT,
+          referrer_status TEXT,
+          referrer_reason TEXT,
+          referrer_due_until INTEGER,
+          updated_at INTEGER NOT NULL,
+          FOREIGN KEY(referred_client_id) REFERENCES clients(id),
+          FOREIGN KEY(referrer_client_id) REFERENCES clients(id)
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_client_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_referrals_referrer_status "
+        "ON referrals(referrer_status, first_topup_at)"
+    )
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS ledger_referral_credit_once
+        ON ledger(reason, ref) WHERE reason = 'referral_credit'
+        """
+    )
 
 
 def hash_api_key(api_key: str) -> str:
@@ -778,20 +830,32 @@ def create_client(db_path: str) -> tuple[str, Client]:
     return api_key, Client(id=client_id, credits=0, payee_lightning_address=None)
 
 
+def _client_from_row(row: sqlite3.Row, *, id_key: str = "id") -> Client:
+    keys = row.keys()
+    suspended = row["suspended_at"] if "suspended_at" in keys else None
+    flagged = row["payee_flagged_at"] if "payee_flagged_at" in keys else None
+    return Client(
+        id=int(row[id_key]),
+        credits=int(row["credits"]),
+        payee_lightning_address=row["payee_lightning_address"],
+        balance_msat=int(row["balance_msat"] or 0),
+        suspended_at=None if suspended is None else int(suspended),
+        payee_flagged_at=None if flagged is None else int(flagged),
+    )
+
+
 def get_client_by_id(db_path: str, client_id: int) -> Client | None:
     with _connect(db_path) as conn:
         row = conn.execute(
-            "SELECT id, credits, balance_msat, payee_lightning_address FROM clients WHERE id = ?",
+            """
+            SELECT id, credits, balance_msat, payee_lightning_address, suspended_at, payee_flagged_at
+            FROM clients WHERE id = ?
+            """,
             (int(client_id),),
         ).fetchone()
         if not row:
             return None
-        return Client(
-            id=int(row["id"]),
-            credits=int(row["credits"]),
-            payee_lightning_address=row["payee_lightning_address"],
-            balance_msat=int(row["balance_msat"] or 0),
-        )
+        return _client_from_row(row)
 
 
 def get_client_by_api_key(db_path: str, api_key: str) -> Client | None:
@@ -800,17 +864,15 @@ def get_client_by_api_key(db_path: str, api_key: str) -> Client | None:
     h = hash_api_key(api_key)
     with _connect(db_path) as conn:
         row = conn.execute(
-            "SELECT id, credits, balance_msat, payee_lightning_address FROM clients WHERE api_key_hash = ?",
+            """
+            SELECT id, credits, balance_msat, payee_lightning_address, suspended_at, payee_flagged_at
+            FROM clients WHERE api_key_hash = ?
+            """,
             (h,),
         ).fetchone()
         if not row:
             return None
-        return Client(
-            id=int(row["id"]),
-            credits=int(row["credits"]),
-            payee_lightning_address=row["payee_lightning_address"],
-            balance_msat=int(row["balance_msat"] or 0),
-        )
+        return _client_from_row(row)
 
 
 def add_topup(

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-10
+
+### Added
+- Referral program: every account has a referral code. An account created on or after 2026-12-10 can add one with `referral_code` at signup or `PUT /v1/client/referral`. On its first paid top-up, both accounts get prepaid service credit (up to 10,000 sats each). `GET /v1/client/referral`, a `referral` block in `GET /v1/client` and `GET /v1/balance`, `referral_program` in `GET /v1/plans`, and the `referral.rewarded` webhook. Off unless `SATSGATE_REFERRALS=1`.
+- `powered_by` in the 402 when the hosted gate or a proxy asks for it with `X-Satsgate-Powered-By: 1`. Challenges without the header are unchanged.
+- `SATSGATE_TERMS_MIN_VERSION`: accounts that accepted that version or a later one keep charging when the terms version changes.
+- Hosted gate 0.15.6: shows `powered_by` in its 402.
+- Landing page at `https://satsgate.org/`.
+
+## [Terms] - 2026-12-10
+- New version 2026-12-10: Referral program section; accounts that accepted 2026-12-05 may keep using the service under that version.
+
 ## [Package release] - 2026-12-10
 
 `satsgate-proxy` 0.20.1. `satsgate` 0.10.1, `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate-proxy` only (PyPI, then the GHCR image, as in `docs/publishing.md`). `satsgate` 0.10.1 picks up 0.20.1 through its `satsgate-proxy>=0.20.0,<0.21` pin and writes the `0.20.1` image tag into `fly.toml` and the compose file.

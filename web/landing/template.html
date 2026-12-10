@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Satsgate</title>
+<style>
+html { color-scheme: light dark; }
+body {
+  margin: 0;
+  background: #fbfbf9;
+  color: #1c1917;
+  font-family: system-ui, sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.55;
+}
+main { max-width: 40rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+h1 { font-size: 1.8rem; line-height: 1.2; margin: 0 0 0.6rem; }
+h2 { font-size: 1.15rem; margin: 1.6rem 0 0.4rem; }
+p { margin: 0.6rem 0; }
+ol { margin: 0.4rem 0 0.8rem; padding-left: 1.3rem; }
+li { margin: 0.35rem 0; }
+pre {
+  margin: 0.8rem 0;
+  padding: 0.8rem 1rem;
+  overflow-x: auto;
+  background: #f3f1ec;
+  border: 1px solid #e7e5e4;
+  font-family: ui-monospace, monospace;
+  font-size: 0.95rem;
+}
+.box {
+  margin: 1rem 0;
+  padding: 0.9rem 1rem;
+  border: 1px solid #d6d3d1;
+  background: #fff;
+}
+a { color: #1d4e89; }
+nav a { white-space: nowrap; }
+@media (prefers-color-scheme: dark) {
+  body { background: #1c1917; color: #f5f5f4; }
+  pre { background: #292524; border-color: #44403c; color: #f5f5f4; }
+  .box { background: #292524; border-color: #44403c; }
+  a { color: #93c5fd; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>Satsgate</h1>
+<p>Charge AI agents in Lightning and USDC on the same 402.</p>
+<p>Payments go straight to your wallet. {{QUOTA}} free unlocks a month.</p>
+{{REF_BOX}}
+<pre><code>{{COMMAND}}</code></pre>
+<h2>How it works</h2>
+<ol>
+<li>Run the command in your project. It asks for one Lightning Address and sets up the proxy, protect(app) or the hosted gate.</li>
+<li>Buyers and their agents get a 402 with a Lightning invoice and, if you turn it on, USDC on Base.</li>
+<li>They pay your wallet directly. Satsgate checks the payment and lets the request through.</li>
+</ol>
+<h2>Pricing</h2>
+<p>{{QUOTA}} free live unlocks a month per account. After that, {{FEE}} per unlock, capped at {{CAP}} of the price. No percentage of your sales.</p>
+<p>No KYC and non-custodial. Satsgate never holds, receives, or forwards the buyer's payment.</p>
+<nav>
+<a href="https://github.com/Mike-io-hash/satsgate/blob/main/docs/api.md">Docs</a>
+· <a href="https://github.com/Mike-io-hash/satsgate">GitHub</a>
+· <a href="https://pypi.org/project/satsgate/">PyPI</a>
+· <a href="{{TERMS_HREF}}">Terms</a>
+· <a href="https://api.satsgate.org/openapi.json">OpenAPI</a>
+</nav>
+</main>
+</body>
+</html>

@@ -623,7 +623,9 @@ def create_site(
     now = int(time.time())
     status = "pending"
     approved_at = None
-    accepted = terms_version if terms_version and terms_version == config.TERMS_VERSION else None
+    from . import terms as terms_mod
+
+    accepted = terms_version if terms_version and terms_mod.site_terms_ok(terms_version) else None
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         count = conn.execute("SELECT COUNT(*) FROM sites WHERE client_id = ?", (int(client_id),)).fetchone()
@@ -721,7 +723,9 @@ def update_site(
         and accept_terms is None
     ):
         raise ValueError("empty_update")
-    if accept_terms is not None and accept_terms != config.TERMS_VERSION:
+    from . import terms as terms_mod
+
+    if accept_terms is not None and not terms_mod.acceptable_submission(accept_terms, int(client_id)):
         raise ValueError("terms_not_accepted")
     if set_x402_mode and x402_mode not in {"test", "live"}:
         raise ValueError("x402_mode_invalid")
@@ -825,7 +829,9 @@ def maybe_auto_approve(db_path: str, *, slug: str) -> dict | None:
         if row is None or row["status"] != "pending":
             conn.execute("ROLLBACK")
             return None
-        if row["origin_verified_at"] is None or row["terms_version"] != config.TERMS_VERSION:
+        from . import terms as terms_mod
+
+        if row["origin_verified_at"] is None or not terms_mod.site_terms_ok(row["terms_version"]):
             conn.execute("ROLLBACK")
             return None
         client = conn.execute(

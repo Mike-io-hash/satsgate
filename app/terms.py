@@ -47,8 +47,74 @@ def _day_start(value: str) -> int | None:
     return int(_dt.datetime(day.year, day.month, day.day, tzinfo=_dt.timezone.utc).timestamp())
 
 
+def baseline_version() -> str:
+    """The date 'existing account' and the grace gap are measured from."""
+    return config.TERMS_MIN_VERSION or config.TERMS_VERSION
+
+
 def effective_start() -> int | None:
-    return _day_start(config.TERMS_VERSION)
+    return _day_start(baseline_version())
+
+
+def satisfies(version: object) -> bool:
+    """An acceptance that lets the account charge. Exact version when no minimum is set."""
+    if not isinstance(version, str) or not version:
+        return False
+    if config.TERMS_MIN_VERSION:
+        return version >= config.TERMS_MIN_VERSION
+    return version == config.TERMS_VERSION
+
+
+def site_terms_ok(stored: object) -> bool:
+    """True when a site's stamped version is enough to approve or activate it."""
+    if not config.TERMS_MIN_VERSION:
+        return stored == config.TERMS_VERSION
+    return satisfies(stored)
+
+
+def _acceptance_rows(client_id: int) -> list:
+    with db._connect(config.DB_PATH) as conn:
+        return conn.execute(
+            "SELECT terms_version, accepted_at FROM terms_acceptances WHERE client_id = ? ORDER BY terms_version",
+            (int(client_id),),
+        ).fetchall()
+
+
+def charging_acceptance(client_id: int) -> tuple[str | None, int | None]:
+    """The accepted version that counts, and when it was accepted. Latest version wins."""
+    best: tuple[str, int] | None = None
+    for row in _acceptance_rows(client_id):
+        if not satisfies(row["terms_version"]):
+            continue
+        when = int(row["accepted_at"])
+        if best is None or str(row["terms_version"]) > best[0]:
+            best = (str(row["terms_version"]), when)
+    if best is None:
+        return None, None
+    return best
+
+
+def has_acceptance_at_least(client_id: int, minimum: str) -> bool:
+    return any(isinstance(row["terms_version"], str) and row["terms_version"] >= minimum for row in _acceptance_rows(client_id))
+
+
+def accepted_current(client_id: int) -> bool:
+    return any(row["terms_version"] == config.TERMS_VERSION for row in _acceptance_rows(client_id))
+
+
+def acceptable_submission(version: object, client_id: int) -> bool:
+    """A version this account may accept now: the current one, or the minimum if the account predates it."""
+    if not config.TERMS_VERSION or not isinstance(version, str):
+        return False
+    if version == config.TERMS_VERSION:
+        return True
+    if not config.TERMS_MIN_VERSION or version != config.TERMS_MIN_VERSION:
+        return False
+    created = _created_at(client_id)
+    start = _day_start(config.TERMS_VERSION)
+    if created is None or start is None:
+        return False
+    return created < start
 
 
 def grace_end() -> int | None:
@@ -83,12 +149,14 @@ def next_step_text(kind: str) -> str | None:
 
 
 def accepted_at(client_id: int) -> int | None:
-    with db._connect(config.DB_PATH) as conn:
-        row = conn.execute(
-            "SELECT accepted_at FROM terms_acceptances WHERE client_id = ? AND terms_version = ?",
-            (int(client_id), config.TERMS_VERSION),
-        ).fetchone()
-    return None if row is None else int(row["accepted_at"])
+    """When the account accepted a version that lets it charge. None if it has not."""
+    _version, when = charging_acceptance(client_id)
+    return when
+
+
+def accepted_version(client_id: int) -> str | None:
+    version, _when = charging_acceptance(client_id)
+    return version
 
 
 def _created_at(client_id: int) -> int | None:
@@ -109,7 +177,7 @@ def standing(client_id: int, now: int | None = None) -> dict:
             "terms_next_step": None,
         }
     clock = int(time.time()) if now is None else int(now)
-    when = accepted_at(client_id)
+    version, when = charging_acceptance(client_id)
     start = effective_start()
     created = _created_at(client_id)
     existing = start is not None and created is not None and created < start
@@ -122,14 +190,24 @@ def standing(client_id: int, now: int | None = None) -> dict:
         kind, can_charge = "paused", False
     else:
         kind, can_charge = "new", False
-    return {
-        "terms_version": config.TERMS_VERSION,
+    # An account that accepted a version which still counts sees that version.
+    # An account with no acceptance sees the version a new acceptance would record.
+    shown = version if version is not None else config.TERMS_VERSION
+    body = {
+        "terms_version": shown,
         "terms_accepted": when is not None,
         "terms_accepted_at": when,
         "terms_grace_until": config.TERMS_GRACE_UNTIL if existing and when is None else None,
         "terms_can_charge": can_charge,
         "terms_next_step": next_step_text(kind),
     }
+    if config.TERMS_MIN_VERSION:
+        from .referrals import REFERRAL_TERMS_VERSION
+
+        body["terms_current_version"] = config.TERMS_VERSION
+        body["terms_current_accepted"] = accepted_current(client_id)
+        body["referral_needs_terms"] = not has_acceptance_at_least(client_id, REFERRAL_TERMS_VERSION)
+    return body
 
 
 def can_charge(client_id: int, now: int | None = None) -> bool:
@@ -171,8 +249,9 @@ def record(client_id: int, version: str | None, *, via: str, now: int | None = N
     """
     if via not in VIA:
         raise ValueError("bad_via")
-    if not config.TERMS_VERSION or version != config.TERMS_VERSION:
+    if not acceptable_submission(version, client_id):
         raise TermsError("terms_version_mismatch")
+    assert isinstance(version, str)
     clock = int(time.time()) if now is None else int(now)
     with db._connect(config.DB_PATH) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -230,13 +309,24 @@ def compliance(now: int | None = None) -> dict:
     if not config.TERMS_VERSION:
         return {"terms_version": None, "terms_grace_until": None, "terms_grace_days_left": None, "terms_accounts_pending": None}
     with db._connect(config.DB_PATH) as conn:
-        row = conn.execute(
-            """
-            SELECT COUNT(*) AS n FROM clients
-            WHERE id NOT IN (SELECT client_id FROM terms_acceptances WHERE terms_version = ?)
-            """,
-            (config.TERMS_VERSION,),
-        ).fetchone()
+        if config.TERMS_MIN_VERSION:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS n FROM clients
+                WHERE id NOT IN (
+                  SELECT client_id FROM terms_acceptances WHERE terms_version >= ?
+                )
+                """,
+                (config.TERMS_MIN_VERSION,),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS n FROM clients
+                WHERE id NOT IN (SELECT client_id FROM terms_acceptances WHERE terms_version = ?)
+                """,
+                (config.TERMS_VERSION,),
+            ).fetchone()
     end = grace_end() if enabled() else None
     clock = int(time.time()) if now is None else int(now)
     days_left = None if end is None else max(0, -(-(end - clock) // 86400))
