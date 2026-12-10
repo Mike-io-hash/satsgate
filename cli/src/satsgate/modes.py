@@ -221,6 +221,11 @@ def paywall(method, path, url, headers, buyer_ip):
 '''
 
 
+def _price_arg(kind: str) -> str:
+    """What `satsgate price` takes: a route for an API, a tool name for an MCP server."""
+    return "tool=SATS" if kind == "mcp" else "/path=SATS"
+
+
 def closing_lines(
     mode: str, kind: str, summary: str, *, prices_file: str = PRICES_FILE, cloudflare: bool = False
 ) -> list[str]:
@@ -245,7 +250,7 @@ def closing_lines(
                 else "No proxy to run. A request without payment to a priced route gets a 402 that carries a Lightning "
                 "invoice. Free routes are untouched."
             ),
-            f"To change a price, run satsgate price /path=SATS (or edit {prices_file}), then restart your app.",
+            f"To change a price, run satsgate price {_price_arg(kind)} (or edit {prices_file}), then restart your app.",
         ]
     if mode == "protect":
         snippet = snippet_for("protect", kind, prices_file)
@@ -271,7 +276,7 @@ def closing_lines(
                 else "No proxy to run. A request without payment to a priced route gets a 402 that carries a Lightning "
                 "invoice. Free routes are untouched."
             ),
-            f"To change a price, run satsgate price /path=SATS (or edit {prices_file}), then restart your app.",
+            f"To change a price, run satsgate price {_price_arg(kind)} (or edit {prices_file}), then restart your app.",
         ]
         return lines
     return [
@@ -282,7 +287,7 @@ def closing_lines(
         "",
         *[f"    {line}" if line else "" for line in snippet_for("sdk", kind, prices_file).rstrip().splitlines()],
         "",
-        f"No proxy to run. Every price comes from {prices_file}. To change one, run satsgate price /path=SATS (or edit the file), then restart your code.",
+        f"No proxy to run. Every price comes from {prices_file}. To change one, run satsgate price {_price_arg(kind)} (or edit the file), then restart your code.",
     ]
 
 

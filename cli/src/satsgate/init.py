@@ -121,6 +121,7 @@ class InitOptions:
 @dataclass
 class _Run:
     api_url: str = ""
+    options: Any = None
     exit_code: int = 0
     status: str = "ready"
     warnings: list[str] = field(default_factory=list)
@@ -168,6 +169,7 @@ class _Run:
     prices_file: str | None = None
     snippet: str | None = None
     kind_locked: bool = False
+    key_other_account: int = 0  # client_id that owns the .env key, when it is not this account's
     kind_detected_note: str | None = None
     gate: dict[str, Any] | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
@@ -439,7 +441,7 @@ def _emit(console: _Console, run: _Run) -> None:
         elif run.error:
             console.say(run.error["message"])
             if run.fix:
-                console.say(run.fix)
+                console.say(_person_fix(run.fix, run.options))
         return
     console.stdout.write(json.dumps(_payload(run)) + "\n")
 
@@ -863,12 +865,21 @@ def _resolve_api_key(
     *,
     allow_replace: bool,
     must_mint: bool = False,
+    label: str = "satsgate-init proxy",
+    replace_other: bool = False,
 ) -> str | None:
+    """Keep a working key of this account. A key of another account is kept and named (api_key_other_account),
+    unless replace_other (--replace-api-key): then this account gets its own key."""
     if current and not must_mint:
         probe = _client(client.base_url, current, transport)
         try:
-            probe.balance()
-            return current
+            owner = probe.balance()
+            owner_id = int((owner or {}).get("client_id") or 0)
+            other = bool(owner_id and run.client_id and owner_id != run.client_id)
+            if not (other and replace_other):
+                if other:
+                    run.key_other_account = owner_id
+                return current
         except SatsgateError as exc:
             if exc.status_code not in {401, 403}:
                 _fail(run, code=_error_code(exc), step="create_api_key", message=str(exc), exit_code=1, status="failed")
@@ -887,7 +898,7 @@ def _resolve_api_key(
         finally:
             probe.close()
     try:
-        created = client.create_api_key(label="satsgate-init proxy", resource_prefix="route:")
+        created = client.create_api_key(label=label, resource_prefix="route:")
     except SatsgateError as exc:
         _fail(run, code=_error_code(exc), step="create_api_key", message=str(exc), exit_code=1, status="failed")
         return None
@@ -1592,22 +1603,52 @@ def _env_conflict_message(keys: list[str]) -> str:
 
 
 def _env_key_ok(run: _Run, root: Path, console: _Console, options: InitOptions, api_url: str, transport: Any) -> bool:
-    """Before a new account is opened: a SATSGATE_API_KEY in .env that this API refuses stops here, not after."""
+    """Called when .satsgate/account.env is missing, before an account is opened.
+
+    A SATSGATE_API_KEY in .env that this API refuses stops here (as before). One that works belongs to an account
+    this folder cannot manage: init asks (a person) or stops with a way out (an agent). It never opens an account
+    and keeps that key in silence.
+    """
     env_path = root / ".env"
-    if options.replace_api_key or not env_path.exists() or env_path.is_symlink():
+    if not env_path.exists() or env_path.is_symlink():
         return True
     current = files.parse_env(files.read_text(env_path)).get(files.API_KEY) or None
     if not current:
         return True
+    if options.replace_api_key:
+        return True  # _resolve_api_key gives this account its own key if the one in .env is another account's
     probe = _client(api_url, current, transport)
+    owner: dict | None = None
     try:
-        probe.balance()
-        return True
+        owner = probe.balance()
     except SatsgateError as exc:
         if exc.status_code not in {401, 403}:
             return True
     finally:
         probe.close()
+    if owner is not None:
+        client_id = int(owner.get("client_id") or 0)
+        what = (
+            f"SATSGATE_API_KEY in .env belongs to Satsgate account {client_id}, but .satsgate/account.env is not in this folder, "
+            "so init cannot manage that account."
+        )
+        kept = (
+            "No account was opened and nothing was changed. "
+            "To keep that account, restore its account key (the sg_ key that was in .satsgate/account.env) as SATSGATE_ACCOUNT_KEY=... in .satsgate/account.env and run the same command again."
+        )
+        if console.human:
+            message = f"{kept} To open a new account and replace the key in .env, run:"
+            console.step(f"Account: {what}")
+            answer = console.ask("Open a NEW account and replace SATSGATE_API_KEY in .env with a key for it? [y/N] ")
+            if answer.strip().lower() in {"y", "yes"}:
+                options.replace_api_key = True
+                return True
+        else:
+            message = f"{what} {kept} Or open a new account and replace the key in .env: run the command in fix."
+        _fail(run, code="account_key_missing", step="read_account", message=message, exit_code=3, status="account_key_missing")
+        run.error["account_id"] = client_id
+        run.fix = _rerun(options, human=console.human, usdc=options.usdc, accept_terms=options.accept_terms) + " --replace-api-key"
+        return False
     if console.human:
         answer = console.ask("SATSGATE_API_KEY in .env does not work with this API. Replace it with a new key? [y/N] ")
         if answer.strip().lower() in {"y", "yes"}:
@@ -2020,6 +2061,15 @@ def _rerun(options: InitOptions, *, human: bool, usdc: str | None = None, accept
 def _fill_actions(run: _Run, options: InitOptions, *, human: bool) -> None:
     """Things only the owner can finish. Exit codes do not change; agents read this list."""
     actions: list[dict[str, str]] = []
+    if run.key_other_account:
+        actions.append(
+            {
+                "reason": "api_key_other_account",
+                "detail": f"SATSGATE_API_KEY in .env belongs to Satsgate account {run.key_other_account}, not to the account saved in "
+                "this folder, so payments go to that account's Lightning Address. To use the account saved here instead, replace the key.",
+                "command": _rerun(options, human=human, usdc=options.usdc, accept_terms=options.accept_terms) + " --replace-api-key",
+            }
+        )
     if run.terms is not None and not run.terms.get("can_charge"):
         actions.append(
             {
@@ -3038,6 +3088,24 @@ def _fly_app_for_code(run: _Run, root: Path, options: InitOptions) -> tuple[str 
     return name, None, None
 
 
+_EXAMPLE_FLAGS = (
+    " --json",
+    " --lightning-address you@wallet.example",
+)
+
+
+def _person_fix(fix: str, options: InitOptions | None = None) -> str:
+    """A person is asked for what an agent must pass: drop --json and the example values from a fixed command.
+
+    A --public-url the person typed stays; only the example https://api.example.com of the fixed commands is dropped.
+    """
+    for flag in _EXAMPLE_FLAGS:
+        fix = fix.replace(flag, "")
+    if options is None or options.public_url != "https://api.example.com":
+        fix = fix.replace(" --public-url https://api.example.com", "")
+    return fix
+
+
 def _fail_fix(run: _Run, *, code: str, message: str, fix: str) -> None:
     _fail(run, code=code, step="validate", message=message, exit_code=2, status="error")
     run.fix = fix
@@ -3570,6 +3638,8 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             sdk_transport,
             allow_replace=console.human or options.replace_api_key,
             must_mint=run.replacing_account,
+            replace_other=options.replace_api_key,
+            label=" ".join(["satsgate-init", str(options.mode), *([options.target] if options.target else [])]),
         )
         if api_key is None:
             return
@@ -3830,6 +3900,7 @@ def run_init(
     human = _tty(stdin) and not options.json_mode
     console = _Console(stdin, stdout, stderr, human=human)
     run = _Run(human=human)
+    run.options = options
     previous = _quiet_http()
     try:
         _execute(options, console, transport, run)
