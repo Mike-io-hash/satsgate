@@ -105,3 +105,5 @@ If you prefer Depot, run `fly deploy --ha=false` instead. If it waits on `Waitin
 ## The Free plan's 3 machines
 
 The Fly Free plan allows 3 machines in total, across your apps. The proxy and a protect or SDK app use one machine each (`--ha=false`), and Fly's builder uses one. If `fly deploy` says `limited to 3 Machines`, run `fly apps list`, remove an app you do not need with `fly apps destroy <app>`, or upgrade the plan, then run the same command again.
+
+On Render, Railway or Cloud Run, see [deploy-anywhere.md](deploy-anywhere.md).
