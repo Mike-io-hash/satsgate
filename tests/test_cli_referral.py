@@ -284,9 +284,10 @@ def test_use_rejected_key_401_and_403(tmp_path: Path) -> None:
     detail = "This API key can only create paywall challenges, check their status, and verify them."
 
     def forbidden(_request: httpx.Request) -> httpx.Response:
+        # The core sends detail and no fix. The shape is app.main._insufficient_scope.
         return httpx.Response(
             403,
-            json={"ok": False, "error": "insufficient_scope", "scope": "paywall", "detail": detail, "fix": "uvx satsgate status"},
+            json={"ok": False, "error": "insufficient_scope", "scope": "paywall", "detail": detail},
         )
 
     code, body, text = _run(root, _Core(forbidden), human=True, use=CODE)

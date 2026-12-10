@@ -551,6 +551,54 @@ def test_an_earlier_topup_that_settles_later_is_still_credited(tmp_path: Path) -
         assert first_row["first_topup_ref"] == "top-a"
 
 
+def test_a_lower_id_settled_in_the_same_second_is_credited_once(tmp_path: Path) -> None:
+    module = _open(tmp_path)
+    created = _stamp(datetime(2026, 12, 10))
+    fixed = _stamp(datetime(2026, 12, 20))
+    module.referrals.now = lambda: fixed
+    with TestClient(module.app) as http:
+        referrer, first, _code = _ready_pair(module, http, created)
+        second_key, second = _account(http)
+        _accept(http, second_key)
+        _payee(module, second, "second@pay.example")
+        _sql(module, "UPDATE clients SET created_at = ? WHERE id = ?", (created, second))
+        _attach(module, first, referrer, fixed)
+        _attach(module, second, referrer, fixed)
+        _sql(
+            module,
+            """
+            INSERT INTO topups(payment_hash, invoice, sats, credits, status, client_id, created_at)
+            VALUES('top-low', 'invoice', 1500, 1500, 'pending', ?, ?)
+            """,
+            (first, fixed),
+        )
+        _sql(
+            module,
+            """
+            INSERT INTO topups(payment_hash, invoice, sats, credits, status, client_id, created_at)
+            VALUES('top-high', 'invoice', 1500, 1500, 'pending', ?, ?)
+            """,
+            (second, fixed),
+        )
+        low_id, high_id = (
+            int(row["id"])
+            for row in _rows(module, "SELECT id FROM topups WHERE payment_hash IN ('top-low', 'top-high') ORDER BY id")
+        )
+        assert low_id < high_id
+        _sql(module, "UPDATE topups SET status = 'settled', settled_at = ? WHERE payment_hash = 'top-high'", (fixed,))
+        module.referrals._SWEEP_STATE["full_at"] = fixed
+        module.referrals._SWEEP_STATE["watermark"] = None
+        assert module.referrals.sweep_once()["credited"] >= 1
+        assert _rows(module, "SELECT first_topup_ref FROM referrals WHERE referred_client_id = ?", (first,))[0]["first_topup_ref"] is None
+        _sql(module, "UPDATE topups SET status = 'settled', settled_at = ? WHERE payment_hash = 'top-low'", (fixed,))
+        assert module.referrals.sweep_once()["credited"] >= 1
+        assert _rows(module, "SELECT first_topup_ref FROM referrals WHERE referred_client_id = ?", (first,))[0]["first_topup_ref"] == "top-low"
+        credited = int(_rows(module, "SELECT COUNT(*) AS n FROM ledger WHERE reason = 'referral_credit'")[0]["n"])
+        assert module.referrals.sweep_once()["credited"] == 0
+        again = int(_rows(module, "SELECT COUNT(*) AS n FROM ledger WHERE reason = 'referral_credit'")[0]["n"])
+        assert again == credited
+
+
 def test_unrelated_settled_topups_advance_the_mark(tmp_path: Path) -> None:
     module = _open(tmp_path)
     moment = _stamp(datetime(2026, 12, 20))
@@ -583,10 +631,10 @@ def test_unrelated_settled_topups_advance_the_mark(tmp_path: Path) -> None:
                     EXPLAIN QUERY PLAN
                     SELECT id FROM topups
                     WHERE status = 'settled' AND settled_at IS NOT NULL
-                      AND (settled_at > ? OR (settled_at = ? AND id > ?))
+                      AND settled_at >= ?
                     ORDER BY settled_at, id
                     """,
-                    (mark[0], mark[0], mark[1]),
+                    (max(0, mark[0] - 1),),
                 ).fetchall()
             )
         assert "idx_topups_settled" in plan

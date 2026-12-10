@@ -728,7 +728,9 @@ def _watermark_clients() -> list[int]:
     """Unlinked referrals whose first paid top-up settled after the mark.
 
     The mark is ``(settled_at, id)``. It is rebuilt at startup, then advanced over every
-    settled row examined, including top-ups that are not referrals.
+    settled row examined, including top-ups that are not referrals. Each tick looks again
+    at the previous second, so a lower id that settles in a second already scanned is not
+    missed. Crediting the same top-up twice does not write a second ledger row.
     """
     _bind_sweep_state()
     with db._connect(config.DB_PATH) as conn:
@@ -753,7 +755,9 @@ def _watermark_clients() -> list[int]:
                 _SWEEP_STATE["watermark"] = (0, 0)
             else:
                 _SWEEP_STATE["watermark"] = (int(row["settled_at"]), int(row["id"]))
-        settled_at, topup_id = _SWEEP_STATE["watermark"]
+        settled_at, _topup_id = _SWEEP_STATE["watermark"]
+        # One second back. A lower id can settle in a second whose higher id was already scanned.
+        floor = max(0, int(settled_at) - 1)
         rows = conn.execute(
             """
             SELECT t.id, t.settled_at, t.client_id, r.referred_client_id
@@ -766,10 +770,10 @@ def _watermark_clients() -> list[int]:
               (COALESCE(t.rail, '') != 'x402' AND (t.network IS NULL OR t.network = ''))
               OR t.network = 'eip155:8453'
             )
-              AND (t.settled_at > ? OR (t.settled_at = ? AND t.id > ?))
+              AND t.settled_at >= ?
             ORDER BY t.settled_at, t.id
             """,
-            (int(settled_at), int(settled_at), int(topup_id)),
+            (floor,),
         ).fetchall()
     if rows:
         last = rows[-1]

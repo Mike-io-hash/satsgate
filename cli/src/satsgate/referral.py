@@ -409,7 +409,8 @@ def _use(console: _Console, api_url: str, key: str, code: str, transport: Any) -
         data = outcome.get("body") or {}
         error = data.get("error") if isinstance(data.get("error"), str) else "request_failed"
         detail = data.get("detail") if isinstance(data.get("detail"), str) else ""
-        fix = data.get("fix") if isinstance(data.get("fix"), str) else ""
+        sent = data.get("fix")
+        fix = sent if isinstance(sent, str) and sent else REJECTED_FIX
         return _emit(
             console,
             human_lines_out=[line for line in (detail, fix) if line],
