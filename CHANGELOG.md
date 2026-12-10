@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - 2026-12-10
+
+`satsgate` 0.10.1. `satsgate-proxy` 0.20.0, `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate` only.
+
+### Changed
+- `satsgate init` no longer opens a new Satsgate account when `.env` has a working `SATSGATE_API_KEY` and `.satsgate/account.env` is missing. A person is asked; an agent gets `account_key_missing` (exit 3) with `error.account_id` and a `fix` that ends in `--replace-api-key`. With `--replace-api-key`, init opens a new account and gives it its own restricted key.
+- When the folder has its saved account but `.env` holds the key of another account, `action_required` gets `api_key_other_account` (exit code unchanged), and `--replace-api-key` gives the saved account its own restricted key.
+- The closing line of an MCP setup says `satsgate price tool=SATS` instead of `/path=SATS`.
+- For a person, the fix printed after an unsupported mode or an invalid name no longer carries `--json` or example values. The JSON `fix` is unchanged.
+- New restricted keys are labeled `satsgate-init <mode>[ <target>]`.
+- `--replace-api-key` help: it also applies when `.env` has a key and `.satsgate/account.env` is missing.
+
+### Added
+- `target.known_errors` and `docs/deploy-cloudflare.md`: workers.dev answers 403 (error 1010) to the `Python-urllib` User-Agent; wrangler cannot write its cache (`WRANGLER_CACHE_DIR=.wrangler/cache`).
+
+Upgrade the CLI with `pip install -U satsgate`.
+
 ## [Package release] - 2026-12-09
 
 `satsgate-proxy` 0.20.0 and `satsgate` 0.10.0. `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate-proxy` first (the GHCR image, then PyPI), then `satsgate`, which needs `satsgate-proxy>=0.20.0` and writes the `0.20.0` image tag into `fly.toml` and the compose file.

@@ -207,6 +207,10 @@ def preflight(root: Path) -> list[dict[str, str]]:
 def known_errors(*, windows: bool = False) -> list[dict[str, str]]:
     deploy = deploy_command(windows)
     paid = f"Switch to Workers Paid: {PLANS_URL}"
+    if windows:
+        cache_fix = f"Set WRANGLER_CACHE_DIR to .wrangler\\cache, then run: {deploy}"
+    else:
+        cache_fix = f"export WRANGLER_CACHE_DIR=.wrangler/cache && {deploy}"
     return [
         {
             "match": "The following required secrets have not been set: SATSGATE_API_KEY",
@@ -272,6 +276,16 @@ def known_errors(*, windows: bool = False) -> list[dict[str, str]]:
             "match": "Invalid Host header",
             "meaning": "MCP's host check: the server was built without satsgate.cloudflare.",
             "fix": "use the src/worker.py that init writes",
+        },
+        {
+            "match": "error code: 1010",
+            "meaning": "Cloudflare refused the request because of its User-Agent (Python's urllib sends one that workers.dev blocks). The Worker is fine.",
+            "fix": "Check with curl -i, or send your own User-Agent header from Python (requests and httpx do)",
+        },
+        {
+            "match": "A permission error occurred while accessing the file system",
+            "meaning": "wrangler cannot write its cache in the folder it picked.",
+            "fix": cache_fix,
         },
     ]
 

@@ -288,7 +288,8 @@ def test_the_five_errors_in_json_and_for_a_person(core: Core, folder: Path) -> N
         code, _body, out, err = _fly(person, core, **person_values)
         assert code == 2, out
         assert body["error"]["message"] in out
-        assert out.rstrip().splitlines()[-1] == fix
+        # A person gets the same command without --json and without the example Lightning Address.
+        assert out.rstrip().splitlines()[-1] == fix.replace(" --json", "").replace(" --lightning-address you@wallet.example", "")
         assert "Traceback" not in out and "Traceback" not in err
 
 

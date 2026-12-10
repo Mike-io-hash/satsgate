@@ -136,7 +136,7 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument(
         "--replace-api-key",
         action="store_true",
-        help="With --new-account, replace SATSGATE_API_KEY with a key for the new account.",
+        help="Replace SATSGATE_API_KEY in .env with a key for a new account: with --new-account, or when .env has a key and .satsgate/account.env is missing.",
     )
     init.add_argument(
         "--replace-lightning-address",
