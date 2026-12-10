@@ -5,6 +5,7 @@ web/connect/node_modules/
 web/connect/dist/
 web/connect/public/config.json
 web/terms/dist/
+web/landing/dist/
 *.sqlite3
 __pycache__/
 *.egg-info/

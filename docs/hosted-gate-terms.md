@@ -1,8 +1,8 @@
 # Satsgate hosted gate: terms of use
 
-Effective date: 2026-12-05.
+Effective date: 2026-12-10.
 
-These terms cover the hosted gate at `https://gate.satsgate.org` and the prepaid balance a vendor holds with Satsgate. They are the agreement for that service as of the effective date above. If you do not accept a new version, stop using the service.
+These terms cover the hosted gate at `https://gate.satsgate.org` and the prepaid balance a vendor holds with Satsgate. They are the agreement for that service as of the effective date above. If you do not accept a new version, stop using the service, unless that version says that an earlier version you accepted still applies.
 
 They also apply when you use the Satsgate API, `satsgate init`, the self-hosted proxy, `protect`, `@paid_tool`, or the connect page at `https://satsgate.org/connect` with the Satsgate service.
 
@@ -14,7 +14,7 @@ A vendor who opens an account on or after the effective date cannot charge buyer
 
 A vendor who already had an account before the effective date may keep charging buyers through the end of a grace date that is at least 14 days after the effective date. The exact grace date is shown in `satsgate init`, `satsgate status`, and on the connect page. After that date, Satsgate pauses charging for that account until the vendor accepts these terms. Acceptance turns charging back on at once.
 
-When a new version takes effect, Satsgate asks vendors to accept it the next time they use `satsgate init`, `satsgate status`, or the connect page. A vendor who does not accept a new version must stop using the service.
+When a new version takes effect, Satsgate asks vendors to accept it the next time they use `satsgate init`, `satsgate status`, or the connect page. A vendor who does not accept a new version must stop using the service, unless the new version says that an earlier version they accepted still applies.
 
 ## What Satsgate is
 
@@ -46,7 +46,22 @@ After the free quota, Satsgate charges 2 sats per successful live unlock, capped
 
 The prepaid balance is a closed-loop credit counted in millisatoshis. It is not money. It is not redeemable for sats, USDC, or fiat. It does not expire. The monthly free quota does expire, as described above.
 
-A top-up has a minimum (1,000 sats on Lightning, US$1 on USDC). A bonus may apply to a single top-up. It is not stacked and it is not based on lifetime volume. If the BTC accounting rate is missing or older than one hour, a USDC top-up is rejected. Lightning top-ups are not.
+A top-up has a minimum (1,000 sats on Lightning, US$1 on USDC). A bonus may apply to a single top-up. It is not stacked and it is not based on lifetime volume. Referral credit is separate from the bonus; see Referral program. If the BTC accounting rate is missing or older than one hour, a USDC top-up is rejected. Lightning top-ups are not.
+
+
+## Referral program
+
+Each account has a referral code. An account created on or after 2026-12-10 can add one referral code before its first paid top-up and within 180 days of being created.
+
+When a referred account makes its first paid top-up (Lightning, or USDC on Base mainnet) within 180 days of being created, Satsgate adds referral credit: the referred account gets credit equal to that top-up, up to 10,000 sats, and the referring account gets the same amount. A referring account receives its part once it has at least one paid live unlock and an accepted payout address, within 180 days of that top-up.
+
+Referral credit is prepaid balance issued by Satsgate. It is not a payment from one account to another. Like the rest of the prepaid balance, it is not money, it is not redeemable for sats, USDC, or fiat, it cannot be transferred, and it does not expire. It is added on top of any top-up bonus and is not a second bonus. Referral credit is not a top-up.
+
+An account can have one referrer and can be rewarded once as a referred account. A referring account can receive up to 20 rewards in any 365 days. Satsgate may limit the total referral credit added in a calendar month; rewards above that limit stay pending and are added later, in order. The referred account must settle to a payout address that no other account uses. No one may refer themselves or an account they control.
+
+To take part, an account must have accepted the version of these terms that includes this section. An account that accepted version 2026-12-05 may keep using the service under that version without taking part in the program.
+
+Satsgate may remove unused referral credit if the program is abused, if referral codes are spread by spam, or if an account is suspended for abuse or sanctions. Satsgate may change or end the program by updating these terms; credit already added stays.
 
 ## Refunds
 
@@ -76,6 +91,6 @@ Buyers do not get Satsgate accounts. Satsgate does not collect buyer personal da
 
 ## Changes
 
-A new version is identified by its effective date. If you do not accept it, stop using the service.
+A new version is identified by its effective date. If you do not accept it, stop using the service, unless the new version says that an earlier version you accepted still applies.
 
 The version of 2026-11-27 remains available at `https://satsgate.org/terms/2026-11-27`.

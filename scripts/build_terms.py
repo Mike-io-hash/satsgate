@@ -198,7 +198,23 @@ def parse_document(text: str) -> tuple[str, list[tuple[str, str]]]:
     return dates[0], blocks
 
 
-def render_html(blocks: list[tuple[str, str]], *, canonical: str, css_href: str, archive: bool) -> str:
+def _heading_id(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def _anchors_for(date: str) -> bool:
+    """Heading ids start with the 2026-12-10 terms. Older copies stay byte-identical."""
+    return date >= "2026-12-10"
+
+
+def render_html(
+    blocks: list[tuple[str, str]],
+    *,
+    canonical: str,
+    css_href: str,
+    archive: bool,
+    anchors: bool = False,
+) -> str:
     parts = [
         "<!DOCTYPE html>",
         '<html lang="en">',
@@ -217,7 +233,10 @@ def render_html(blocks: list[tuple[str, str]], *, canonical: str, css_href: str,
         if kind == "h1":
             parts.append(f"<h1>{inner}</h1>")
         elif kind == "h2":
-            parts.append(f"<h2>{inner}</h2>")
+            if anchors:
+                parts.append(f'<h2 id="{_escape(_heading_id(content))}">{inner}</h2>')
+            else:
+                parts.append(f"<h2>{inner}</h2>")
         else:
             parts.append(f"<p>{inner}</p>")
     if archive:
@@ -229,13 +248,17 @@ def render_html(blocks: list[tuple[str, str]], *, canonical: str, css_href: str,
 def render_site(text: str) -> dict[str, str]:
     """Return dist-relative paths and the exact file bytes for this source."""
     date, blocks = parse_document(text)
-    current = render_html(blocks, canonical=CURRENT_CANONICAL, css_href="/terms/terms.css", archive=False)
+    anchors = _anchors_for(date)
+    current = render_html(
+        blocks, canonical=CURRENT_CANONICAL, css_href="/terms/terms.css", archive=False, anchors=anchors
+    )
     dated_canonical = f"{CURRENT_CANONICAL}/{date}"
     dated = render_html(
         blocks,
         canonical=dated_canonical,
         css_href=f"/terms/{date}/terms.css",
         archive=True,
+        anchors=anchors,
     )
     return {
         "index.html": current,
@@ -276,7 +299,13 @@ def render_sources(current: str, frozen: dict[str, str]) -> dict[str, str]:
     if frozen.get(current_date) != current:
         raise BuildError(f"docs/terms/{current_date}.md must be identical to the current terms")
     files = {
-        "index.html": render_html(current_blocks, canonical=CURRENT_CANONICAL, css_href="/terms/terms.css", archive=False),
+        "index.html": render_html(
+            current_blocks,
+            canonical=CURRENT_CANONICAL,
+            css_href="/terms/terms.css",
+            archive=False,
+            anchors=_anchors_for(current_date),
+        ),
         "terms.css": TERMS_CSS,
     }
     for date, text in sorted(frozen.items()):
@@ -288,6 +317,7 @@ def render_sources(current: str, frozen: dict[str, str]) -> dict[str, str]:
             canonical=f"{CURRENT_CANONICAL}/{date}",
             css_href=f"/terms/{date}/terms.css",
             archive=True,
+            anchors=_anchors_for(date),
         )
         files[f"{date}/terms.css"] = TERMS_CSS
     return files

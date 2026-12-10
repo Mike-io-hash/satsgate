@@ -33,7 +33,7 @@ def test_n3_the_current_frozen_source_must_match_and_odd_names_fail(tmp_path: Pa
     source.write_text(current, encoding="utf-8")
     date_line = next(line for line in current.splitlines() if line.startswith("Effective date: "))
     current_date = date_line.removeprefix("Effective date: ").removesuffix(".")
-    assert current_date == "2026-12-05"
+    assert current_date == "2026-12-10"
     (terms / f"{current_date}.md").write_text(current + "\nA drifted sentence.\n", encoding="utf-8")
     drifted = _run("--source", str(source), "--terms-dir", str(terms), "--dest", str(tmp_path / "drift"))
     assert drifted.returncode != 0
@@ -48,7 +48,7 @@ def test_n3_the_current_frozen_source_must_match_and_odd_names_fail(tmp_path: Pa
 def test_t_d_8_1_a_later_date_keeps_the_frozen_snapshot(tmp_path: Path) -> None:
     current = (ROOT / "docs" / "hosted-gate-terms.md").read_text(encoding="utf-8")
     frozen = (ROOT / "docs" / "terms" / "2026-11-13.md").read_text(encoding="utf-8")
-    later = current.replace("Effective date: 2026-12-05.", "Effective date: 2026-12-21.", 1)
+    later = current.replace("Effective date: 2026-12-10.", "Effective date: 2026-12-21.", 1)
     assert later != current
     source = tmp_path / "hosted-gate-terms.md"
     terms = tmp_path / "terms"
