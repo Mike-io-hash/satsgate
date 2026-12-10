@@ -104,5 +104,9 @@ Python Workers run on WebAssembly. A package without a WebAssembly build fails w
 | `SSL is not supported in Pyodide` | httpx is not 0.28.1. | add "httpx==0.28.1" to pyproject.toml, then deploy again |
 | `could not load dynamic lib` | A package without a WebAssembly build. | remove it or find a pure-Python alternative |
 | `Invalid Host header` | MCP's host check: the server was built without satsgate.cloudflare. | use the src/worker.py that init writes |
+| `error code: 1010` | Cloudflare refused the request because of its User-Agent (Python's urllib sends one that workers.dev blocks). The Worker is fine. | Check with curl -i, or send your own User-Agent header from Python (requests and httpx do) |
+| `A permission error occurred while accessing the file system` | wrangler cannot write its cache in the folder it picked. | export WRANGLER_CACHE_DIR=.wrangler/cache && grep -E '^SATSGATE_API_KEY=' .env \| uvx --from workers-py pywrangler deploy --secrets-file /dev/stdin |
 
 `npx wrangler tail` shows the Worker's logs.
+
+To check the Worker from a Python script, use `requests` or `httpx`, or send your own `User-Agent` header: workers.dev answers `403` with `error code: 1010` to the default User-Agent of Python's `urllib`. curl, Node and browsers get the `402`.
