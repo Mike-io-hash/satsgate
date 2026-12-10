@@ -811,7 +811,7 @@ def _app_version() -> str:
     return re.search(r'^APP_VERSION = "([^"]+)"', text, re.M).group(1)
 
 
-_CORE_VERSION = "0.20.12"
+_CORE_VERSION = "0.21.0"
 _VERSION_REFRESH = "core version changed: refresh the OpenAPI snapshot and its expected delta"
 _OPENAPI_SHA256 = "f93c71e3b43da7f9fe3acaabefeaa3ce559c09e7cb998713518f84fdc1f4ff8b"
 _FORECAST_OLD = "Pace of recent paid unlocks, in milisatoshis. Never names a pack."
@@ -827,7 +827,7 @@ _TOPUP_NEW = (
     "key cannot top up. The credited millisatoshis include the per-top-up bonus."
 )
 _OPENAPI_DELTA = (
-    (("info", "version"), "0.20.3", "0.20.12"),
+    (("info", "version"), "0.20.3", "0.21.0"),
     (("paths", "/v1/usage/forecast", "get", "description"), _FORECAST_OLD, _FORECAST_NEW),
     (("paths", "/v1/topup/lightning", "post", "description"), _TOPUP_OLD, _TOPUP_NEW),
 )
@@ -871,8 +871,58 @@ def test_t_m1_2_openapi_delta_is_exact(tmp_path: Path) -> None:
         _put(expected, path, new)
     _apply_connect_resume_schema(expected)
     _apply_terms_acceptance_schema(expected)
+    _apply_referral_schema(expected)
     live = _load_production_openapi(tmp_path / "openapi.sqlite3")
     assert _canonical(live) == _canonical(expected)
+
+
+def _apply_referral_schema(document: dict) -> None:
+    """0.21.0 adds an optional referral code and the referral routes."""
+    schemas = document["components"]["schemas"]
+    schemas["SignupIn"] = {
+        "additionalProperties": False,
+        "description": "Empty object, plus an optional referral code of any JSON type. Other fields are refused.",
+        "properties": {"referral_code": {"title": "Referral Code"}},
+        "title": "SignupIn",
+        "type": "object",
+    }
+    schemas["ReferralPutIn"] = {
+        "additionalProperties": False,
+        "properties": {"code": {"default": "", "title": "Code", "type": "string"}},
+        "title": "ReferralPutIn",
+        "type": "object",
+    }
+    key = {
+        "in": "header",
+        "name": "X-Api-Key",
+        "required": False,
+        "schema": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "X-Api-Key"},
+    }
+    ok = {"content": {"application/json": {"schema": {}}}, "description": "Successful Response"}
+    invalid = {
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}},
+        "description": "Validation Error",
+    }
+    document["paths"]["/v1/client/referral"] = {
+        "get": {
+            "description": "This account's referral code, and the accounts that used it. Account key only.",
+            "operationId": "v1_client_referral_get_v1_client_referral_get",
+            "parameters": [key],
+            "responses": {"200": ok, "422": invalid},
+            "summary": "V1 Client Referral Get",
+        },
+        "put": {
+            "description": "Add one referral code before the first paid top-up. Account key only.",
+            "operationId": "v1_client_referral_put_v1_client_referral_put",
+            "parameters": [key],
+            "requestBody": {
+                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReferralPutIn"}}},
+                "required": True,
+            },
+            "responses": {"200": ok, "422": invalid},
+            "summary": "V1 Client Referral Put",
+        },
+    }
 
 
 def _apply_connect_resume_schema(document: dict) -> None:

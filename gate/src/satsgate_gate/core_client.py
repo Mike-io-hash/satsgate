@@ -94,6 +94,7 @@ class Challenge:
     www_authenticate: str = ""
     payment_required: str = ""
     x402: dict | None = None
+    powered_by: dict | None = None
 
     @property
     def offers_lightning(self) -> bool:
@@ -387,10 +388,12 @@ async def create_challenge(
     *,
     requested_path: str,
 ) -> CoreResult:
+    headers = _headers(settings, buyer_ip)
+    headers["X-Satsgate-Powered-By"] = "1"
     request = client.build_request(
         "POST",
         f"{settings.core_base_url}/internal/gate/challenge",
-        headers=_headers(settings, buyer_ip),
+        headers=headers,
         json={"slug": site.slug, "path": requested_path},
     )
     try:
@@ -438,8 +441,23 @@ async def create_challenge(
             access_seconds=policy[1],
             **(lightning or {}),
             **(x402_offer or {}),
+            powered_by=_powered_by(body.get("powered_by")),
         ),
     )
+
+
+def _powered_by(value: object) -> dict | None:
+    """The seller link from the core. A missing or odd block is ignored."""
+    if not isinstance(value, dict):
+        return None
+    name = value.get("name")
+    url = value.get("url")
+    install = value.get("install")
+    if name != "Satsgate" or not isinstance(url, str) or not url.startswith("https://"):
+        return None
+    if not isinstance(install, str) or not install or any(char in install for char in "\r\n") or len(install) > 200:
+        return None
+    return {"name": name, "url": url, "install": install}
 
 
 def _policy(body: dict, route: GateRoute) -> tuple[int | None, int | None]:

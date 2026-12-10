@@ -234,7 +234,7 @@ Report a security issue as described in [SECURITY.md](SECURITY.md).
 
 ## Documentation
 
-- [docs/api.md](docs/api.md)
+- [docs/api.md](docs/api.md) and [docs/referrals.md](docs/referrals.md)
 - [docs/self-hosting.md](docs/self-hosting.md)
 - [docs/x402-design.md](docs/x402-design.md)
 - [CUSTOMER_QUICKSTART.md](CUSTOMER_QUICKSTART.md)

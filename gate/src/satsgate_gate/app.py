@@ -163,6 +163,8 @@ def _challenge_response(result: CoreResult, reason: str | None, site: CachedSite
         if "x402_mode" in challenge.x402:
             body["x402_mode"] = challenge.x402["x402_mode"]
         headers["PAYMENT-REQUIRED"] = challenge.payment_required
+    if challenge.powered_by:
+        body["powered_by"] = challenge.powered_by
     return JSONResponse(body, status_code=402, headers=headers)
 
 

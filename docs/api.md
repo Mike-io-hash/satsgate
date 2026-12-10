@@ -26,6 +26,19 @@ No LLM in the hot path: Satsgate is a lightweight, low-latency “cashier/turnst
 - `GET /.well-known/satsgate.json` → machine-readable manifest (endpoints + auth + pricing)
 - `GET /openapi.json` → OpenAPI
 
+## Referral program
+
+Off unless `SATSGATE_REFERRALS=1`. The full field list, statuses, reasons, and errors are in [referrals.md](referrals.md).
+
+- `POST /v1/accounts` may include `referral_code`. The account is still created. The response adds `referral` only when the field was sent.
+- `PUT /v1/client/referral` adds one code for an account created on or after 2026-12-10, before its first paid top-up. Account key only.
+- `GET /v1/client/referral` returns the code, the link, the install command, and the referring account's shares. No other account's id, address, email, or name.
+- `GET /v1/client` and `GET /v1/balance` add a `referral` block when the program is on.
+- `GET /v1/plans` adds `referral_program` when the program is on.
+- A challenge adds `powered_by` last when the caller sends `X-Satsgate-Powered-By: 1`, or when the hosted gate asks. The header is not a body field.
+
+Referral credit is prepaid service credit. It is not money. An account that accepted terms 2026-12-05 keeps charging when `SATSGATE_TERMS_MIN_VERSION` is `2026-12-05`. Joining the program needs terms 2026-12-10.
+
 ## Wallet backends
 
 Configured via env vars:
@@ -230,7 +243,7 @@ When `SATSGATE_TERMS_GRACE_UNTIL` is set, each account accepts the current terms
 
 ## Hosted sites
 
-Core stores the site. `satsgate-gate` (version 0.15.5, in [`gate/`](../gate/README.md)) charges at `https://gate.satsgate.org/<slug>/<path>` and returns a signed receipt. It does not call, relay, or serve the origin. The buyer repeats the request at `redeem_url` with the header `Satsgate-Receipt`. Works with core 0.20.3 or later. The self-hosted proxy is 0.20.1. satsgate-mcp is 0.15.0 and follows that receipt when the host is allowed. The connect page is 0.18.2. Lightning goes to the merchant's Lightning Address. USDC goes to the merchant's verified address on the one network that site is in: Base Sepolia in test mode, Base when the site is live (on by default on api.satsgate.org). On this gate, the prepaid balance is debited when the receipt is issued. Test mode stores the receipt and does not debit. Self-hosted `/v1/paywall/*` still debits on settle and still forwards from the proxy. Satsgate does not hold the sats or the USDC and does not refund buyers.
+Core stores the site. `satsgate-gate` (version 0.15.6, in [`gate/`](../gate/README.md)) charges at `https://gate.satsgate.org/<slug>/<path>` and returns a signed receipt. It does not call, relay, or serve the origin. The buyer repeats the request at `redeem_url` with the header `Satsgate-Receipt`. Works with core 0.20.3 or later. The self-hosted proxy is 0.20.1. satsgate-mcp is 0.15.0 and follows that receipt when the host is allowed. The connect page is 0.18.2. Lightning goes to the merchant's Lightning Address. USDC goes to the merchant's verified address on the one network that site is in: Base Sepolia in test mode, Base when the site is live (on by default on api.satsgate.org). On this gate, the prepaid balance is debited when the receipt is issued. Test mode stores the receipt and does not debit. Self-hosted `/v1/paywall/*` still debits on settle and still forwards from the proxy. Satsgate does not hold the sats or the USDC and does not refund buyers.
 
 ```bash
 curl -sI https://gate.satsgate.org/my-shop/blog/post
