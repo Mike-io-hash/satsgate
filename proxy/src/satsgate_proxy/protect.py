@@ -534,6 +534,7 @@ def protect(
     core_timeout: float = DEFAULT_CORE_TIMEOUT,
     transport: httpx.AsyncBaseTransport | None = None,
     mcp: Any = None,
+    powered_by: bool = True,
 ) -> Any:
     """Charge for an app's routes or MCP tools. Returns the app.
 
@@ -561,6 +562,9 @@ def protect(
     Fly.io, only when the request comes from Fly's proxy; ``off`` uses the TCP peer.
     A ``trusted_proxies`` list always wins.
     ``transport`` carries the calls to the Satsgate API (tests).
+    ``powered_by`` asks the Satsgate API for a Powered by Satsgate link on 402
+    responses and MCP payment notices. It is on by default. ``powered_by=False``
+    leaves those responses unchanged.
     """
     server = mcp
     built_from_server = False
@@ -601,6 +605,12 @@ def protect(
             fix="swap the two decorators",
         )
     mode = usdc if usdc is not None else (price_list.usdc if price_list is not None else "off")
+    if not isinstance(powered_by, bool):
+        raise _start_error(
+            "powered_by must be true or false",
+            error="bad_powered_by",
+            fix="pass powered_by=True, or leave it out",
+        )
     settings: Settings | None = None
     _visible_logs()
     if enabled:
@@ -612,6 +622,7 @@ def protect(
             max_response_bytes=max_response_bytes,
             usdc=mode,
             core_timeout=core_timeout,
+            powered_by=powered_by,
         )
         log.info(_ready_message(settings, price_list, source=prices_source, sats=sats, usdc=mode))
         if price_list is not None and price_list.kind == "api":
@@ -787,6 +798,7 @@ def _base_settings(
     platform: str = "auto",
     usdc: str,
     core_timeout: float = DEFAULT_CORE_TIMEOUT,
+    powered_by: bool = True,
 ) -> Settings:
     environ = {name: (os.environ.get(name) or "").strip() for name in _DOTENV_NAMES}
     from_dotenv = False
@@ -847,6 +859,7 @@ def _base_settings(
         "server": server,
         "limits": {"max_response_bytes": max_response_bytes},
         "routes": [_route_mapping(PaidSpec(1, "per_request", None, "satsgate-protect"), usdc)],
+        "powered_by": powered_by,
     }
     # The key comes from the environment or ./.env above. The unused origin secret never leaves memory.
     secret_env = {

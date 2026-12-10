@@ -83,6 +83,12 @@ def _debits() -> tuple:
         ).fetchone()
 
 
+def test_proxy_and_protect_stay_identical_with_powered_by_on_and_off(tmp_path, monkeypatch):
+    from test_protect_powered_by import test_proxy_and_protect_402_bytes_match_with_the_block_on_and_off
+
+    test_proxy_and_protect_402_bytes_match_with_the_block_on_and_off(tmp_path, monkeypatch)
+
+
 def test_proxy_lightning_charges_once_after_a_successful_origin(tmp_path, monkeypatch):
     module = _load_app(tmp_path)
     state = {"status": 500, "body": b"origin-down"}
