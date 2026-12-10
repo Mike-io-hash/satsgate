@@ -725,76 +725,78 @@ def _bind_sweep_state() -> None:
 
 
 def _watermark_clients() -> list[int]:
-    """Referral rows whose first paid top-up settled after the watermark. The mark is rebuilt at startup."""
+    """Unlinked referrals whose first paid top-up settled after the mark.
+
+    The mark is ``(settled_at, id)``. It is rebuilt at startup, then advanced over every
+    settled row examined, including top-ups that are not referrals.
+    """
     _bind_sweep_state()
     with db._connect(config.DB_PATH) as conn:
         if _SWEEP_STATE["watermark"] is None:
             row = conn.execute(
                 """
-                SELECT COALESCE(MAX(rowid), 0) FROM topups
-                WHERE status = 'settled' AND (
+                SELECT settled_at, id FROM topups
+                WHERE status = 'settled' AND settled_at IS NOT NULL AND (
                   (COALESCE(rail, '') != 'x402' AND (network IS NULL OR network = ''))
                   OR network = 'eip155:8453'
                 )
                   AND client_id NOT IN (
-                    SELECT referred_client_id FROM referrals WHERE first_topup_ref IS NULL
+                    SELECT referred_client_id FROM referrals
+                    WHERE first_topup_ref IS NULL
+                      AND COALESCE(referred_status, '') != 'expired'
                   )
+                ORDER BY settled_at DESC, id DESC
+                LIMIT 1
                 """
             ).fetchone()
-            _SWEEP_STATE["watermark"] = int(row[0])
-        mark = int(_SWEEP_STATE["watermark"])
+            if row is None or row["settled_at"] is None:
+                _SWEEP_STATE["watermark"] = (0, 0)
+            else:
+                _SWEEP_STATE["watermark"] = (int(row["settled_at"]), int(row["id"]))
+        settled_at, topup_id = _SWEEP_STATE["watermark"]
         rows = conn.execute(
             """
-            SELECT t.rowid, t.client_id FROM topups t
-            JOIN referrals r ON r.referred_client_id = t.client_id
-            WHERE t.rowid > ? AND r.first_topup_ref IS NULL AND t.status = 'settled' AND (
+            SELECT t.id, t.settled_at, t.client_id, r.referred_client_id
+            FROM topups t
+            LEFT JOIN referrals r
+              ON r.referred_client_id = t.client_id
+             AND r.first_topup_ref IS NULL
+             AND COALESCE(r.referred_status, '') != 'expired'
+            WHERE t.status = 'settled' AND t.settled_at IS NOT NULL AND (
               (COALESCE(t.rail, '') != 'x402' AND (t.network IS NULL OR t.network = ''))
               OR t.network = 'eip155:8453'
             )
-            ORDER BY t.rowid
+              AND (t.settled_at > ? OR (t.settled_at = ? AND t.id > ?))
+            ORDER BY t.settled_at, t.id
             """,
-            (mark,),
+            (int(settled_at), int(settled_at), int(topup_id)),
         ).fetchall()
     if rows:
-        _SWEEP_STATE["watermark"] = max(int(row[0]) for row in rows)
-    return [int(row[1]) for row in rows]
+        last = rows[-1]
+        _SWEEP_STATE["watermark"] = (int(last["settled_at"]), int(last["id"]))
+    return [int(row["client_id"]) for row in rows if row["referred_client_id"] is not None]
 
 
 def _due_ids(moment: int, limit: int) -> list[int]:
+    """Rows whose next check is due. Final rows are not read. Missing checks wait for the full pass."""
     with db._connect(config.DB_PATH) as conn:
         rows = conn.execute(DUE_SQL, (int(moment), int(limit))).fetchall()
-        pending = conn.execute(
-            """
-            SELECT referred_client_id FROM referrals
-            WHERE next_check_at IS NULL
-              AND NOT (
-                first_topup_ref IS NOT NULL
-                AND referred_status IN ('rewarded', 'denied', 'expired')
-                AND referrer_status IN ('rewarded', 'denied', 'expired')
-              )
-            ORDER BY referred_client_id
-            LIMIT ?
-            """,
-            (int(limit),),
-        ).fetchall()
-    found = [int(row[0]) for row in rows]
-    for row in pending:
-        client_id = int(row[0])
-        if client_id not in found:
-            found.append(client_id)
-    return found[: int(limit)]
+    return [int(row[0]) for row in rows]
 
 
 def _non_final_ids() -> list[int]:
+    """Every open row, including a 0.21.0 row whose next check is still missing. Once a day."""
     with db._connect(config.DB_PATH) as conn:
         rows = conn.execute(
             """
             SELECT referred_client_id FROM referrals
-            WHERE NOT (
-              first_topup_ref IS NOT NULL
-              AND referred_status IN ('rewarded', 'denied', 'expired')
-              AND referrer_status IN ('rewarded', 'denied', 'expired')
-            )
+            WHERE (first_topup_ref IS NULL AND COALESCE(referred_status, '') != 'expired')
+               OR (
+                 first_topup_ref IS NOT NULL AND (
+                   COALESCE(referred_status, '') NOT IN ('rewarded', 'denied', 'expired')
+                   OR COALESCE(referrer_status, '') NOT IN ('rewarded', 'denied', 'expired')
+                 )
+               )
             ORDER BY COALESCE(first_topup_at, 0), referred_client_id
             """
         ).fetchall()
@@ -814,7 +816,17 @@ def _schedule_unfunded(client_id: int) -> bool:
             """,
             (int(client_id),),
         ).fetchone()
-        if row is None or row["first_topup_ref"] or row["referred_status"] == "expired":
+        if row is None:
+            conn.execute("ROLLBACK")
+            return False
+        if not row["first_topup_ref"] and row["referred_status"] == "expired":
+            conn.execute(
+                "UPDATE referrals SET next_check_at = NULL WHERE referred_client_id = ?",
+                (int(client_id),),
+            )
+            conn.execute("COMMIT")
+            return False
+        if row["first_topup_ref"]:
             conn.execute("ROLLBACK")
             return False
         due = int(row["created_at"]) + _WINDOW_SECONDS
@@ -835,14 +847,36 @@ def touch(client_id: int) -> None:
         return
     moment = now()
     with db._connect(config.DB_PATH) as conn:
+        open_rows = conn.execute(
+            """
+            SELECT referred_client_id FROM referrals
+            WHERE (referred_client_id = ? OR referrer_client_id = ?)
+              AND (
+                (first_topup_ref IS NULL AND COALESCE(referred_status, '') != 'expired')
+                OR (
+                  first_topup_ref IS NOT NULL AND (
+                    COALESCE(referred_status, '') NOT IN ('rewarded', 'denied', 'expired')
+                    OR COALESCE(referrer_status, '') NOT IN ('rewarded', 'denied', 'expired')
+                  )
+                )
+              )
+            """,
+            (int(client_id), int(client_id)),
+        ).fetchall()
+        if not open_rows:
+            return
         conn.execute(
             """
             UPDATE referrals SET next_check_at = ?
             WHERE (referred_client_id = ? OR referrer_client_id = ?)
-              AND NOT (
-                first_topup_ref IS NOT NULL
-                AND referred_status IN ('rewarded', 'denied', 'expired')
-                AND referrer_status IN ('rewarded', 'denied', 'expired')
+              AND (
+                (first_topup_ref IS NULL AND COALESCE(referred_status, '') != 'expired')
+                OR (
+                  first_topup_ref IS NOT NULL AND (
+                    COALESCE(referred_status, '') NOT IN ('rewarded', 'denied', 'expired')
+                    OR COALESCE(referrer_status, '') NOT IN ('rewarded', 'denied', 'expired')
+                  )
+                )
               )
             """,
             (int(moment), int(client_id), int(client_id)),
@@ -984,13 +1018,14 @@ def attach_signup(client_id: int, raw: object) -> dict:
             return {"status": "not_found", "fix": _FIX_USE}
         moment = now()
         try:
+            created = _created_at(conn, int(client_id)) or moment
             conn.execute(
                 """
                 INSERT INTO referrals(
-                  referred_client_id, referrer_client_id, attached_at, attached_via, updated_at
-                ) VALUES(?, ?, ?, 'signup', ?)
+                  referred_client_id, referrer_client_id, attached_at, attached_via, updated_at, next_check_at
+                ) VALUES(?, ?, ?, 'signup', ?, ?)
                 """,
-                (int(client_id), int(owner["client_id"]), moment, moment),
+                (int(client_id), int(owner["client_id"]), moment, moment, int(created) + _WINDOW_SECONDS),
             )
         except sqlite3.IntegrityError:
             conn.execute("ROLLBACK")
@@ -1067,10 +1102,10 @@ def attach_put(client_id: int, raw: object) -> dict:
         conn.execute(
             """
             INSERT INTO referrals(
-              referred_client_id, referrer_client_id, attached_at, attached_via, updated_at
-            ) VALUES(?, ?, ?, 'put', ?)
+              referred_client_id, referrer_client_id, attached_at, attached_via, updated_at, next_check_at
+            ) VALUES(?, ?, ?, 'put', ?, ?)
             """,
-            (int(client_id), int(owner["client_id"]), moment, moment),
+            (int(client_id), int(owner["client_id"]), moment, moment, int(created) + _WINDOW_SECONDS),
         )
         body = _success_body(conn, int(client_id))
         conn.execute("COMMIT")

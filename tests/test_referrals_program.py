@@ -417,10 +417,11 @@ def test_pending_referrer_is_credited_by_the_sweep_and_then_expires(tmp_path) ->
             """
             UPDATE referrals SET first_topup_ref = 'old', first_topup_at = ?, principal_sats = 1000,
               reward_msat = 1000000, referred_status = 'pending', referred_reason = 'referred_needs_payout',
-              referrer_status = 'pending', referrer_reason = 'referrer_not_eligible', referrer_due_until = ?
+              referrer_status = 'pending', referrer_reason = 'referrer_not_eligible', referrer_due_until = ?,
+              next_check_at = ?
             WHERE referred_client_id = ?
             """,
-            (fixed - (200 * 86400), fixed - 86400, other),
+            (fixed - (200 * 86400), fixed - 86400, fixed - 86400, other),
         )
         assert module.referrals.sweep_once()["expired"] >= 1
         expired = _rows(

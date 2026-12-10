@@ -27,7 +27,7 @@ from test_referrals_program import (
 def _due(module, moment: int) -> None:
     module.referrals._bind_sweep_state()
     module.referrals._SWEEP_STATE["full_at"] = moment
-    module.referrals._SWEEP_STATE["watermark"] = 10**12
+    module.referrals._SWEEP_STATE["watermark"] = (10**12, 10**12)
 
 
 def _insert_waiting(module, referrer: int, referred: int, when: int, check_at: int) -> None:
@@ -88,13 +88,14 @@ def test_a_missed_topup_is_found_from_the_watermark(tmp_path: Path) -> None:
         module.referrals.sweep_once()
         _topup(module, referred, 1500, fixed)
         # The hook did not run. The watermark is behind this top-up.
-        module.referrals._SWEEP_STATE["watermark"] = 0
+        module.referrals._SWEEP_STATE["watermark"] = (0, 0)
         module.referrals._SWEEP_STATE["full_at"] = fixed
         assert module.referrals.sweep_once()["credited"] >= 1
         # A restart rebuilds the mark from what is already linked, then sees only newer top-ups.
         module.referrals._SWEEP_STATE["watermark"] = None
         module.referrals._watermark_clients()
-        assert int(module.referrals._SWEEP_STATE["watermark"]) >= 1
+        settled_at, topup_id = module.referrals._SWEEP_STATE["watermark"]
+        assert settled_at >= 1 and topup_id >= 1
 
 
 def test_touch_is_due_immediately_and_the_recheck_covers_the_rest(tmp_path: Path) -> None:
@@ -144,6 +145,8 @@ def test_null_rows_are_scheduled_on_the_first_pass(tmp_path: Path) -> None:
         _key, referred = _account(http)
         _attach(module, referred, referrer, moment)
         _sql(module, "UPDATE referrals SET next_check_at = NULL WHERE referred_client_id = ?", (referred,))
+        # The app thread may already have taken the startup pass. This is the migration pass.
+        module.referrals._SWEEP_STATE["full_at"] = 0
         module.referrals.sweep_once()
         row = _rows(module, "SELECT next_check_at FROM referrals")[0]
         assert row["next_check_at"] is not None
@@ -164,6 +167,7 @@ def test_unfunded_and_pending_shares_expire_on_time(tmp_path: Path) -> None:
         _accept(http, referred_key)
         _sql(module, "UPDATE clients SET created_at = ? WHERE id IN (?, ?)", (created, referrer, referred))
         _attach(module, referred, referrer, created)
+        module.referrals._SWEEP_STATE["full_at"] = 0
         module.referrals.sweep_once()
         clock["now"] = created + module.referrals._WINDOW_SECONDS + 5
         _due(module, clock["now"])
@@ -359,3 +363,230 @@ def test_the_migration_is_idempotent_and_rewrites_nothing(tmp_path: Path) -> Non
         columns = {row[1] for row in conn.execute("PRAGMA table_info(referrals)").fetchall()}
     assert "next_check_at" in columns
     assert "idx_referrals_next_check" in indexes
+
+
+def _trace_writes(module):
+    begins = {"n": 0}
+    original = module.db._connect
+
+    def wrapped(path):
+        conn = original(path)
+
+        def trace(statement: str) -> None:
+            if statement.upper().startswith("BEGIN"):
+                begins["n"] += 1
+
+        conn.set_trace_callback(trace)
+        return conn
+
+    module.db._connect = wrapped
+    return begins
+
+
+def _vm_steps(module, fn) -> int:
+    steps = {"n": 0}
+    original = module.db._connect
+
+    def wrapped(path):
+        conn = original(path)
+
+        def tick() -> int:
+            steps["n"] += 1
+            return 0
+
+        conn.set_progress_handler(tick, 1)
+        return conn
+
+    module.db._connect = wrapped
+    try:
+        fn()
+    finally:
+        module.db._connect = original
+    return steps["n"]
+
+
+def test_expired_unfunded_rows_are_not_opened_again(tmp_path: Path) -> None:
+    module = _open(tmp_path)
+    moment = _stamp(datetime(2026, 12, 20))
+    module.referrals.now = lambda: moment
+    with TestClient(module.app) as http:
+        referrer_key, referrer = _account(http)
+        _accept(http, referrer_key)
+        for offset in range(50):
+            _key, referred = _account(http)
+            _attach(module, referred, referrer, moment - offset)
+            _sql(
+                module,
+                """
+                UPDATE referrals SET referred_status = 'expired', referred_reason = 'window_closed',
+                  referrer_status = 'expired', referrer_reason = 'window_closed', next_check_at = NULL
+                WHERE referred_client_id = ?
+                """,
+                (referred,),
+            )
+        calls = {"n": 0}
+        original = module.referrals._schedule_unfunded
+
+        def wrapped(*args, **kwargs):
+            calls["n"] += 1
+            return original(*args, **kwargs)
+
+        module.referrals._schedule_unfunded = wrapped
+        begins = _trace_writes(module)
+        _due(module, moment)
+        for _ in range(2):
+            module.referrals.sweep_once()
+        module.referrals.touch(referrer)
+        module.referrals.sweep_once()
+        assert calls["n"] == 0
+        assert begins["n"] == 0
+        still = _rows(module, "SELECT COUNT(*) AS n FROM referrals WHERE next_check_at IS NOT NULL")
+        assert int(still[0]["n"]) == 0
+
+
+def test_a_tick_does_not_read_final_rows(tmp_path: Path) -> None:
+    module = _open(tmp_path)
+    moment = _stamp(datetime(2026, 12, 20))
+    module.referrals.now = lambda: moment
+    steps_by_size: dict[int, int] = {}
+    with TestClient(module.app) as http:
+        referrer_key, referrer = _account(http)
+        _accept(http, referrer_key)
+        due_ids = []
+        for _ in range(3):
+            _key, referred = _account(http)
+            _insert_waiting(module, referrer, referred, moment - 10, moment - 1)
+            due_ids.append(referred)
+
+        def measure(total: int) -> None:
+            have = _rows(module, "SELECT COUNT(*) AS n FROM referrals WHERE referred_status = 'rewarded'")
+            missing = total - int(have[0]["n"])
+            with module.db._connect(module.config.DB_PATH) as conn:
+                for offset in range(missing):
+                    cur = conn.execute(
+                        "INSERT INTO clients(api_key_hash, credits, created_at) VALUES(?, 0, ?)",
+                        (f"final-{total}-{offset}", moment),
+                    )
+                    referred = int(cur.lastrowid)
+                    conn.execute(
+                        """
+                        INSERT INTO referrals(
+                          referred_client_id, referrer_client_id, attached_at, attached_via,
+                          first_topup_ref, first_topup_at, referred_status, referrer_status, updated_at, next_check_at
+                        ) VALUES(?, ?, ?, 'put', ?, ?, 'rewarded', 'rewarded', ?, NULL)
+                        """,
+                        (referred, referrer, moment, f"done-{total}-{offset}", moment, moment),
+                    )
+            _sql(
+                module,
+                "UPDATE referrals SET next_check_at = ? WHERE referred_client_id IN (?, ?, ?)",
+                (moment - 1, *due_ids),
+            )
+            _due(module, moment)
+
+            def once() -> None:
+                module.referrals.sweep_once()
+
+            steps_by_size[total] = _vm_steps(module, once)
+
+        measure(10)
+        measure(3000)
+    # The due work is the same. Reading the final rows would make the larger set much more expensive.
+    assert steps_by_size[3000] < steps_by_size[10] * 3
+    with sqlite3.connect(module.config.DB_PATH) as conn:
+        plan = " ".join(
+            " ".join(str(part) for part in row)
+            for row in conn.execute("EXPLAIN QUERY PLAN " + module.referrals.DUE_SQL, (moment, 10)).fetchall()
+        )
+    assert "idx_referrals_next_check" in plan
+    assert "idx_referrals_unchecked" not in plan
+
+
+def test_an_earlier_topup_that_settles_later_is_still_credited(tmp_path: Path) -> None:
+    module = _open(tmp_path)
+    created = _stamp(datetime(2026, 12, 10))
+    fixed = _stamp(datetime(2026, 12, 20))
+    module.referrals.now = lambda: fixed
+    with TestClient(module.app) as http:
+        referrer, first, _code = _ready_pair(module, http, created)
+        second_key, second = _account(http)
+        _accept(http, second_key)
+        _payee(module, second, "second@pay.example")
+        _sql(module, "UPDATE clients SET created_at = ? WHERE id = ?", (created, second))
+        _attach(module, first, referrer, fixed)
+        _attach(module, second, referrer, fixed)
+        _sql(
+            module,
+            """
+            INSERT INTO topups(payment_hash, invoice, sats, credits, status, client_id, created_at)
+            VALUES('top-a', 'invoice', 1500, 1500, 'pending', ?, ?)
+            """,
+            (first, fixed),
+        )
+        _sql(
+            module,
+            """
+            INSERT INTO topups(payment_hash, invoice, sats, credits, status, client_id, created_at)
+            VALUES('top-b', 'invoice', 1500, 1500, 'pending', ?, ?)
+            """,
+            (second, fixed + 1),
+        )
+        _sql(
+            module,
+            "UPDATE topups SET status = 'settled', settled_at = ? WHERE payment_hash = 'top-b'",
+            (fixed + 10,),
+        )
+        module.referrals._SWEEP_STATE["full_at"] = fixed
+        module.referrals._SWEEP_STATE["watermark"] = None
+        assert module.referrals.sweep_once()["credited"] >= 1
+        second_row = _rows(module, "SELECT first_topup_ref FROM referrals WHERE referred_client_id = ?", (second,))[0]
+        assert second_row["first_topup_ref"] == "top-b"
+        _sql(
+            module,
+            "UPDATE topups SET status = 'settled', settled_at = ? WHERE payment_hash = 'top-a'",
+            (fixed + 20,),
+        )
+        assert module.referrals.sweep_once()["credited"] >= 1
+        first_row = _rows(module, "SELECT first_topup_ref FROM referrals WHERE referred_client_id = ?", (first,))[0]
+        assert first_row["first_topup_ref"] == "top-a"
+
+
+def test_unrelated_settled_topups_advance_the_mark(tmp_path: Path) -> None:
+    module = _open(tmp_path)
+    moment = _stamp(datetime(2026, 12, 20))
+    module.referrals.now = lambda: moment
+    with TestClient(module.app) as http:
+        _key, client_id = _account(http)
+        with module.db._connect(module.config.DB_PATH) as conn:
+            for offset in range(30):
+                conn.execute(
+                    """
+                    INSERT INTO topups(
+                      payment_hash, invoice, sats, credits, status, client_id, created_at, settled_at
+                    ) VALUES(?, 'invoice', 100, 100, 'settled', ?, ?, ?)
+                    """,
+                    (f"other-{offset}", client_id, moment, moment + offset + 1),
+                )
+        module.referrals._SWEEP_STATE["watermark"] = (0, 0)
+        found = module.referrals._watermark_clients()
+        assert found == []
+        mark = module.referrals._SWEEP_STATE["watermark"]
+        assert mark[0] == moment + 30
+        again = module.referrals._watermark_clients()
+        assert again == []
+        assert module.referrals._SWEEP_STATE["watermark"] == mark
+        with sqlite3.connect(module.config.DB_PATH) as conn:
+            plan = " ".join(
+                " ".join(str(part) for part in row)
+                for row in conn.execute(
+                    """
+                    EXPLAIN QUERY PLAN
+                    SELECT id FROM topups
+                    WHERE status = 'settled' AND settled_at IS NOT NULL
+                      AND (settled_at > ? OR (settled_at = ? AND id > ?))
+                    ORDER BY settled_at, id
+                    """,
+                    (mark[0], mark[0], mark[1]),
+                ).fetchall()
+            )
+        assert "idx_topups_settled" in plan
