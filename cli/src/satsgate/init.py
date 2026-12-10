@@ -116,6 +116,7 @@ class InitOptions:
     rotate_secret: bool = False
     target: str | None = None
     app_name: str | None = None
+    ref: str | None = None
 
 
 @dataclass
@@ -159,6 +160,9 @@ class _Run:
     detection: dict[str, Any] | None = None
     config_state: str = "new"
     terms: dict[str, Any] | None = None
+    referral_lines: list[str] = field(default_factory=list)
+    referred_by: Any = None
+    client_referral: dict[str, Any] | None = None
     action_required: list[dict[str, str]] = field(default_factory=list)
     lud21_shown: str | None = None  # the LUD-21 detail already printed, so it is not repeated
     lud21_offered: bool = False  # "Try another Lightning Address?" was already asked when the address was typed
@@ -400,6 +404,7 @@ def _payload(run: _Run) -> dict[str, Any]:
         "test_402": run.test_402,
         "lud21": run.lud21,
         "terms": run.terms,
+        "referral": _referral_json(run),
         "address_options": run.address_options,
         "start_command": run.start_command,
         "target": run.target_block,
@@ -428,6 +433,49 @@ def _payload(run: _Run) -> dict[str, Any]:
     return body
 
 
+def _referral_code(run: _Run) -> str | None:
+    raw = getattr(run.options, "ref", None)
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    from satsgate.referral import normalize
+
+    return normalize(raw)
+
+
+def _remember_referral(run: _Run, info: dict[str, Any]) -> None:
+    block = info.get("referral")
+    run.client_referral = block if isinstance(block, dict) else None
+
+
+def _referral_json(run: _Run) -> dict[str, Any] | None:
+    from satsgate.referral import json_block
+
+    return json_block(run.client_referral, run.referred_by, gave_ref=_referral_code(run) is not None)
+
+
+def _referral_closing(run: _Run) -> list[str]:
+    from satsgate.referral import closing_lines
+
+    return closing_lines(run.client_referral, run.mode)
+
+
+def _apply_referral(run: _Run, api_url: str, key: str, transport: Any) -> None:
+    """Existing account: ``init --ref`` does what ``satsgate referral --use`` does. It never opens another account."""
+    code = _referral_code(run)
+    if code is None:
+        return
+    from satsgate.referral import FIX_USE, put_code
+
+    try:
+        outcome = put_code(api_url, key, code, transport)
+    except httpx.HTTPError as exc:
+        run.referred_by = {"status": "not_attached", "error": "network", "detail": exc.__class__.__name__, "fix": FIX_USE}
+        run.referral_lines = [exc.__class__.__name__, FIX_USE]
+        return
+    run.referred_by = outcome["referred_by"]
+    run.referral_lines = list(outcome.get("lines") or [])
+
+
 def _emit(console: _Console, run: _Run) -> None:
     if console.human:
         if run.exit_code == 0 and run.status == "terms_required" and run.terms:
@@ -442,6 +490,9 @@ def _emit(console: _Console, run: _Run) -> None:
             console.say(run.error["message"])
             if run.fix:
                 console.say(_person_fix(run.fix, run.options))
+        if run.exit_code == 0:
+            for line in _referral_closing(run):
+                console.say(line)
         return
     console.stdout.write(json.dumps(_payload(run)) + "\n")
 
@@ -783,11 +834,24 @@ def _backup_account(run: _Run, root: Path, key: str, transport: Any, api_url: st
     return True
 
 
+def _open_account_body(api_url: str, transport: Any, code: str | None) -> dict:
+    """Open the account. A well-formed code is sent once; 422 retries once with an empty body."""
+    from satsgate.referral import SignupRejected, create_with_code, well_formed
+
+    if code and well_formed(code):
+        try:
+            return create_with_code(api_url, code, transport)
+        except SignupRejected:
+            return create_account(base_url=api_url, transport=transport)
+    return create_account(base_url=api_url, transport=transport)
+
+
 def _open_account(
     run: _Run, api_url: str, transport: Any, root: Path, *, state: str = "created", command: str = "init"
 ) -> str | None:
+    code = _referral_code(run)
     try:
-        opened = create_account(base_url=api_url, transport=transport)
+        opened = _open_account_body(api_url, transport, code)
     except SatsgateError as exc:
         if exc.status_code == 429:
             data = exc.data or {}
@@ -808,6 +872,15 @@ def _open_account(
         _fail(run, code="network", step="create_account", message=exc.__class__.__name__, exit_code=1, status="failed")
         return None
     key = str(opened["api_key"])
+    if code is not None:
+        from satsgate.referral import FIX_USE, from_signup, notice_not_found, signup_lines, well_formed
+
+        if well_formed(code):
+            run.referred_by = from_signup(opened.get("referral"))
+            run.referral_lines = signup_lines(run.referred_by, code)
+        else:
+            run.referred_by = {"status": "not_found", "fix": FIX_USE}
+            run.referral_lines = [notice_not_found(None)]
     run.client_id = int(opened["client_id"])
     terms = opened.get("terms_url")
     if isinstance(terms, str) and terms:
@@ -2206,6 +2279,9 @@ def _finish_success(run: _Run, console: _Console) -> None:
             "fingerprint": key_fingerprint(run.account_key),
             "reused": run.reused_account,
         }
+    if console.human:
+        for line in run.referral_lines:
+            console.say(line)
     if console.human and run.account:
         console.say(f"Account {run.account['key_preview']} (fingerprint {run.account['fingerprint']}, the key itself is in .satsgate/account.env)")
         if run.api_key:
@@ -3590,6 +3666,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             return
         run.account_key = saved_key_use
         run.client_id = int((body or {}).get("client_id") or 0)
+        _apply_referral(run, raw_url, saved_key_use, sdk_transport)
         _mark(run, root, account_file, "unchanged", restricted=True)
         ignore = root / ".satsgate" / ".gitignore"
         if ignore.exists():
@@ -3611,6 +3688,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     client = _client(raw_url, run.account_key, sdk_transport)
     try:
         peeked = client.get_client()
+        _remember_referral(run, peeked)
         terms = peeked.get("terms_url")
         if isinstance(terms, str) and terms:
             run.terms_url = terms

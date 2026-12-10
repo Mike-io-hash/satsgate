@@ -24,7 +24,7 @@ def test_init_version_line_names_the_three_packages() -> None:
     assert stdout.getvalue() == text
     parser = build_parser()
     sub = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
-    assert list(sub.choices) == ["init", "try", "price", "status"]
+    assert list(sub.choices) == ["init", "try", "price", "status", "referral"]
     assert "init" in parser.format_help()
     check = next(action for action in sub.choices["try"]._actions if "--check" in action.option_strings)
     assert check.help == "Check a pending try. Once it is paid, unlock the demo once and print the response."

@@ -73,7 +73,7 @@ jobs:
           python -m pip install -U pip
           pip install -r requirements.txt -r requirements-dev.txt -r proxy/requirements.txt
           pip install -e sdk/python -e proxy -e cli
-          pytest -q tests/test_init_*.py tests/test_paso_e.py tests/test_paso_e2.py tests/test_paso_e2_terms.py tests/test_paso_e2_lud21_usdc.py tests/test_paso_e2_d8_d10.py tests/test_cli_0_8_1.py
+          pytest -q tests/test_init_*.py tests/test_paso_e.py tests/test_paso_e2.py tests/test_paso_e2_terms.py tests/test_paso_e2_lud21_usdc.py tests/test_paso_e2_d8_d10.py tests/test_cli_0_8_1.py tests/test_cli_referral.py
 
   web:
     runs-on: ubuntu-latest
