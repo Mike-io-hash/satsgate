@@ -26,6 +26,9 @@ MAX_PER_YEAR = 20
 CODE_RE = r"^ref-[0-9A-HJKMNP-TV-Z]{6}$"
 SWEEP_INTERVAL_SECONDS = 60
 SWEEP_BATCH = 100
+RECHECK_SECONDS = 6 * 3600
+SWEEP_TICK_ROWS = 20 * SWEEP_BATCH
+FULL_PASS_SECONDS = 24 * 3600
 
 _CODE = re.compile(CODE_RE)
 _ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -340,6 +343,79 @@ def _grant(conn: sqlite3.Connection, *, client_id: int, referred_id: int, role: 
     )
 
 
+def _queued_behind(conn: sqlite3.Connection, row: sqlite3.Row, role: int) -> bool:
+    """True when a monthly-cap share with a smaller queue key is still waiting.
+
+    The key is (first_topup_at, referred_client_id, role) and the referred share
+    is before the referrer share of the same top-up.
+    """
+    topup_at = int(row["first_topup_at"] or 0)
+    referred_id = int(row["referred_client_id"])
+    found = conn.execute(
+        """
+        SELECT 1 FROM referrals
+        WHERE referred_client_id != ?
+          AND (
+            (
+              referred_reason = 'monthly_cap' AND (
+                COALESCE(first_topup_at, 0) < ?
+                OR (COALESCE(first_topup_at, 0) = ? AND referred_client_id < ?)
+                OR (COALESCE(first_topup_at, 0) = ? AND referred_client_id = ? AND 0 < ?)
+              )
+            )
+            OR (
+              referrer_reason = 'monthly_cap' AND (
+                COALESCE(first_topup_at, 0) < ?
+                OR (COALESCE(first_topup_at, 0) = ? AND referred_client_id < ?)
+                OR (COALESCE(first_topup_at, 0) = ? AND referred_client_id = ? AND 1 < ?)
+              )
+            )
+          )
+        LIMIT 1
+        """,
+        (
+            referred_id,
+            topup_at, topup_at, referred_id, topup_at, referred_id, role,
+            topup_at, topup_at, referred_id, topup_at, referred_id, role,
+        ),
+    ).fetchone()
+    return found is not None
+
+
+def _next_month(moment: int) -> int:
+    current = datetime.fromtimestamp(int(moment), tz=timezone.utc)
+    if current.month == 12:
+        nxt = datetime(current.year + 1, 1, 1, tzinfo=timezone.utc)
+    else:
+        nxt = datetime(current.year, current.month + 1, 1, tzinfo=timezone.utc)
+    return int(nxt.timestamp())
+
+
+def _next_check(conn: sqlite3.Connection, row: sqlite3.Row, decision: _Decision, moment: int) -> int | None:
+    """The next moment this row could change. None when both shares are final."""
+    finals = {"rewarded", "denied", "expired"}
+    if not row["first_topup_ref"]:
+        created = _created_at(conn, int(row["referred_client_id"])) or int(row["attached_at"])
+        return int(created) + _WINDOW_SECONDS
+    if decision.referred_status in finals and decision.referrer_status in finals:
+        return None
+    due = int(row["first_topup_at"] or moment) + _WINDOW_SECONDS
+    times: list[int] = []
+    shares = (
+        (decision.referred_status, decision.referred_reason, due),
+        (decision.referrer_status, decision.referrer_reason, decision.referrer_due or due),
+    )
+    for status, reason, deadline in shares:
+        if status in finals:
+            continue
+        if reason == "monthly_cap":
+            times.append(_next_month(moment))
+            continue
+        limit = int(deadline) if deadline else moment + RECHECK_SECONDS
+        times.append(min(limit, int(moment) + RECHECK_SECONDS))
+    return min(times) if times else None
+
+
 class _Decision:
     def __init__(self) -> None:
         self.referred_status = "pending"
@@ -401,12 +477,12 @@ def _decide(conn: sqlite3.Connection, row: sqlite3.Row, *, moment: int, used_sat
         elif not _has_payout(conn, referred_id):
             decision.referred_status = "expired" if referred_past else "pending"
             decision.referred_reason = "referred_needs_payout"
-        elif used_sats + reward_sats > int(config.REFERRAL_MONTHLY_CAP_SATS):
-            decision.referred_status = "pending"
-            decision.referred_reason = "monthly_cap"
         elif referred_past:
             decision.referred_status = "expired"
-            decision.referred_reason = row["referred_reason"] or "referred_needs_terms"
+            decision.referred_reason = "window_closed"
+        elif used_sats + reward_sats > int(config.REFERRAL_MONTHLY_CAP_SATS) or _queued_behind(conn, row, 0):
+            decision.referred_status = "pending"
+            decision.referred_reason = "monthly_cap"
         else:
             balance = _grant(
                 conn, client_id=referred_id, referred_id=referred_id, role="referred", msat=msat, moment=moment
@@ -448,14 +524,20 @@ def _decide(conn: sqlite3.Connection, row: sqlite3.Row, *, moment: int, used_sat
         decision.referrer_status = "expired" if referrer_past else "pending"
         decision.referrer_reason = "referrer_not_eligible"
         return decision, used_sats
-    if used_sats + reward_sats > int(config.REFERRAL_MONTHLY_CAP_SATS):
+    same_row_waiting = decision.referred_status == "pending" and decision.referred_reason == "monthly_cap"
+    if referrer_past and not referrer_capped:
+        decision.referrer_status = "expired"
+        decision.referrer_reason = "window_closed"
+        decision.referrer_due = None
+        return decision, used_sats
+    if (
+        used_sats + reward_sats > int(config.REFERRAL_MONTHLY_CAP_SATS)
+        or same_row_waiting
+        or _queued_behind(conn, row, 1)
+    ):
         decision.referrer_status = "pending"
         decision.referrer_reason = "monthly_cap"
         decision.referrer_due = None
-        return decision, used_sats
-    if referrer_past:
-        decision.referrer_status = "expired"
-        decision.referrer_reason = row["referrer_reason"] or "referrer_not_eligible"
         return decision, used_sats
     balance = _grant(conn, client_id=referrer_id, referred_id=referred_id, role="referrer", msat=msat, moment=moment)
     decision.referrer_status = "rewarded"
@@ -465,13 +547,15 @@ def _decide(conn: sqlite3.Connection, row: sqlite3.Row, *, moment: int, used_sat
     return decision, used_sats + reward_sats
 
 
-def _write_decision(conn: sqlite3.Connection, referred_id: int, decision: _Decision, moment: int) -> None:
+def _write_decision(
+    conn: sqlite3.Connection, referred_id: int, decision: _Decision, moment: int, next_check: int | None
+) -> None:
     conn.execute(
         """
         UPDATE referrals SET
           referred_status = ?, referred_reason = ?,
           referrer_status = ?, referrer_reason = ?, referrer_due_until = ?,
-          updated_at = ?
+          updated_at = ?, next_check_at = ?
         WHERE referred_client_id = ?
         """,
         (
@@ -481,6 +565,7 @@ def _write_decision(conn: sqlite3.Connection, referred_id: int, decision: _Decis
             decision.referrer_reason,
             decision.referrer_due,
             int(moment),
+            next_check,
             int(referred_id),
         ),
     )
@@ -532,7 +617,7 @@ def _evaluate_locked(conn: sqlite3.Connection, client_id: int, *, only_if_new: b
         return []
     moment = now()
     decision, _used = _decide(conn, row, moment=moment, used_sats=_month_used_sats(conn, moment))
-    _write_decision(conn, int(client_id), decision, moment)
+    _write_decision(conn, int(client_id), decision, moment, _next_check(conn, row, decision, moment))
     return decision.notices
 
 
@@ -621,73 +706,192 @@ def _walk_keyset(first_sql: str, next_sql: str, args: tuple, cursor) -> list[int
     return found
 
 
+# Per database: the first sweep_once is a full pass, then only due rows until 24 hours pass.
+_SWEEP_STATE: dict[str, object] = {"db": None, "full_at": 0, "watermark": None}
+
+# Due rows only. The partial index serves this; a tick with nothing due reads no referral backlog.
+DUE_SQL = """
+SELECT referred_client_id FROM referrals
+WHERE next_check_at <= ?
+ORDER BY COALESCE(first_topup_at, 0), referred_client_id
+LIMIT ?
+"""
+
+_PAID_TOPUP = """
+status = 'settled' AND (
+  (COALESCE(rail, '') != 'x402' AND (network IS NULL OR network = ''))
+  OR network = 'eip155:8453'
+)
+"""
+
+
+def _bind_sweep_state() -> None:
+    if _SWEEP_STATE["db"] != config.DB_PATH:
+        _SWEEP_STATE["db"] = config.DB_PATH
+        _SWEEP_STATE["full_at"] = 0
+        _SWEEP_STATE["watermark"] = None
+
+
+def _paid_topup_sql(where: str) -> str:
+    return f"SELECT rowid, client_id FROM topups WHERE {_PAID_TOPUP} AND {where}"
+
+
+def _watermark_clients() -> list[int]:
+    """Referral rows whose first paid top-up settled after the watermark. The mark is rebuilt at startup."""
+    _bind_sweep_state()
+    with db._connect(config.DB_PATH) as conn:
+        if _SWEEP_STATE["watermark"] is None:
+            row = conn.execute(
+                f"""
+                SELECT COALESCE(MAX(rowid), 0) FROM topups
+                WHERE {_PAID_TOPUP}
+                  AND client_id NOT IN (
+                    SELECT referred_client_id FROM referrals WHERE first_topup_ref IS NULL
+                  )
+                """
+            ).fetchone()
+            _SWEEP_STATE["watermark"] = int(row[0])
+        mark = int(_SWEEP_STATE["watermark"])
+        rows = conn.execute(
+            """
+            SELECT t.rowid, t.client_id FROM topups t
+            JOIN referrals r ON r.referred_client_id = t.client_id
+            WHERE t.rowid > ? AND r.first_topup_ref IS NULL AND t.status = 'settled' AND (
+              (COALESCE(t.rail, '') != 'x402' AND (t.network IS NULL OR t.network = ''))
+              OR t.network = 'eip155:8453'
+            )
+            ORDER BY t.rowid
+            """,
+            (mark,),
+        ).fetchall()
+    if rows:
+        _SWEEP_STATE["watermark"] = max(int(row[0]) for row in rows)
+    return [int(row[1]) for row in rows]
+
+
+def _due_ids(moment: int, limit: int) -> list[int]:
+    with db._connect(config.DB_PATH) as conn:
+        rows = conn.execute(DUE_SQL, (int(moment), int(limit))).fetchall()
+        pending = conn.execute(
+            """
+            SELECT referred_client_id FROM referrals
+            WHERE next_check_at IS NULL
+              AND NOT (
+                first_topup_ref IS NOT NULL
+                AND referred_status IN ('rewarded', 'denied', 'expired')
+                AND referrer_status IN ('rewarded', 'denied', 'expired')
+              )
+            ORDER BY referred_client_id
+            LIMIT ?
+            """,
+            (int(limit),),
+        ).fetchall()
+    found = [int(row[0]) for row in rows]
+    for row in pending:
+        client_id = int(row[0])
+        if client_id not in found:
+            found.append(client_id)
+    return found[: int(limit)]
+
+
+def _non_final_ids() -> list[int]:
+    with db._connect(config.DB_PATH) as conn:
+        rows = conn.execute(
+            """
+            SELECT referred_client_id FROM referrals
+            WHERE NOT (
+              first_topup_ref IS NOT NULL
+              AND referred_status IN ('rewarded', 'denied', 'expired')
+              AND referrer_status IN ('rewarded', 'denied', 'expired')
+            )
+            ORDER BY COALESCE(first_topup_at, 0), referred_client_id
+            """
+        ).fetchall()
+    return [int(row[0]) for row in rows]
+
+
+def _schedule_unfunded(client_id: int) -> bool:
+    """Set the expiry moment, or expire the row when that moment has passed. True when it expired."""
+    moment = now()
+    with db._connect(config.DB_PATH) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """
+            SELECT r.first_topup_ref, r.referred_status, c.created_at
+            FROM referrals r JOIN clients c ON c.id = r.referred_client_id
+            WHERE r.referred_client_id = ?
+            """,
+            (int(client_id),),
+        ).fetchone()
+        if row is None or row["first_topup_ref"] or row["referred_status"] == "expired":
+            conn.execute("ROLLBACK")
+            return False
+        due = int(row["created_at"]) + _WINDOW_SECONDS
+        if moment > due:
+            conn.execute("ROLLBACK")
+            return _expire_unfunded(client_id)
+        conn.execute(
+            "UPDATE referrals SET next_check_at = ? WHERE referred_client_id = ?",
+            (due, int(client_id)),
+        )
+        conn.execute("COMMIT")
+    return False
+
+
+def touch(client_id: int) -> None:
+    """Make this account's open referral rows due on the next tick. One indexed update, after the caller's commit."""
+    if not config.REFERRALS:
+        return
+    moment = now()
+    with db._connect(config.DB_PATH) as conn:
+        conn.execute(
+            """
+            UPDATE referrals SET next_check_at = ?
+            WHERE (referred_client_id = ? OR referrer_client_id = ?)
+              AND NOT (
+                first_topup_ref IS NOT NULL
+                AND referred_status IN ('rewarded', 'denied', 'expired')
+                AND referrer_status IN ('rewarded', 'denied', 'expired')
+              )
+            """,
+            (int(moment), int(client_id), int(client_id)),
+        )
+
+
 def sweep_once() -> dict:
-    """One tick. Batches walk the whole backlog. Each row has its own short write."""
+    """One tick. Due rows only, except a full pass at startup and every 24 hours."""
     if not config.REFERRALS:
         return {"credited": 0, "expired": 0}
+    _bind_sweep_state()
+    moment = now()
+    full = int(_SWEEP_STATE["full_at"]) == 0 or moment - int(_SWEEP_STATE["full_at"]) >= FULL_PASS_SECONDS
+    if full:
+        _SWEEP_STATE["full_at"] = moment
+        chosen = _non_final_ids()
+    else:
+        chosen = _due_ids(moment, SWEEP_TICK_ROWS)
+    from_watermark = set(_watermark_clients())
+    for client_id in from_watermark:
+        if client_id not in chosen:
+            chosen.append(client_id)
+    if not full:
+        chosen = chosen[:SWEEP_TICK_ROWS]
     credited = 0
     expired = 0
-    missed = _walk_keyset(
-        """
-        SELECT r.referred_client_id, r.referred_client_id FROM referrals r
-        WHERE r.first_topup_ref IS NULL AND EXISTS (
-          SELECT 1 FROM topups t
-          WHERE t.client_id = r.referred_client_id AND t.status = 'settled' AND (
-            (COALESCE(t.rail, '') != 'x402' AND (t.network IS NULL OR t.network = ''))
-            OR t.network = 'eip155:8453'
-          )
-        )
-        ORDER BY r.referred_client_id
-        LIMIT ?
-        """,
-        """
-        SELECT r.referred_client_id, r.referred_client_id FROM referrals r
-        WHERE r.first_topup_ref IS NULL AND r.referred_client_id > ?
-          AND EXISTS (
-          SELECT 1 FROM topups t
-          WHERE t.client_id = r.referred_client_id AND t.status = 'settled' AND (
-            (COALESCE(t.rail, '') != 'x402' AND (t.network IS NULL OR t.network = ''))
-            OR t.network = 'eip155:8453'
-          )
-        )
-        ORDER BY r.referred_client_id
-        LIMIT ?
-        """,
-        (),
-        lambda row: (row[1],),
-    )
-    for client_id in missed:
+    for client_id in chosen:
         try:
-            notices = _run_reward(client_id, only_if_new=True)
-        except Exception as exc:
-            log.warning("referral sweep row failed client=%s error=%s", client_id, type(exc).__name__)
-            continue
-        if notices:
-            credited += len(notices)
-            _send_notices(notices)
-    pending = _walk_keyset(
-        """
-        SELECT COALESCE(first_topup_at, 0), referred_client_id FROM referrals
-        WHERE referred_status = 'pending' OR referrer_status = 'pending'
-        ORDER BY COALESCE(first_topup_at, 0) ASC, referred_client_id ASC
-        LIMIT ?
-        """,
-        """
-        SELECT COALESCE(first_topup_at, 0), referred_client_id FROM referrals
-        WHERE (referred_status = 'pending' OR referrer_status = 'pending')
-          AND (
-            COALESCE(first_topup_at, 0) > ?
-            OR (COALESCE(first_topup_at, 0) = ? AND referred_client_id > ?)
-          )
-        ORDER BY COALESCE(first_topup_at, 0) ASC, referred_client_id ASC
-        LIMIT ?
-        """,
-        (),
-        lambda row: (row[0], row[0], row[1]),
-    )
-    for client_id in pending:
-        try:
-            before = _statuses(client_id)
+            with db._connect(config.DB_PATH) as conn:
+                funded = conn.execute(
+                    "SELECT first_topup_ref, referred_status, referrer_status FROM referrals WHERE referred_client_id = ?",
+                    (int(client_id),),
+                ).fetchone()
+            if funded is None:
+                continue
+            if client_id not in from_watermark and not funded["first_topup_ref"]:
+                if _schedule_unfunded(client_id):
+                    expired += 1
+                continue
+            before = (funded["referred_status"], funded["referrer_status"])
             notices = _run_reward(client_id, only_if_new=False)
             after = _statuses(client_id)
         except Exception as exc:
@@ -698,34 +902,10 @@ def sweep_once() -> dict:
             _send_notices(notices)
         if _became_expired(before, after):
             expired += 1
-    moment = now()
-    stale = _walk_keyset(
-        """
-        SELECT r.referred_client_id, r.referred_client_id FROM referrals r
-        JOIN clients c ON c.id = r.referred_client_id
-        WHERE r.first_topup_ref IS NULL AND COALESCE(r.referred_status, '') != 'expired'
-          AND c.created_at + ? < ?
-        ORDER BY r.referred_client_id
-        LIMIT ?
-        """,
-        """
-        SELECT r.referred_client_id, r.referred_client_id FROM referrals r
-        JOIN clients c ON c.id = r.referred_client_id
-        WHERE r.first_topup_ref IS NULL AND r.referred_client_id > ?
-          AND COALESCE(r.referred_status, '') != 'expired'
-          AND c.created_at + ? < ?
-        ORDER BY r.referred_client_id
-        LIMIT ?
-        """,
-        (_WINDOW_SECONDS, moment),
-        lambda row: (row[1],),
-    )
-    for client_id in stale:
-        if _expire_unfunded(client_id):
-            expired += 1
     if credited or expired:
         log.info("referral sweep credited=%s expired=%s", credited, expired)
     return {"credited": credited, "expired": expired}
+
 
 
 def _statuses(client_id: int) -> tuple[str | None, str | None]:
@@ -752,7 +932,7 @@ def _expire_unfunded(client_id: int) -> bool:
             UPDATE referrals SET
               referred_status = 'expired', referred_reason = 'window_closed',
               referrer_status = 'expired', referrer_reason = 'window_closed',
-              updated_at = ?
+              updated_at = ?, next_check_at = NULL
             WHERE referred_client_id = ? AND first_topup_ref IS NULL
               AND COALESCE(referred_status, '') != 'expired'
             """,
@@ -984,6 +1164,45 @@ def _list_entry(row: sqlite3.Row, created_at: int | None) -> dict:
     return entry
 
 
+def _referred_counts(conn: sqlite3.Connection, client_id: int) -> dict[str, int]:
+    """Status counts for every account this one referred. Same cases as ``_list_entry``."""
+    moment = now()
+    rows = conn.execute(
+        """
+        SELECT
+          CASE
+            WHEN r.first_topup_ref IS NULL AND c.created_at + ? < ? THEN 'expired'
+            WHEN r.first_topup_ref IS NULL THEN 'waiting_first_topup'
+            WHEN COALESCE(r.referrer_status, 'pending') = 'rewarded' THEN 'rewarded'
+            ELSE COALESCE(r.referrer_status, 'pending')
+          END AS status,
+          COUNT(*) AS n
+        FROM referrals r
+        JOIN clients c ON c.id = r.referred_client_id
+        WHERE r.referrer_client_id = ?
+        GROUP BY 1
+        """,
+        (_WINDOW_SECONDS, int(moment), int(client_id)),
+    ).fetchall()
+    counts = {name: 0 for name in ("waiting_first_topup", "pending", "rewarded", "expired", "denied")}
+    for row in rows:
+        if row["status"] in counts:
+            counts[str(row["status"])] = int(row["n"])
+    return counts
+
+
+def _referrer_rewarded_msat(conn: sqlite3.Connection, client_id: int) -> int:
+    """Credit this account received as the referrer. Credit it received as the referred account is not included."""
+    row = conn.execute(
+        """
+        SELECT COALESCE(SUM(delta_msat), 0) AS n FROM ledger
+        WHERE client_id = ? AND reason = 'referral_credit' AND ref GLOB 'referral:*:referrer'
+        """,
+        (int(client_id),),
+    ).fetchone()
+    return int(row["n"])
+
+
 def detail(client_id: int) -> dict:
     code = code_for(int(client_id))
     with db._connect(config.DB_PATH) as conn:
@@ -1010,6 +1229,8 @@ def detail(client_id: int) -> dict:
             """,
             (int(client_id),),
         ).fetchall()
+        counts = _referred_counts(conn, int(client_id))
+        referrer_msat = _referrer_rewarded_msat(conn, int(client_id))
     body = {
         "ok": True,
         "code": code,
@@ -1018,6 +1239,8 @@ def detail(client_id: int) -> dict:
         "eligible_to_refer": eligible,
         "referred": [_list_entry(row, int(row["referred_created"])) for row in rows],
         "referred_total": int(total["n"]),
+        "referred_counts": counts,
+        "referrer_rewarded_msat": referrer_msat,
         "rewards_last_365_days": year,
         "terms_url": _TERMS_URL,
     }

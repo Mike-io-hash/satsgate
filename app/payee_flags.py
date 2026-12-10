@@ -223,6 +223,9 @@ def reconcile(*, source: str = "ofac_check", now: int | None = None) -> dict:
             recorded = _recorded_flagging(conn, client_id=client_id)
             _lift(conn, client_id=client_id, address=recorded[0] if len(recorded) == 1 else None, source=source, now=now)
             conn.execute("COMMIT")
+        from . import referrals
+
+        referrals.touch(client_id)
         out["lifted"] += 1
     return out
 
@@ -353,6 +356,9 @@ def admin_unflag(client_id: int, *, reason: str, now: int | None = None) -> str:
         recorded = _recorded_flagging(conn, client_id=int(client_id))
         _lift_admin(conn, client_id=int(client_id), address=recorded[0] if len(recorded) == 1 else None, reason=reason, now=now)
         conn.execute("COMMIT")
+    from . import referrals
+
+    referrals.touch(int(client_id))
     return "ok"
 
 

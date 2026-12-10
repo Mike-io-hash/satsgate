@@ -217,6 +217,9 @@ def v1_admin_unsuspend(
         return err
     if not db.unsuspend_client(config.DB_PATH, client_id=int(client_id)):
         return JSONResponse(status_code=404, content={"ok": False, "error": "client_not_found"})
+    from . import referrals
+
+    referrals.touch(int(client_id))
     return {"ok": True, "client_id": int(client_id), "suspended": False}
 
 

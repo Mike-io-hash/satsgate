@@ -794,6 +794,17 @@ def _migrate_referrals(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_referrals_referrer_status "
         "ON referrals(referrer_status, first_topup_at)"
     )
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(referrals)").fetchall()}
+    if "next_check_at" not in columns:
+        conn.execute("ALTER TABLE referrals ADD COLUMN next_check_at INTEGER")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_referrals_next_check "
+        "ON referrals(next_check_at) WHERE next_check_at IS NOT NULL"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_referrals_unchecked "
+        "ON referrals(referred_client_id) WHERE next_check_at IS NULL"
+    )
     conn.execute(
         """
         CREATE UNIQUE INDEX IF NOT EXISTS ledger_referral_credit_once

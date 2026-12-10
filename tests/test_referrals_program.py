@@ -839,6 +839,7 @@ def test_rewarded_share_stays_rewarded_when_the_other_is_denied(tmp_path) -> Non
         assert kept["referred_status"] == "rewarded"
         assert kept["referrer_status"] == "pending"
         module.db.suspend_client(module.config.DB_PATH, client_id=referrer, reason="abuse")
+        module.referrals.now = lambda: fixed + module.referrals.RECHECK_SECONDS
         module.referrals.sweep_once()
         denied = _rows(module, "SELECT referred_status, referrer_status, referrer_reason FROM referrals")[0]
         assert denied["referred_status"] == "rewarded"

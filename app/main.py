@@ -871,6 +871,9 @@ def v1_client_set_payee(
         db_clients.set_client_payee(config.DB_PATH, client_id=client.id, payee_lightning_address=payee)
     except ValueError as e:
         return JSONResponse(status_code=400, content={"ok": False, "error": str(e)})
+    from . import referrals
+
+    referrals.touch(client.id)
 
     return {
         "ok": True,
@@ -1015,6 +1018,9 @@ async def v1_client_evm_payee(
         return _x402_error(exc)
     except ValueError as exc:
         return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+    from . import referrals
+
+    referrals.touch(client.id)
     return _payee_verified_body(client.id, saved)
 
 
@@ -1147,6 +1153,9 @@ async def v1_connect_evm_verify(
         return JSONResponse(status_code=400, content={"ok": False, "error": "unavailable"})
     if accept_terms is not None:
         terms_mod.record(session["client_id"], accept_terms, via="connect")
+    from . import referrals
+
+    referrals.touch(int(session["client_id"]))
     return {**_payee_verified_body(session["client_id"], saved), **terms_mod.standing(session["client_id"])}
 
 
