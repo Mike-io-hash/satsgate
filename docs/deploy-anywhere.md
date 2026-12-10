@@ -75,7 +75,7 @@ To change a price: `satsgate price /route=SATS`, then `docker compose -f docker-
 
 ## Render, Railway and Cloud Run
 
-These platforms run the public proxy image `ghcr.io/mike-io-hash/satsgate-proxy:0.20.1` and give you environment variables, but no file to mount. So you paste the config as one variable. The proxy reads it, and listens on `0.0.0.0` and on the port the platform gives it in `PORT`. You do not set a start command. This applies only when the config comes from `SATSGATE_PROXY_YAML`. If you run the proxy from a config file (Docker Compose, a VPS, Fly.io), `PORT` is ignored, as before.
+These platforms run the public proxy image `ghcr.io/mike-io-hash/satsgate-proxy:0.21.0` and give you environment variables, but no file to mount. So you paste the config as one variable. The proxy reads it, and listens on `0.0.0.0` and on the port the platform gives it in `PORT`. You do not set a start command. This applies only when the config comes from `SATSGATE_PROXY_YAML`. If you run the proxy from a config file (Docker Compose, a VPS, Fly.io), `PORT` is ignored, as before.
 
 You need `satsgate-proxy` 0.20.1 or later. The image tag below pins it.
 
@@ -91,9 +91,9 @@ uvx satsgate init --upstream https://api.example.com
 
 | Platform | Where |
 |---|---|
-| Render | New > Web Service > Existing Image: `ghcr.io/mike-io-hash/satsgate-proxy:0.20.1` |
-| Railway | New Project > Empty > Add a Service > Docker Image: `ghcr.io/mike-io-hash/satsgate-proxy:0.20.1` |
-| Cloud Run | Deploy container > existing image: `ghcr.io/mike-io-hash/satsgate-proxy:0.20.1`. Allow unauthenticated invocations so buyers can reach it. |
+| Render | New > Web Service > Existing Image: `ghcr.io/mike-io-hash/satsgate-proxy:0.21.0` |
+| Railway | New Project > Empty > Add a Service > Docker Image: `ghcr.io/mike-io-hash/satsgate-proxy:0.21.0` |
+| Cloud Run | Deploy container > existing image: `ghcr.io/mike-io-hash/satsgate-proxy:0.21.0`. Allow unauthenticated invocations so buyers can reach it. |
 
 Leave the start command empty.
 
@@ -101,7 +101,7 @@ Leave the start command empty.
 
 | Variable | Value |
 |---|---|
-| `SATSGATE_PROXY_YAML` | The full content of `satsgate-proxy.yaml`, pasted as is. It holds no secrets. |
+| `SATSGATE_PROXY_YAML` | The full content of `satsgate-proxy.yaml`, pasted as is. It holds no secrets. `powered_by: false` in that text turns off the Powered by Satsgate link. |
 | `SATSGATE_API_KEY` | `SATSGATE_API_KEY` from `.env` |
 | `SATSGATE_ORIGIN_SECRET` | `SATSGATE_ORIGIN_SECRET` from `.env` |
 
@@ -109,7 +109,7 @@ Your API must be reachable from the internet at the `upstream.base_url` in the Y
 
 ### 4. Check it
 
-Open `https://<your-service-url>/healthz`. You should see `{"ok":true,"component":"satsgate-proxy","version":"0.20.1"}`.
+Open `https://<your-service-url>/healthz`. You should see `{"ok":true,"component":"satsgate-proxy","version":"0.21.0"}`.
 
 ```
 curl -i https://<your-service-url>/your-priced-route
@@ -143,7 +143,7 @@ Run `satsgate price /route=SATS` on your machine, paste the updated `satsgate-pr
   ```
   { echo 'SATSGATE_PROXY_YAML: |'; sed 's/^/  /' satsgate-proxy.yaml
     echo "SATSGATE_API_KEY: '<value from .env>'"; echo "SATSGATE_ORIGIN_SECRET: '<value from .env>'"; } > env.yaml
-  gcloud run deploy my-proxy --image ghcr.io/mike-io-hash/satsgate-proxy:0.20.1 --allow-unauthenticated --env-vars-file env.yaml
+  gcloud run deploy my-proxy --image ghcr.io/mike-io-hash/satsgate-proxy:0.21.0 --allow-unauthenticated --env-vars-file env.yaml
   ```
   To change one variable later, use `--update-env-vars`. `--set-env-vars` replaces the whole list.
 

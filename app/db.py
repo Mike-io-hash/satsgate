@@ -425,6 +425,10 @@ def _migrate_x402_topup(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_topups_tx_hash ON topups(tx_hash) WHERE tx_hash IS NOT NULL"
     )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_topups_settled "
+        "ON topups(settled_at, id) WHERE status = 'settled' AND settled_at IS NOT NULL"
+    )
 
     ledger_cols = {row["name"] for row in conn.execute("PRAGMA table_info(ledger)").fetchall()}
     if "network" not in ledger_cols:
@@ -794,6 +798,27 @@ def _migrate_referrals(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_referrals_referrer_status "
         "ON referrals(referrer_status, first_topup_at)"
     )
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(referrals)").fetchall()}
+    if "next_check_at" not in columns:
+        conn.execute("ALTER TABLE referrals ADD COLUMN next_check_at INTEGER")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_referrals_next_check "
+        "ON referrals(next_check_at) WHERE next_check_at IS NOT NULL"
+    )
+    unchecked = (
+        "CREATE INDEX idx_referrals_unchecked ON referrals(referred_client_id) "
+        "WHERE next_check_at IS NULL AND ("
+        "(first_topup_ref IS NULL AND COALESCE(referred_status, '') != 'expired') OR ("
+        "first_topup_ref IS NOT NULL AND ("
+        "COALESCE(referred_status, '') NOT IN ('rewarded', 'denied', 'expired') OR "
+        "COALESCE(referrer_status, '') NOT IN ('rewarded', 'denied', 'expired'))))"
+    )
+    current = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_referrals_unchecked'"
+    ).fetchone()
+    if current is None or current[0] != unchecked:
+        conn.execute("DROP INDEX IF EXISTS idx_referrals_unchecked")
+        conn.execute(unchecked)
     conn.execute(
         """
         CREATE UNIQUE INDEX IF NOT EXISTS ledger_referral_credit_once

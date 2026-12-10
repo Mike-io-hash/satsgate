@@ -1,0 +1,23 @@
+{
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"x402Version\\\":2,\\\"resource\\\":{\\\"url\\\":\\\"https://pay.example/mcp\\\",\\\"description\\\":\\\"Priced tool access\\\",\\\"mimeType\\\":\\\"application/json\\\"},\\\"accepts\\\":[{\\\"scheme\\\":\\\"exact\\\",\\\"network\\\":\\\"eip155:84532\\\",\\\"amount\\\":\\\"10000\\\",\\\"asset\\\":\\\"0x0000000000000000000000000000000000000001\\\",\\\"payTo\\\":\\\"0x0000000000000000000000000000000000000002\\\",\\\"maxTimeoutSeconds\\\":60,\\\"extra\\\":{\\\"name\\\":\\\"USDC\\\",\\\"version\\\":\\\"2\\\"}}],\\\"error\\\":\\\"payment_required\\\",\\\"tool\\\":\\\"quote\\\",\\\"x402\\\":{\\\"scheme\\\":\\\"exact\\\",\\\"network\\\":\\\"eip155:84532\\\",\\\"asset\\\":\\\"0x0000000000000000000000000000000000000001\\\",\\\"amount\\\":\\\"10000\\\",\\\"payTo\\\":\\\"0x0000000000000000000000000000000000000002\\\",\\\"testing\\\":true,\\\"x402_mode\\\":\\\"test\\\"},\\\"testing\\\":true,\\\"x402_mode\\\":\\\"test\\\",\\\"hint\\\":\\\"To pay with x402, repeat this tools/call with the payment payload in params._meta[\\\\\\\"x402/payment\\\\\\\"] or in the PAYMENT-SIGNATURE header.\\\"}\"}],\"structuredContent\":{\"x402Version\":2,\"resource\":{\"url\":\"https://pay.example/mcp\",\"description\":\"Priced tool access\",\"mimeType\":\"application/json\"},\"accepts\":[{\"scheme\":\"exact\",\"network\":\"eip155:84532\",\"amount\":\"10000\",\"asset\":\"0x0000000000000000000000000000000000000001\",\"payTo\":\"0x0000000000000000000000000000000000000002\",\"maxTimeoutSeconds\":60,\"extra\":{\"name\":\"USDC\",\"version\":\"2\"}}],\"error\":\"payment_required\",\"tool\":\"quote\",\"x402\":{\"scheme\":\"exact\",\"network\":\"eip155:84532\",\"asset\":\"0x0000000000000000000000000000000000000001\",\"amount\":\"10000\",\"payTo\":\"0x0000000000000000000000000000000000000002\",\"testing\":true,\"x402_mode\":\"test\"},\"testing\":true,\"x402_mode\":\"test\",\"hint\":\"To pay with x402, repeat this tools/call with the payment payload in params._meta[\\\"x402/payment\\\"] or in the PAYMENT-SIGNATURE header.\"},\"isError\":true,\"resultType\":\"complete\"}}",
+  "request_body": {
+    "amount_sats": 21,
+    "max_uses": 1,
+    "memo": "One market quote",
+    "resource": "route:tools:quote",
+    "resource_url": "https://pay.example/mcp",
+    "x402": true,
+    "x402_mode": "test"
+  },
+  "request_headers": {
+    "accept": "application/json",
+    "accept-encoding": "gzip, deflate",
+    "connection": "keep-alive",
+    "content-length": "160",
+    "content-type": "application/json",
+    "host": "core.test",
+    "user-agent": "python-httpx/0.29.0",
+    "x-api-key": "sgr_testkeyvalue"
+  },
+  "status": 200
+}

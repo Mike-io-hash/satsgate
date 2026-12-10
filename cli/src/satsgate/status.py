@@ -221,18 +221,19 @@ def run_status(
     console = _Console(stdin, stdout, stderr, human=human)
     previous = _quiet_http()
     try:
-        body = _collect(options, transport)
+        body = _collect(options, transport, say=console.say if human else None)
     finally:
         _restore_http(previous)
+    has_referral = bool(body.pop("_referral_block", False))
     if human:
-        for line in _human_lines(body):
+        for line in _human_lines(body, has_referral=has_referral):
             console.say(line)
     else:
         stdout.write(json.dumps(body) + "\n")
     return int(body["exit_code"])
 
 
-def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
+def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict[str, Any]:
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     sdk_transport, _proxy = _split_transport(transport)
     health_transport = getattr(transport, "health", None)
@@ -302,8 +303,17 @@ def _collect(options: StatusOptions, transport: Any) -> dict[str, Any]:
     }
     payee = (info.get("payee_lightning_address") or "").strip() or None
     body["payee_lightning_address"] = payee
+    if isinstance(info.get("referral"), dict):
+        body["_referral_block"] = True
     body["terms"] = terms_flow.settle(
-        info, api_url=api_url, key=key, transport=sdk_transport, accept=options.accept_terms, warnings=body["warnings"]
+        info,
+        api_url=api_url,
+        key=key,
+        transport=sdk_transport,
+        accept=options.accept_terms,
+        warnings=body["warnings"],
+        upgrade=True,
+        say=say,
     )
     body["quota"] = {"free_unlocks_left": info.get("quota_remaining"), "resets_at": info.get("quota_resets_at")}
     body["balance_sats"] = info.get("balance_sats")
@@ -461,7 +471,7 @@ def _mode_lines(body: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _human_lines(body: dict[str, Any]) -> list[str]:
+def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[str]:
     if body["error"]:
         return [str(body["error"]["message"])]
     lines: list[str] = []
@@ -474,6 +484,8 @@ def _human_lines(body: dict[str, Any]) -> list[str]:
     if terms is not None:
         if terms["accepted"]:
             lines.append(f"Terms: accepted (version {terms['version']})")
+            if has_referral and terms.get("referral_needs_terms") is True:
+                lines.append("To receive referral credit, accept the current terms: uvx satsgate status --accept-terms")
         elif terms["can_charge"]:
             lines.append(f"Terms: not accepted yet (version {terms['version']}). Charging continues through {terms['grace_until']} UTC.")
         else:

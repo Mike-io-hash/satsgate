@@ -8,6 +8,7 @@ import sys
 from satsgate import __version__
 from satsgate.catalog import CatalogError, parse_flag, parse_price
 from satsgate.init import InitOptions, parse_paid_tool, run_init
+from satsgate.referral import ReferralOptions, run_referral
 from satsgate.price import PriceOptions, parse_change, run_price
 from satsgate.status import StatusOptions, run_status
 from satsgate.trial import TryOptions, run_try
@@ -134,6 +135,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     init.add_argument("--accept-terms", action="store_true", help="Accept the current Satsgate terms for this account. Needed before it can charge, on servers that ask.")
     init.add_argument(
+        "--ref",
+        default=None,
+        help="Referral code from a satsgate.org link or a 402, for example ref-7KQ2M9.",
+    )
+    init.add_argument(
         "--replace-api-key",
         action="store_true",
         help="Replace SATSGATE_API_KEY in .env with a key for a new account: with --new-account, or when .env has a key and .satsgate/account.env is missing.",
@@ -200,6 +206,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Check LUD-21 verify on the Lightning Address now instead of using the saved result.",
     )
+    referral = sub.add_parser(
+        "referral",
+        help="Show your referral link and referred accounts, or add a referral code with --use.",
+    )
+    referral.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    referral.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    referral.add_argument("--use", default=None, metavar="CODE", help="Add this referral code to the account in this folder.")
     return parser
 
 
@@ -232,6 +245,7 @@ def options_from(args: argparse.Namespace) -> InitOptions:
         rotate_secret=bool(args.rotate_secret),
         target=args.target,
         app_name=args.app_name,
+        ref=args.ref,
     )
 
 
@@ -301,6 +315,8 @@ def run(argv: list[str] | None = None) -> int:
         return run_try(try_options_from(args))
     if args.command == "status":
         return run_status(status_options_from(args))
+    if args.command == "referral":
+        return run_referral(ReferralOptions(api_url=args.api_url, json_mode=bool(args.json), use=args.use))
     if args.command != "init":
         parser.print_help(sys.stderr)
         return 2

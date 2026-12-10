@@ -1,0 +1,20 @@
+{
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"error\\\":\\\"payment_required\\\",\\\"tool\\\":\\\"quote\\\",\\\"lightning\\\":{\\\"amount_sats\\\":21,\\\"invoice\\\":\\\"lnbc1testinvoice\\\",\\\"invoice_expires_at\\\":1893456000,\\\"macaroon\\\":\\\"bWFjYXJvb24\\\",\\\"payment_hash\\\":\\\"0000000000000000000000000000000000000000000000000000000000000001\\\",\\\"resource\\\":\\\"route:tools:quote\\\",\\\"max_uses\\\":1,\\\"access_seconds\\\":null},\\\"hint\\\":\\\"Pay the Lightning invoice, then repeat this tools/call with the HTTP header Authorization: L402 <macaroon>:<preimage>. If the wallet does not return a preimage, send Authorization: L402 <macaroon> and this proxy will poll until the invoice settles.\\\"}\"}],\"structuredContent\":{\"error\":\"payment_required\",\"tool\":\"quote\",\"lightning\":{\"amount_sats\":21,\"invoice\":\"lnbc1testinvoice\",\"invoice_expires_at\":1893456000,\"macaroon\":\"bWFjYXJvb24\",\"payment_hash\":\"0000000000000000000000000000000000000000000000000000000000000001\",\"resource\":\"route:tools:quote\",\"max_uses\":1,\"access_seconds\":null},\"hint\":\"Pay the Lightning invoice, then repeat this tools/call with the HTTP header Authorization: L402 <macaroon>:<preimage>. If the wallet does not return a preimage, send Authorization: L402 <macaroon> and this proxy will poll until the invoice settles.\"},\"isError\":true,\"resultType\":\"complete\"}}",
+  "request_body": {
+    "amount_sats": 21,
+    "max_uses": 1,
+    "memo": "One market quote",
+    "resource": "route:tools:quote"
+  },
+  "request_headers": {
+    "accept": "application/json",
+    "accept-encoding": "gzip, deflate",
+    "connection": "keep-alive",
+    "content-length": "88",
+    "content-type": "application/json",
+    "host": "core.test",
+    "user-agent": "python-httpx/0.29.0",
+    "x-api-key": "sgr_testkeyvalue"
+  },
+  "status": 200
+}

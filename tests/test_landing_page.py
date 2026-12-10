@@ -223,3 +223,29 @@ def test_live_caddy_serves_the_landing(tmp_path: Path) -> None:
         other.close()
     finally:
         server.stop()
+
+
+def test_missing_core_packages_exits_2(capsys, monkeypatch) -> None:
+    def boom() -> dict:
+        raise ModuleNotFoundError("dotenv")
+
+    monkeypatch.setattr(build_landing, "_plans", boom)
+    assert build_landing.main(["--check"]) == 2
+    assert capsys.readouterr().err.strip() == build_landing._IMAGE_HINT
+
+
+def test_runbook_builds_the_landing_in_the_core_service() -> None:
+    import yaml
+
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert "satsgate" in compose["services"]
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "ENTRYPOINT" not in dockerfile
+    assert "CMD " in dockerfile
+    command = (
+        'docker compose run --rm --no-deps --user "$(id -u):$(id -g)" '
+        '-v "$PWD:/repo" -w /repo satsgate python scripts/build_landing.py'
+    )
+    text = (ROOT / "docs" / "deploy-core-0.21.1.md").read_text(encoding="utf-8")
+    assert command in text
+    assert command + " --check" in text

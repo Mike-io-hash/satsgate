@@ -278,7 +278,9 @@ def record(client_id: int, version: str | None, *, via: str, now: int | None = N
             ).fetchall()
         ]
         conn.execute("COMMIT")
-    from . import db_sites
+    from . import db_sites, referrals
+
+    referrals.touch(int(client_id))
 
     for slug in pending:
         db_sites.maybe_auto_approve(config.DB_PATH, slug=slug)

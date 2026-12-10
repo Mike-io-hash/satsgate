@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - 2026-12-10
+
+`satsgate-proxy` 0.21.0 and `satsgate` 0.11.0. `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0 and the hosted gate are unchanged. Publish `satsgate-proxy` first (PyPI, then the GHCR image once `verify-pypi` is green, as in `docs/publishing.md`), then `satsgate`, which needs `satsgate-proxy>=0.21.0,<0.22` and writes the `0.21.0` image tag into `fly.toml` and the compose file. `satsgate` 0.10.x keeps `satsgate-proxy` 0.20.x.
+
+### Added
+- `satsgate-proxy` 0.21.0: the 402 and the MCP payment notice end with a `powered_by` block (the seller's referral link and install command) when the Satsgate API sends one. On by default; `powered_by: false` in `satsgate-proxy.yaml` (or in `SATSGATE_PROXY_YAML`) or `protect(app, powered_by=False)` turns it off. With it off, or with an API older than 0.21.0, responses are unchanged. `WWW-Authenticate` and `PAYMENT-REQUIRED` are unchanged.
+- `satsgate` 0.11.0: `satsgate init --ref <code>` opens the account with a referral code; a code that is not found never stops setup. `init` ends with your referral link, and `init --json` has a `referral` block. New `satsgate referral` (your link and referred accounts) and `satsgate referral --use <code>`, with `--json`.
+- `satsgate status --accept-terms` accepts the current terms version on an account that accepted an earlier version that still counts. Nothing is accepted without the flag.
+
+Upgrade with `pip install -U satsgate-proxy satsgate`, or pull `ghcr.io/mike-io-hash/satsgate-proxy:0.21.0`.
+
+## [0.21.1] - 2026-12-10
+
+### Added
+- `GET /v1/client/referral`: `referred_counts` (referred accounts by status) and `referrer_rewarded_msat` (credit received as the referring account).
+
+### Changed
+- The referral sweep checks only the referrals that are due, so its cost does not grow with the number waiting.
+- A referral share whose conditions are first met more than 180 days after the top-up expires, even when the monthly cap is full. Shares already waiting for the monthly cap still never expire.
+- The monthly cap queue is strictly first come, first served.
+- `docs/deploy-core-0.21.1.md` builds the landing inside the core image.
+
 ## [0.21.0] - 2026-12-10
 
 ### Added

@@ -1,0 +1,28 @@
+{
+  "body": "{\"ok\":false,\"error\":\"payment_required\",\"amount_sats\":100,\"payment_hash\":\"0000000000000000000000000000000000000000000000000000000000000001\",\"invoice\":\"lnbc1testinvoice\",\"invoice_expires_at\":1893456000,\"macaroon\":\"bWFjYXJvb24\",\"resource\":\"route:article\",\"max_uses\":1,\"access_seconds\":null,\"hint\":\"Pay the invoice, then retry with Authorization: L402 <macaroon>:<preimage>. If the wallet does not return a preimage, retry with Authorization: L402 <macaroon> and this proxy will poll until the invoice settles.\",\"x402\":{\"scheme\":\"exact\",\"network\":\"eip155:84532\",\"asset\":\"0x0000000000000000000000000000000000000001\",\"amount\":\"10000\",\"payTo\":\"0x0000000000000000000000000000000000000002\",\"testing\":true,\"x402_mode\":\"test\"},\"testing\":true,\"x402_mode\":\"test\"}",
+  "headers": {
+    "cache-control": "no-store",
+    "payment-required": "eyJ4NDAyVmVyc2lvbiI6MiwicmVzb3VyY2UiOnsidXJsIjoiaHR0cHM6Ly9wYXkuZXhhbXBsZS9tY3AiLCJkZXNjcmlwdGlvbiI6IlByaWNlZCB0b29sIGFjY2VzcyIsIm1pbWVUeXBlIjoiYXBwbGljYXRpb24vanNvbiJ9LCJhY2NlcHRzIjpbeyJzY2hlbWUiOiJleGFjdCIsIm5ldHdvcmsiOiJlaXAxNTU6ODQ1MzIiLCJhbW91bnQiOiIxMDAwMCIsImFzc2V0IjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwicGF5VG8iOiIweDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIiLCJtYXhUaW1lb3V0U2Vjb25kcyI6NjAsImV4dHJhIjp7Im5hbWUiOiJVU0RDIiwidmVyc2lvbiI6IjIifX1dfQ==",
+    "www-authenticate": "L402 macaroon=\"bWFjYXJvb24\", invoice=\"lnbc1testinvoice\""
+  },
+  "request_body": {
+    "amount_sats": 100,
+    "max_uses": 1,
+    "memo": "Read an article",
+    "resource": "route:article",
+    "resource_url": "https://pay.example/blog/one",
+    "x402": true,
+    "x402_mode": "test"
+  },
+  "request_headers": {
+    "accept": "application/json",
+    "accept-encoding": "gzip, deflate",
+    "connection": "keep-alive",
+    "content-length": "161",
+    "content-type": "application/json",
+    "host": "core.test",
+    "user-agent": "python-httpx/0.29.0",
+    "x-api-key": "sgr_testkeyvalue"
+  },
+  "status": 402
+}

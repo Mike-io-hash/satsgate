@@ -1,0 +1,20 @@
+{
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"error\\\":\\\"paywall_unavailable\\\",\\\"tool\\\":\\\"quote\\\",\\\"detail\\\":\\\"The seller's payment setup is not working right now. Try again later.\\\"}\"}],\"structuredContent\":{\"error\":\"paywall_unavailable\",\"tool\":\"quote\",\"detail\":\"The seller's payment setup is not working right now. Try again later.\"},\"isError\":true,\"resultType\":\"complete\"}}",
+  "request_body": {
+    "amount_sats": 21,
+    "max_uses": 1,
+    "memo": "One market quote",
+    "resource": "route:tools:quote"
+  },
+  "request_headers": {
+    "accept": "application/json",
+    "accept-encoding": "gzip, deflate",
+    "connection": "keep-alive",
+    "content-length": "88",
+    "content-type": "application/json",
+    "host": "core.test",
+    "user-agent": "python-httpx/0.29.0",
+    "x-api-key": "sgr_testkeyvalue"
+  },
+  "status": 200
+}

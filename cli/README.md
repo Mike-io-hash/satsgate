@@ -16,12 +16,15 @@ uvx satsgate init
 
 or `pip install satsgate`, then `satsgate init`.
 
-Four commands:
+Five commands:
 
 - `satsgate try` pays a demo paywall once, to your own Lightning Address, so you see a real 402 paid and unlocked before you configure anything of your own.
-- `satsgate init` writes the config for your API or your remote MCP server, or sets up a site on the hosted gate (`--mode gate`).
+- `satsgate init` writes the config for your API or your remote MCP server, or sets up a site on the hosted gate (`--mode gate`). `init --ref <code>` attaches a referral code. A code that is not found does not stop setup.
 - `satsgate price` shows or changes a price.
-- `satsgate status` reads the setup back.
+- `satsgate status` reads the setup back. `status --accept-terms` accepts the current terms version when an earlier version still counts.
+- `satsgate referral` prints your referral link and referred accounts. `satsgate referral --use <code>` adds a code. `--json` prints one object and does not prompt.
+
+Details: [docs/referrals.md](https://github.com/Mike-io-hash/satsgate/blob/main/docs/referrals.md).
 
 ## Try it
 
@@ -167,7 +170,7 @@ Lightning has no test network. A paid Lightning request moves real sats to the m
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-`satsgate` 0.10.1. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.20.1`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
+`satsgate` 0.11.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.21.0`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
 
 ## Inside a Python app
 

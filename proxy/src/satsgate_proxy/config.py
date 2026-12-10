@@ -32,7 +32,19 @@ _HEADER_NAME = re.compile(r"^[!#$%&'*+\-.0-9A-Z^_`a-z|~]+$")
 _METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 _FORBIDDEN_PROXIES = frozenset({"*", "0.0.0.0/0", "::/0"})
 _TOP_LEVEL = frozenset(
-    {"core", "upstream", "origin", "pricing", "server", "limits", "free_paths", "routes", "mode", "receipt"}
+    {
+        "core",
+        "upstream",
+        "origin",
+        "pricing",
+        "server",
+        "limits",
+        "free_paths",
+        "routes",
+        "mode",
+        "receipt",
+        "powered_by",
+    }
 )
 _RECEIPT_KEYS = frozenset({"site", "gate_base", "store", "previous_secrets_env"})
 _CORE_KEYS = frozenset({"base_url", "api_key_env", "timeout_seconds"})
@@ -193,6 +205,8 @@ class Settings:
     # server.platform and where the buyer address comes from ("fly", "trusted_proxies" or "peer").
     platform: str = "auto"
     client_ip_source: str = "peer"
+    # Ask the API for a Powered by Satsgate link on 402 responses. Off leaves them unchanged.
+    powered_by: bool = True
 
     def __repr__(self) -> str:
         return (
@@ -812,6 +826,12 @@ def settings_from_mapping(data: Mapping[str, object], *, environ: Mapping[str, s
     mode = str(data.get("mode") or "paywall").strip()
     if mode not in {"paywall", "receipt"}:
         raise ConfigError("mode must be paywall or receipt")
+    if "powered_by" not in data:
+        powered_by = True
+    elif isinstance(data["powered_by"], bool):
+        powered_by = data["powered_by"]
+    else:
+        raise ConfigError("powered_by must be true or false")
     receipt_site = ""
     receipt_gate_base = "https://gate.satsgate.org"
     receipt_store = ""
@@ -915,4 +935,5 @@ def settings_from_mapping(data: Mapping[str, object], *, environ: Mapping[str, s
         platform=platform,
         client_ip_source=ip_source,
         api_key_env=api_key_env,
+        powered_by=powered_by,
     )

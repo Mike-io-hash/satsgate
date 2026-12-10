@@ -171,14 +171,14 @@ def test_json_is_accepted_in_the_variable(monkeypatch):
 def test_startup_log_lines(monkeypatch, tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger="satsgate_proxy"):
         _run(monkeypatch, ["--config", _file(tmp_path)])
-    assert re.search(r"satsgate-proxy 0\.20\.1 listen 127\.0\.0\.1:8080 core http://core\.test key fp ", caplog.text)
+    assert re.search(r"satsgate-proxy 0\.21\.0 listen 127\.0\.0\.1:8080 core http://core\.test key fp ", caplog.text)
     assert "config from file" in caplog.text and "config from SATSGATE_PROXY_YAML" not in caplog.text
     caplog.clear()
     monkeypatch.setenv("SATSGATE_PROXY_YAML", YAML)
     monkeypatch.setenv("PORT", "10000")
     with caplog.at_level(logging.INFO, logger="satsgate_proxy"):
         _run(monkeypatch)
-    assert "satsgate-proxy 0.20.1 listen 0.0.0.0:10000 core http://core.test" in caplog.text
+    assert "satsgate-proxy 0.21.0 listen 0.0.0.0:10000 core http://core.test" in caplog.text
     assert "config from SATSGATE_PROXY_YAML" in caplog.text
     assert KEY not in caplog.text and SECRET not in caplog.text
 
@@ -307,7 +307,7 @@ def test_a_real_process_answers_healthz_on_port(tmp_path):
                 break
             except httpx.HTTPError:
                 time.sleep(0.1)
-        assert body == {"ok": True, "component": "satsgate-proxy", "version": "0.20.1"}, proc.poll()
+        assert body == {"ok": True, "component": "satsgate-proxy", "version": "0.21.0"}, proc.poll()
         assert railway is not None and railway.status_code == 200
     finally:
         proc.terminate()
