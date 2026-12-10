@@ -70,7 +70,7 @@ def test_default_name_keeps_the_published_snippets_byte_for_byte() -> None:
     mcp = modes.closing_lines("protect", "mcp", "summary", prices_file=name)
     sdk = modes.closing_lines("sdk", "api", "summary", prices_file=name)
     assert protect[-1] == f"To change a price, run satsgate price /path=SATS (or edit {name}), then restart your app."
-    assert mcp[-1] == protect[-1]
+    assert mcp[-1] == f"To change a price, run satsgate price tool=SATS (or edit {name}), then restart your app."
     assert sdk[-1] == (
         f"No proxy to run. Every price comes from {name}. To change one, "
         "run satsgate price /path=SATS (or edit the file), then restart your code."
