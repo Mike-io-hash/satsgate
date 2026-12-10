@@ -234,6 +234,26 @@ def test_missing_core_packages_exits_2(capsys, monkeypatch) -> None:
     assert capsys.readouterr().err.strip() == build_landing._IMAGE_HINT
 
 
+def test_plan_number_words() -> None:
+    assert build_landing._sats_words(1000) == "1,000"
+    assert build_landing._usdc_words(1_000_000) == "1"
+    assert build_landing._usdc_words(2_500_000) == "2.5"
+    assert build_landing._usdc_words(1000) == "0.001"
+    assert build_landing._usdc_words(2500) == "0.0025"
+    assert build_landing._usdc_words(0) == "0"
+    assert build_landing._cap_sentence("10%", 1000) == (
+        "On Lightning, never more than 10% of the request's price; on USDC, at least US$0.001."
+    )
+    assert build_landing._cap_sentence("5%", 2500) == (
+        "On Lightning, never more than 5% of the request's price; on USDC, at least US$0.0025."
+    )
+    assert build_landing._cap_sentence("10%", 0) == "Never more than 10% of the request's price."
+    assert build_landing._cap_sentence("5%", 0) == "Never more than 5% of the request's price."
+    assert build_landing._fee_words(1000) == "1 sat"
+    assert build_landing._fee_words(1500) == "1.5 sats"
+    assert build_landing._fee_words(2000) == "2 sats"
+
+
 def test_runbook_builds_the_landing_in_the_core_service() -> None:
     import yaml
 

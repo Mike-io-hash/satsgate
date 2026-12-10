@@ -33,6 +33,23 @@ def _cap_words(bps: int) -> str:
     return f"{percent:g}%"
 
 
+def _sats_words(sats: int) -> str:
+    """Whole sats with a thousands comma, as the approved text shows them: 1,000."""
+    return f"{int(sats):,}"
+
+
+def _usdc_words(atomic: int) -> str:
+    """USDC amount from 6-decimal atomic units, no trailing zeros: 1, 2.5, 0.001."""
+    whole, frac = divmod(int(atomic), 1_000_000)
+    return str(whole) if frac == 0 else f"{whole}.{frac:06d}".rstrip("0")
+
+
+def _cap_sentence(cap: str, floor_atomic: int) -> str:
+    if floor_atomic <= 0:
+        return f"Never more than {cap} of the request's price."
+    return f"On Lightning, never more than {cap} of the request's price; on USDC, at least US${_usdc_words(floor_atomic)}."
+
+
 def _plans() -> dict:
     os.environ.setdefault("SATSGATE_ENV", "development")
     os.environ.setdefault("SATSGATE_MACAROON_SECRET", "landing-build-placeholder-secret-32b")
@@ -79,13 +96,19 @@ def render(plans: dict, *, code: str | None) -> str:
     page = (
         text.replace("{{QUOTA}}", str(quota))
         .replace("{{FEE}}", fee)
-        .replace("{{CAP}}", cap)
+        .replace("{{CAP_SENTENCE}}", _cap_sentence(cap, int(plans["usdc_floor_usd_atomic"])))
+        .replace("{{TOPUP_MIN_SATS}}", _sats_words(int(plans["topup_min_sats"])))
+        .replace("{{TOPUP_MIN_USDC}}", _usdc_words(int(plans["topup_min_usd_atomic"])))
         .replace("{{REF_BOX}}", box)
         .replace("{{COMMAND}}", command)
         .replace("{{TERMS_HREF}}", terms)
     )
     if code is None and _MARKER in page:
         raise SystemExit("build_landing: generic page still has a template marker")
+    if code is not None:
+        leftover = page.replace(code, "")
+        if _MARKER in leftover or "}}" in leftover:
+            raise SystemExit("build_landing: referral page still has an unresolved placeholder")
     return page if page.endswith("\n") else page + "\n"
 
 
