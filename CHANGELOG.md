@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Upgrade with `pip install -U satsgate-proxy satsgate`, or pull `ghcr.io/mike-io-hash/satsgate-proxy:0.21.0`.
 
+## [Docs] - 2026-12-10
+
+### Changed
+- The README, the customer quickstart, the CLI and proxy READMEs, and the API reference state the fee the same way as the landing: on Lightning, never more than 10% of the request's price; on USDC, at least US$0.001.
+
 ## [Landing] - 2026-12-10
 
 ### Changed
