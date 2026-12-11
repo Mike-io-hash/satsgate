@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import http.client
+import json
 import os
+import re
 import subprocess
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -24,20 +27,50 @@ LANDING_CSP = (
 
 
 def _plans(**overrides: int) -> dict:
-    base = {"quota": 500, "fee_msat": 2000, "fee_cap_bps": 1000}
+    base = {
+        "quota": 500,
+        "fee_msat": 2000,
+        "fee_cap_bps": 1000,
+        "topup_min_sats": 1000,
+        "topup_min_usd_atomic": 1_000_000,
+        "usdc_floor_usd_atomic": 1000,
+    }
     base.update(overrides)
     return base
+
+
+REF_PLACEHOLDER = '{{html (.Req.URL.Query.Get "ref")}}'
 
 
 def test_prices_come_from_the_plans_document() -> None:
     generic = build_landing.render(_plans(), code=None)
     assert "500 free unlocks a month." in generic
-    assert "2 sats per unlock, capped at 10%" in generic
+    assert (
+        "After that, 2 sats per unlock, paid from a prepaid balance you top up from "
+        "1,000 sats or 1 USDC. On Lightning, never more than 10% of the request's price; "
+        "on USDC, at least US$0.001."
+    ) in generic
     assert "{{" not in generic
-    changed = build_landing.render(_plans(quota=7, fee_msat=3000, fee_cap_bps=500), code=None)
+    changed = build_landing.render(
+        _plans(
+            quota=7,
+            fee_msat=3000,
+            fee_cap_bps=500,
+            topup_min_sats=2500,
+            topup_min_usd_atomic=2_500_000,
+            usdc_floor_usd_atomic=2500,
+        ),
+        code=None,
+    )
     assert "7 free unlocks a month." in changed
-    assert "3 sats per unlock, capped at 5%" in changed
-    assert "500 free" not in changed
+    assert "7 free live unlocks a month per account." in changed
+    assert (
+        "After that, 3 sats per unlock, paid from a prepaid balance you top up from "
+        "2,500 sats or 2.5 USDC. On Lightning, never more than 5% of the request's price; "
+        "on USDC, at least US$0.0025."
+    ) in changed
+    for stale in ("500 free", "1,000 sats", "1 USDC", "10%", "US$0.001"):
+        assert stale not in changed, stale
     ref = build_landing.render(_plans(), code='{{html (.Req.URL.Query.Get "ref")}}')
     assert 'uvx satsgate init --ref {{html (.Req.URL.Query.Get "ref")}}' in ref
     from app.referrals import REWARD_MAX_SATS, WINDOW_DAYS
@@ -185,6 +218,7 @@ def test_live_caddy_serves_the_landing(tmp_path: Path) -> None:
         page = body.decode()
         assert status == 200
         assert "uvx satsgate init" in page and "--ref" not in page
+        assert "Why Satsgate exists" in page
         assert "{{" not in page
         assert headers.get("content-security-policy") == LANDING_CSP
         assert headers.get("referrer-policy") == "no-referrer"
@@ -194,8 +228,10 @@ def test_live_caddy_serves_the_landing(tmp_path: Path) -> None:
         status, _, body = _get(port, "/?ref=ref-7KQ2M9")
         ref = body.decode()
         assert status == 200
-        assert "uvx satsgate init --ref ref-7KQ2M9" in ref
+        assert ref.count("uvx satsgate init --ref ref-7KQ2M9") == 2
         assert "Someone shared Satsgate with you." in ref
+        assert "Open source on GitHub." in ref
+        assert "Why Satsgate exists" in ref
         assert "{{" not in ref
 
         for query in (
@@ -252,6 +288,8 @@ def test_plan_number_words() -> None:
     assert build_landing._fee_words(1000) == "1 sat"
     assert build_landing._fee_words(1500) == "1.5 sats"
     assert build_landing._fee_words(2000) == "2 sats"
+    assert "1 sat per unlock" in build_landing.render(_plans(fee_msat=1000), code=None)
+    assert "1.5 sats per unlock" in build_landing.render(_plans(fee_msat=1500), code=None)
 
 
 def test_runbook_builds_the_landing_in_the_core_service() -> None:
@@ -269,3 +307,447 @@ def test_runbook_builds_the_landing_in_the_core_service() -> None:
     text = (ROOT / "docs" / "deploy-core-0.21.1.md").read_text(encoding="utf-8")
     assert command in text
     assert command + " --check" in text
+
+
+_APPROVED = (
+    "<title>Satsgate: get paid per request by AI agents</title>",
+    '<meta name="description" content="Satsgate lets you charge AI agents and people per request to an API or MCP server, in Lightning and USDC. No node to run. No KYC and non-custodial.">',
+    "<h1>Satsgate</h1>",
+    "Get paid per request, without running a node or a billing system.",
+    "Charge AI agents in Lightning and USDC on the same 402.",
+    "Payments go straight to your wallet. 500 free unlocks a month.",
+    "Open source on GitHub. Built on open standards: L402 and x402.",
+    "Why Satsgate exists",
+    "You built an API or an MCP server that agents can call. Getting paid for each call means building things you did not set out to build.",
+    "What that usually takes:",
+    "A node of your own",
+    "Channels to open, inbound liquidity to find, backups to keep, and a machine that must stay online.",
+    "Accounts and cards",
+    "The buyer needs an account and a card. An AI agent has neither, so it cannot pay you.",
+    "Two protocols",
+    "Lightning (L402) and USDC on Base (x402) each need their own invoices, proofs and checks.",
+    "What Satsgate does instead:",
+    "No node",
+    "You give one Lightning Address and payments go to it.",
+    "No account for the buyer",
+    "The agent gets a 402 with an invoice, pays it and retries. Satsgate asks the buyer for no account, no card and no KYC.",
+    "Both protocols on one 402",
+    "Lightning, and USDC on Base if you turn it on.",
+    "Minutes to a first payment",
+    "Once you have a Lightning Address, <code>uvx satsgate try</code> shows a real payment unlock a request in about five minutes.",
+    "How it works",
+    "Run the command in your project. It asks for one Lightning Address and sets up the proxy, protect(app) or the hosted gate.",
+    "Buyers and their agents get a 402 with a Lightning invoice and, if you turn it on, USDC on Base.",
+    "They pay your wallet directly. Satsgate checks the payment and lets the request through.",
+    "Pricing",
+    "500 free live unlocks a month per account.",
+    "After that, 2 sats per unlock, paid from a prepaid balance you top up from 1,000 sats or 1 USDC. On Lightning, never more than 10% of the request's price; on USDC, at least US$0.001.",
+    "Buyers pay you directly: Satsgate takes no cut of their payment.",
+    "No KYC and non-custodial. Satsgate never holds, receives, or forwards the buyer's payment.",
+    "<dt>What</dt><dd>Satsgate is a paywall for an HTTP API or a remote MCP server. Buyers, human or AI agent, pay per request in Lightning or USDC on Base, on the same 402.</dd>",
+    "<dt>Why</dt><dd>So a developer can charge small per-request amounts without running a Lightning node or building accounts and billing.</dd>",
+    "<dt>For</dt><dd>Developers and small teams with an API, an MCP server or a tool, especially when the buyers are AI agents.</dd>",
+    '<a href="https://github.com/Mike-io-hash/satsgate/blob/main/docs/api.md">Docs</a>',
+    '<a href="https://github.com/Mike-io-hash/satsgate">GitHub</a>',
+    '<a href="https://pypi.org/project/satsgate/">PyPI</a>',
+    '<a href="https://api.satsgate.org/openapi.json">OpenAPI</a>',
+)
+
+_READING_ORDER = (
+    "Satsgate",
+    "Get paid per request, without running a node or a billing system.",
+    "Charge AI agents in Lightning and USDC on the same 402.",
+    "Payments go straight to your wallet.",
+    "uvx satsgate init",
+    "Open source on GitHub. Built on open standards: L402 and x402.",
+    "Why Satsgate exists",
+    "You built an API or an MCP server that agents can call. Getting paid for each call means building things you did not set out to build.",
+    "What that usually takes:",
+    "A node of your own",
+    "Channels to open, inbound liquidity to find, backups to keep, and a machine that must stay online.",
+    "Accounts and cards",
+    "The buyer needs an account and a card. An AI agent has neither, so it cannot pay you.",
+    "Two protocols",
+    "Lightning (L402) and USDC on Base (x402) each need their own invoices, proofs and checks.",
+    "What Satsgate does instead:",
+    "No node",
+    "You give one Lightning Address and payments go to it.",
+    "No account for the buyer",
+    "The agent gets a 402 with an invoice, pays it and retries. Satsgate asks the buyer for no account, no card and no KYC.",
+    "Both protocols on one 402",
+    "Lightning, and USDC on Base if you turn it on.",
+    "Minutes to a first payment",
+    "Once you have a Lightning Address, uvx satsgate try shows a real payment unlock a request in about five minutes.",
+    "How it works",
+    "Run the command in your project. It asks for one Lightning Address and sets up the proxy, protect(app) or the hosted gate.",
+    "Buyers and their agents get a 402 with a Lightning invoice and, if you turn it on, USDC on Base.",
+    "They pay your wallet directly. Satsgate checks the payment and lets the request through.",
+    "Pricing",
+    "500 free live unlocks a month per account.",
+    "After that, 2 sats per unlock, paid from a prepaid balance you top up from 1,000 sats or 1 USDC. On Lightning, never more than 10% of the request's price; on USDC, at least US$0.001.",
+    "Buyers pay you directly: Satsgate takes no cut of their payment.",
+    "No KYC and non-custodial. Satsgate never holds, receives, or forwards the buyer's payment.",
+    "In short",
+    "What",
+    "Satsgate is a paywall for an HTTP API or a remote MCP server. Buyers, human or AI agent, pay per request in Lightning or USDC on Base, on the same 402.",
+    "Why",
+    "So a developer can charge small per-request amounts without running a Lightning node or building accounts and billing.",
+    "For",
+    "Developers and small teams with an API, an MCP server or a tool, especially when the buyers are AI agents.",
+    "Start",
+    "Run uvx satsgate init. An agent adds --json, which does not prompt.",
+    "Docs",
+)
+
+_NAV_HREFS = (
+    "https://github.com/Mike-io-hash/satsgate/blob/main/docs/api.md",
+    "https://github.com/Mike-io-hash/satsgate",
+    "https://pypi.org/project/satsgate/",
+    "https://api.satsgate.org/openapi.json",
+)
+
+_CONTRAST_PAIRS = (
+    ("--fg", "--bg"),
+    ("--fg", "--card"),
+    ("--fg", "--code"),
+    ("--fg", "--accent-soft"),
+    ("--muted", "--bg"),
+    ("--muted", "--card"),
+    ("--link", "--bg"),
+    ("--link", "--card"),
+    ("--bg", "--accent"),
+)
+
+# Built from pieces so the public-text scan does not treat this negative check as copy.
+_FORBIDDEN = (
+    "comm" + "ission",
+    "anon" + "ymous",
+    "battle " + "tested",
+    "battle-" + "tested",
+    "it just " + "works",
+)
+
+_LANDING_BULLET = (
+    '- Landing page: a "Why Satsgate exists" section, a card layout with a dark mode, '
+    'and a plain-text "In short" block. The Pricing text now lists the top-up minimums, '
+    "the Lightning cap and the USDC floor, all taken from the plan values."
+)
+
+_PAGES_STEP = (
+    "This release changes the landing page (new sections, cards and Pricing lines). "
+    "First keep a copy of the current web/landing/dist next to the step 1 backups. "
+    "Caddy reads the files on each request and build_landing.py rewrites them in place, "
+    "so Caddy needs no restart; recreate it only if the checks below still show the old page."
+)
+
+
+def _both() -> tuple[str, str]:
+    plans = _plans()
+    return build_landing.render(plans, code=None), build_landing.render(plans, code=REF_PLACEHOLDER)
+
+
+def _visible_text(page: str) -> str:
+    """Drop the style block and the tags. Inline tags leave the words beside them."""
+    without_style = re.sub(r"<style>.*?</style>", "", page, flags=re.DOTALL)
+    text = re.sub(r"<[^>]+>", "", without_style)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _hrefs(page: str) -> list[str]:
+    return re.findall(r'href="([^"]*)"', page)
+
+
+def _channel(value: int) -> float:
+    scaled = value / 255
+    if scaled <= 0.04045:
+        return scaled / 12.92
+    return ((scaled + 0.055) / 1.055) ** 2.4
+
+
+def _contrast(left: str, right: str) -> float:
+    def luminance(color: str) -> float:
+        red = int(color[1:3], 16)
+        green = int(color[3:5], 16)
+        blue = int(color[5:7], 16)
+        return 0.2126 * _channel(red) + 0.7152 * _channel(green) + 0.0722 * _channel(blue)
+
+    lighter = max(luminance(left), luminance(right))
+    darker = min(luminance(left), luminance(right))
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def _css_variables(css: str, *, dark: bool) -> dict[str, str]:
+    if dark:
+        css = css[css.index("@media (prefers-color-scheme: dark)") :]
+    start = css.index(":root {")
+    block = css[start : css.index("}", start)]
+    return {name: value.lower() for name, value in re.findall(r"(--[a-z0-9-]+):\s*(#[0-9a-fA-F]{6})", block)}
+
+
+class _Structure(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.lang = ""
+        self.h1: list[str] = []
+        self.h2: list[str] = []
+        self.levels: list[int] = []
+        self.h3_section: list[str | None] = []
+        self.current_h2: str | None = None
+        self.sections: list[str | None] = []
+        self.ids: set[str] = set()
+        self.card_lists: list[str | None] = []
+        self.viewport = 0
+        self._open: list[str] = []
+        self._buf: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key: value for key, value in attrs}
+        if tag == "html":
+            self.lang = values.get("lang") or ""
+        if tag == "meta" and values.get("name") == "viewport":
+            self.viewport += 1
+        if values.get("id"):
+            self.ids.add(values["id"] or "")
+        if tag == "section":
+            self.sections.append(values.get("aria-labelledby"))
+        if tag in {"ul", "ol"} and "cards" in (values.get("class") or "").split():
+            self.card_lists.append(values.get("role"))
+        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+            self._open.append(tag)
+            self._buf = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if not (tag in {"h1", "h2", "h3", "h4", "h5", "h6"} and self._open and self._open[-1] == tag):
+            return
+        self._open.pop()
+        text = "".join(self._buf).strip()
+        level = int(tag[1])
+        self.levels.append(level)
+        if tag == "h1":
+            self.h1.append(text)
+        elif tag == "h2":
+            self.h2.append(text)
+            self.current_h2 = text
+        elif tag == "h3":
+            self.h3_section.append(self.current_h2)
+        self._buf = []
+
+    def handle_data(self, data: str) -> None:
+        if self._open:
+            self._buf.append(data)
+
+
+@pytest.mark.parametrize("snippet", _APPROVED)
+def test_approved_copy_is_on_both_pages(snippet: str) -> None:
+    index, ref = _both()
+    assert snippet in index
+    assert snippet in ref
+
+
+def test_placeholders_stay_only_in_the_referral_commands() -> None:
+    index, ref = _both()
+    command = "uvx satsgate init --ref " + REF_PLACEHOLDER
+    assert "{{" not in index
+    assert "}}" not in index
+    assert "--ref" not in index
+    assert index.count("uvx satsgate init") == 2
+    assert "<pre><code>uvx satsgate init</code></pre>" in index
+    assert "<dd>Run <code>uvx satsgate init</code>. An agent adds <code>--json</code>, which does not prompt.</dd>" in index
+    assert '<a href="/terms">Terms</a>' in index
+    assert "/terms#referral-program" not in index
+    assert ref.count("{{") == 2
+    assert ref.count("}}") == 2
+    assert ref.count(REF_PLACEHOLDER) == 2
+    assert ref.count(command) == 2
+    assert f"<pre><code>{command}</code></pre>" in ref
+    assert f"<dd>Run <code>{command}</code>. An agent adds <code>--json</code>, which does not prompt.</dd>" in ref
+    assert "Someone shared Satsgate with you." in ref
+    assert 'href="/terms#referral-program"' in ref
+
+
+def test_css_off_reading_order() -> None:
+    index, ref = _both()
+    index_order = list(_READING_ORDER)
+    ref_order = list(_READING_ORDER)
+    ref_order[-2] = (
+        "Run uvx satsgate init --ref "
+        + REF_PLACEHOLDER
+        + ". An agent adds --json, which does not prompt."
+    )
+    for page, order in ((index, index_order), (ref, ref_order)):
+        text = _visible_text(page)
+        position = 0
+        for needle in order:
+            found = text.find(needle, position)
+            assert found >= position, needle
+            position = found + len(needle)
+
+
+def test_page_has_no_script_and_no_external_resource() -> None:
+    index, ref = _both()
+    index_hrefs = [*_NAV_HREFS[:3], "/terms", _NAV_HREFS[3]]
+    ref_hrefs = ["/terms#referral-program", *_NAV_HREFS[:3], "/terms#referral-program", _NAV_HREFS[3]]
+    for page, hrefs in ((index, index_hrefs), (ref, ref_hrefs)):
+        lowered = page.lower()
+        assert "<script" not in lowered
+        assert "javascript:" not in lowered
+        assert re.search(r"\son[a-z]+=", lowered) is None
+        for tag in ("<img", "<link", "<iframe", "<form", "<object", "<embed", "<base"):
+            assert tag not in lowered
+        assert "style=" not in lowered
+        assert "url(" not in lowered
+        assert "@import" not in lowered
+        assert "src=" not in lowered
+        assert _hrefs(page) == hrefs
+        leftover = page
+        for href in sorted(set(hrefs), key=len, reverse=True):
+            leftover = leftover.replace(href, "")
+        assert "https://" not in leftover
+        assert "http://" not in leftover
+
+
+def test_caddyfile_landing_csp_is_unchanged() -> None:
+    text = CADDYFILE.read_text(encoding="utf-8")
+    start = text.index("(satsgate_landing_headers)")
+    block = text[start : text.index("\n}\n", start)]
+    assert f'Content-Security-Policy "{LANDING_CSP}"' in block
+
+
+def test_default_plans_document_renders_the_approved_pricing() -> None:
+    script = """
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+for name in (
+    "SATSGATE_FEE_MSAT",
+    "SATSGATE_FEE_CAP_BPS",
+    "SATSGATE_FREE_QUOTA",
+    "SATSGATE_TOPUP_MIN_SATS",
+    "SATSGATE_TOPUP_MIN_USD_ATOMIC",
+    "SATSGATE_USDC_FEE_FLOOR_USD_ATOMIC",
+):
+    os.environ.pop(name, None)
+os.environ["SATSGATE_ENV"] = "development"
+os.environ["SATSGATE_MACAROON_SECRET"] = "landing-build-placeholder-secret-32b"
+os.environ["SATSGATE_WALLET_MODE"] = "mock"
+from app.pricing import plans_document
+print(json.dumps(plans_document()))
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script, str(ROOT)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
+    document = json.loads(completed.stdout)
+    page = build_landing.render(document, code=None)
+    assert document["quota"] == 500
+    assert document["fee_msat"] == 2000
+    assert document["fee_cap_bps"] == 1000
+    assert document["topup_min_sats"] == 1000
+    assert document["topup_min_usd_atomic"] == 1_000_000
+    assert document["usdc_floor_usd_atomic"] == 1000
+    assert "500 free live unlocks a month per account." in page
+    assert (
+        "After that, 2 sats per unlock, paid from a prepaid balance you top up from "
+        "1,000 sats or 1 USDC. On Lightning, never more than 10% of the request's price; "
+        "on USDC, at least US$0.001."
+    ) in page
+    assert "Buyers pay you directly: Satsgate takes no cut of their payment." in page
+    assert "No KYC and non-custodial. Satsgate never holds, receives, or forwards the buyer's payment." in page
+
+
+def test_zero_usdc_floor_drops_the_usdc_clause() -> None:
+    page = build_landing.render(_plans(usdc_floor_usd_atomic=0), code=None)
+    assert page.count("Never more than 10% of the request's price.") == 1
+    assert "On Lightning" not in page
+    assert "US$" not in page
+    assert "USDC, at least" not in page
+
+
+def test_headings_lists_and_landmarks() -> None:
+    index, ref = _both()
+    for page in (index, ref):
+        parsed = _Structure()
+        parsed.feed(page)
+        assert parsed.lang == "en"
+        assert parsed.h1 == ["Satsgate"]
+        assert parsed.h2 == ["Why Satsgate exists", "How it works", "Pricing", "In short"]
+        assert parsed.h3_section
+        assert set(parsed.h3_section) == {"Why Satsgate exists"}
+        previous = 0
+        for level in parsed.levels:
+            assert level <= previous + 1
+            previous = level
+        assert parsed.sections == ["why", "how", "pricing", "short"]
+        assert all(label in parsed.ids for label in parsed.sections)
+        assert parsed.card_lists == ["list", "list", "list"]
+        assert parsed.viewport == 1
+
+
+def test_text_contrast_meets_aa() -> None:
+    index, _ref = _both()
+    css = re.search(r"<style>(.*)</style>", index, flags=re.DOTALL)
+    assert css is not None
+    style = css.group(1)
+    assert "@media (prefers-color-scheme: dark)" in style
+    for dark in (False, True):
+        variables = _css_variables(style, dark=dark)
+        for text, background in _CONTRAST_PAIRS:
+            assert text in variables and background in variables
+            ratio = _contrast(variables[text], variables[background])
+            assert ratio >= 4.5, (dark, text, background, variables[text], variables[background], ratio)
+
+
+def test_pages_stay_under_15000_bytes() -> None:
+    index, ref = _both()
+    assert len(index.encode()) < 15000
+    assert len(ref.encode()) < 15000
+
+
+def test_forbidden_public_words_are_absent() -> None:
+    index, ref = _both()
+    for page in (index, ref):
+        lowered = page.lower()
+        for word in _FORBIDDEN:
+            assert word not in lowered
+
+
+def test_build_then_check_and_a_changed_byte_is_stale(tmp_path: Path) -> None:
+    dest = tmp_path / "dist"
+    assert build_landing.main(["--dest", str(dest)]) == 0
+    assert build_landing.main(["--check", "--dest", str(dest)]) == 0
+    index = dest / "index.html"
+    index.write_text(index.read_text(encoding="utf-8").replace("Satsgate", "SatsgatX", 1), encoding="utf-8")
+    assert build_landing.main(["--check", "--dest", str(dest)]) == 1
+
+
+def test_changelog_and_runbook_record_the_landing() -> None:
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    before, after_heading = changelog.split("## [Landing] - 2026-12-10\n", 1)
+    assert before.rfind("## [") == before.rfind("## [Package release] - 2026-12-10")
+    body, after = after_heading.split("## [0.21.1] - 2026-12-10\n", 1)
+    assert "### Changed" in body
+    assert _LANDING_BULLET in body
+    assert "## [" not in body
+    core = after.split("## [0.21.0] - 2026-12-10\n", 1)[0]
+    assert _LANDING_BULLET not in core
+    assert "referred_counts" in core
+    runbook = (ROOT / "docs" / "deploy-core-0.21.1.md").read_text(encoding="utf-8")
+    command = (
+        'docker compose run --rm --no-deps --user "$(id -u):$(id -g)" '
+        '-v "$PWD:/repo" -w /repo satsgate python scripts/build_landing.py'
+    )
+    assert command in runbook
+    assert command + " --check" in runbook
+    assert "Recreate Caddy only if the landing output changed." not in runbook
+    assert _PAGES_STEP in runbook
+    assert (
+        "`GET https://satsgate.org/` returns 200 with the unchanged Content-Security-Policy "
+        "and `Cache-Control: no-store`; the body contains \"Why Satsgate exists\", is under 15,000 bytes and has no script."
+    ) in runbook
+    assert (
+        "`GET https://satsgate.org/?ref=<the test account's code>` shows the code in two install commands, "
+        "and `?ref=nope` serves the generic page."
+    ) in runbook
+    assert "Restore the saved web/landing/dist copy; no restart is needed." in runbook
