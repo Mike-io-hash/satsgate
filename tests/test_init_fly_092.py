@@ -323,7 +323,10 @@ def test_person_sees_the_preflight_before_the_commands(core: Core, tmp_path: Pat
     code, _body, out, err = _code(work, core, "protect", json_mode=False, stdin=stdin, lightning_address=None)
     assert code == 0, out
     assert "Lightning Address (Enter if you don't have one):" in err
-    assert "Also accept USDC on Base? You need to connect a wallet (about 2 minutes). [y/N]" in err
+    assert (
+        "Also accept USDC on Base? You need to connect a wallet (about 2 minutes). "
+        "The price table below can turn it on or off with u. [y/N]"
+    ) in err
     block = (
         "Before you run these: there is no Dockerfile here, so fly launch will write one that starts your app with "
         "fastapi run. That needs fastapi[standard], and requirements.txt lists fastapi only. init does not edit your "
