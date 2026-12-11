@@ -357,7 +357,7 @@ def test_closing_lines_follow_the_mode_and_json_prints_none(tmp_path: Path) -> N
             "every seller who installs from it earns you free credit."
         )
         assert share in out and detail in out and powered in out
-        assert out.index("Ready.") < out.index(share) < out.index(detail) < out.index(powered)
+        assert out.index(share) < out.index(detail) < out.index(powered) < out.index("Ready.")
         quiet, _body, out, err = invoke(_work(tmp_path, "quiet"), core.transport, path="/paid/**", accept_terms=True)
         assert quiet == 0
         assert "Share Satsgate" not in out

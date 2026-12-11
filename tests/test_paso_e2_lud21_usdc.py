@@ -25,7 +25,10 @@ _env = e2._env
 GOOD = "good@lud.example"  # advertises LUD-21 verify
 PLAIN = "plain@nolud.example"  # an invoice, no verify
 TRY = "Try another Lightning Address? [y/N]"
-USDC_Q = "Also accept USDC on Base? You need to connect a wallet (about 2 minutes). [y/N]"
+USDC_Q = (
+    "Also accept USDC on Base? You need to connect a wallet (about 2 minutes). "
+    "The price table below can turn it on or off with u. [y/N]"
+)
 
 
 def wallet(seen: list[str] | None = None, *, min_sendable: int = 1000) -> httpx.MockTransport:

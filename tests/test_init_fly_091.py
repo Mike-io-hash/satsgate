@@ -243,7 +243,10 @@ def test_person_first_time_and_with_fly_toml(core: Core, tmp_path: Path) -> None
     code, _body, out, err = _code(work, core, "protect", json_mode=False, stdin=human, lightning_address=None)
     assert code == 0, out
     assert "Lightning Address (Enter if you don't have one):" in err  # prompts go to stderr
-    assert "Also accept USDC on Base? You need to connect a wallet (about 2 minutes). [y/N]" in err
+    assert (
+        "Also accept USDC on Base? You need to connect a wallet (about 2 minutes). "
+        "The price table below can turn it on or off with u. [y/N]"
+    ) in err
     assert "USDC off." in out
     match = re.search(r"    fly launch --no-deploy --yes --ha=false --name (\S+)\n", out)
     assert match, out

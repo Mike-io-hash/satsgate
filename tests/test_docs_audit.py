@@ -88,9 +88,11 @@ def test_agent_files_exist_and_use_approved_wording() -> None:
         assert "seed phrase" in text and "private key" in text
 
 
-def test_docs_do_not_promise_a_topup_command() -> None:
-    for rel in PUBLIC_DOCS:
-        assert "satsgate topup" not in _text(rel), rel
+def test_topup_command_is_documented_where_sellers_and_agents_look() -> None:
+    for rel in ("README.md", "AGENTS.md", "CUSTOMER_QUICKSTART.md", "cli/README.md", "docs/api.md"):
+        assert "satsgate topup" in _text(rel), rel
+    assert "`status`, `topup`, `referral`" in _text("llms.txt")
+    assert "satsgate topup" not in _text("docs/diagrams/README.md")
 
 
 def test_relative_links_and_anchors_resolve() -> None:

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - 2026-12-11
+
+`satsgate` 0.12.0. `satsgate-proxy` 0.21.0, `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate` only.
+
+### Added
+- `satsgate topup` adds prepaid balance to the account in the current folder, for every setup mode. A person picks the amount, scans a QR, and sees the new balance when the payment is confirmed. An agent runs it with `--json` and gets one stable JSON object, with `--no-wait` and `--check` to come back later. An unpaid invoice is saved in `.satsgate/topup.json`, so a second run resumes it instead of making another. The command checks the account key first and never prints a key or a payment secret. USDC top-ups are two steps (`--usd`, then `--payment-signature-file`) for agents and wallets that sign x402 payments.
+
+### Changed
+- `satsgate status` warns when the prepaid balance is low or the free quota is nearly used up, and exits 3 when the balance is zero with no free unlocks left. JSON adds `balance_advice`, `low_balance` and an `action_required` entry with the exact `satsgate topup` command.
+- `satsgate init` closing text: it lists the files it wrote, says where the proxy listens and that buyers need a public URL, groups the proxy next steps under "To start charging" and "Optional", and ends with `Ready.` (or the last line of the mode's closing block) after the referral lines. `init --json` adds `route.scope` and `route.prices_in` for the proxy price table. Nothing else in the JSON changes.
+
 ## [Docs] - 2026-12-11
 
 ### Added

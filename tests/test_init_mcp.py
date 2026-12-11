@@ -141,7 +141,10 @@ def test_init_1_6_human_asks_usdc_once_with_its_cost_and_not_the_snippet(core, w
     )
     assert code == 0, out
     assert stdin.lines == []
-    assert err.count("Also accept USDC on Base? You need to connect a wallet (about 2 minutes). [y/N] ") == 1
+    assert err.count(
+        "Also accept USDC on Base? You need to connect a wallet (about 2 minutes). "
+        "The price table below can turn it on or off with u. [y/N] "
+    ) == 1
     assert "Origin snippet" not in err
     assert not (work / "satsgate_fastapi_verify.py").exists()
 
@@ -273,7 +276,7 @@ def test_init_1_13_usdc_off_names_base_in_next_steps(core, work: Path) -> None:
         human, transport, stdin=stdin, json_mode=False, lightning_address=None, want_usdc=None, framework=None
     )
     assert human_code == 0, out
-    assert usdc_off in out.splitlines()
+    assert any(usdc_off in line for line in out.splitlines())
 
     linked = work.parent / "linked"
     linked.mkdir()

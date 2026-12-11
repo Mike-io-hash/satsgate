@@ -250,6 +250,8 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
         "quota": None,
         "balance_sats": None,
         "balance_msat": None,
+        "balance_advice": None,
+        "low_balance": False,
         "mode": None,
         "kind": None,
         "prices": None,
@@ -390,12 +392,86 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
     body["sites"] = _sites(api_url, key, sdk_transport)
     if body.get("mode") == "gate":
         body["gate"] = _gate_block(root, body["sites"], api_url, key, sdk_transport, body)
+    _apply_balance_warning(body, info, api_url, sdk_transport, attention)
     body["warnings"].extend(attention)
     if attention:
         body.update(ok=False, status="attention", exit_code=3)
     else:
         body.update(ok=True, status="ok", exit_code=0)
     return body
+
+
+def _read_plans(api_url: str, transport: Any) -> dict[str, Any] | None:
+    try:
+        with httpx.Client(timeout=10.0, transport=transport) as http:
+            response = http.get(f"{api_url.rstrip('/')}/v1/plans")
+        body = response.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+    if response.status_code != 200 or not isinstance(body, dict):
+        return None
+    return body
+
+
+def _topup_command(plans: dict[str, Any] | None) -> str:
+    minimum = plans.get("topup_min_sats") if isinstance(plans, dict) else None
+    if isinstance(minimum, int) and not isinstance(minimum, bool):
+        return f"satsgate topup --sats {minimum}"
+    return "satsgate topup"
+
+
+def _balance_detail(reason: str, advice: dict[str, Any] | None, info: dict[str, Any], plans: dict[str, Any] | None) -> str:
+    if reason == "balance_zero":
+        return "Prepaid balance is zero and this month's free unlocks are used: buyers cannot pay until you top up."
+    if reason == "balance_low":
+        estimate = advice.get("paid_unlocks_estimate") if isinstance(advice, dict) else None
+        if isinstance(estimate, int) and not isinstance(estimate, bool):
+            return f"Low balance: about {estimate} paid unlocks left at the standard 2-sat rate."
+        return "Low balance: top up soon so buyers can keep paying."
+    remaining = info.get("quota_remaining")
+    quota = plans.get("quota") if isinstance(plans, dict) else None
+    return (
+        f"Free quota running low: {remaining} of {quota} free unlocks left this month. "
+        "Buyers keep paying until they run out."
+    )
+
+
+def _apply_balance_warning(
+    body: dict[str, Any], info: dict[str, Any], api_url: str, transport: Any, attention: list[str]
+) -> None:
+    """Server advice is used as sent. The free-quota line is the only case this command judges itself."""
+    advice = info.get("advice") if isinstance(info.get("advice"), dict) else None
+    body["balance_advice"] = advice
+    code = advice.get("code") if advice else None
+    reason: str | None = None
+    plans: dict[str, Any] | None = None
+    if code == "balance_zero":
+        attention.append("balance_zero")
+        reason = "balance_zero"
+    elif code == "balance_low":
+        body["warnings"].append("balance_low")
+        reason = "balance_low"
+    elif advice is None and info.get("balance_msat") == 0:
+        remaining = info.get("quota_remaining")
+        # A full free allowance is not low, and a new account must not call /v1/plans.
+        # Read plans only when the remainder is already small enough to be at most
+        # 10% of the public monthly quota (500). The plans quota is what decides.
+        if isinstance(remaining, int) and not isinstance(remaining, bool) and 0 < remaining <= 50:
+            plans = _read_plans(api_url, transport)
+            quota = plans.get("quota") if isinstance(plans, dict) else None
+            if isinstance(quota, int) and not isinstance(quota, bool) and remaining * 10 <= quota:
+                body["warnings"].append("free_quota_low")
+                reason = "free_quota_low"
+    if reason is None:
+        body["low_balance"] = False
+        return
+    if reason != "free_quota_low":
+        plans = _read_plans(api_url, transport)
+    command = _topup_command(plans)
+    body["action_required"].append(
+        {"reason": reason, "detail": _balance_detail(reason, advice, info, plans), "command": command}
+    )
+    body["low_balance"] = True
 
 
 def _gate_block(root: Path, sites: dict[str, Any] | None, api_url: str, key: str, transport: Any, body: dict[str, Any]) -> dict[str, Any]:
@@ -502,6 +578,14 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
     quota = body["quota"] or {}
     lines.append(f"Free unlocks left this month: {quota.get('free_unlocks_left')} (resets {quota.get('resets_at')})")
     lines.append(f"Prepaid balance: {modes.balance_text(body.get('balance_msat'), body.get('balance_sats'))}")
+    for action in body.get("action_required") or []:
+        reason = action.get("reason")
+        if reason == "balance_low":
+            lines.append(f"{action['detail']} Top up: {action['command']}")
+        elif reason == "balance_zero":
+            lines.append(f"{action['detail']} Run: {action['command']}")
+        elif reason == "free_quota_low":
+            lines.append(f"{action['detail']} Top up: {action['command']}")
     usage = body["usage_24h"]
     if usage:
         lines.append(f"Paid unlocks in the last 24 h: {usage.get('paid_unlocks')}")

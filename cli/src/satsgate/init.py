@@ -152,6 +152,7 @@ class _Run:
     probe_macaroon: str = ""
     start_command: str | None = None
     next_steps: list[str] = field(default_factory=list)
+    step_groups: list[str] = field(default_factory=list)
     kind: str = "api"
     address_options: dict[str, Any] | None = None
     usdc_mode: str | None = None
@@ -478,6 +479,11 @@ def _apply_referral(run: _Run, api_url: str, key: str, transport: Any) -> None:
 
 def _emit(console: _Console, run: _Run) -> None:
     if console.human:
+        # Proxy (and Fly in proxy mode): the referral lines, then Ready. or the terms line, so that is last.
+        # Protect, sdk and gate print those lines inside the closing block instead, exactly once.
+        if run.exit_code == 0 and run.mode not in {"protect", "sdk", "gate"}:
+            for line in _referral_closing(run):
+                console.say(line)
         if run.exit_code == 0 and run.status == "terms_required" and run.terms:
             command = next((a["command"] for a in run.action_required if a.get("reason") == "terms_not_accepted"), None)
             if command and run.mode != "gate":
@@ -490,9 +496,6 @@ def _emit(console: _Console, run: _Run) -> None:
             console.say(run.error["message"])
             if run.fix:
                 console.say(_person_fix(run.fix, run.options))
-        if run.exit_code == 0:
-            for line in _referral_closing(run):
-                console.say(line)
         return
     console.stdout.write(json.dumps(_payload(run)) + "\n")
 
@@ -1972,7 +1975,10 @@ def _decide_usdc(
         desired = "off"
     if desired == "off" and request is None and automatic and console.human and not run.evm_verified:
         console.step("USDC: buyers can also pay in USDC on Base, straight to your own wallet. Lightning works without it.")
-        answer = console.ask("Also accept USDC on Base? You need to connect a wallet (about 2 minutes). [y/N] ")
+        answer = console.ask(
+            "Also accept USDC on Base? You need to connect a wallet (about 2 minutes). "
+            "The price table below can turn it on or off with u. [y/N] "
+        )
         if answer.strip().lower() in {"y", "yes"}:
             desired = "live"
     if desired == "off" or run.evm_verified:
@@ -2001,83 +2007,112 @@ def _decide_usdc(
     return "off"
 
 
+_LISTEN_LOCAL = (
+    "The proxy listens on 127.0.0.1:8080. Buyers reach it through your public URL: "
+    "https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md"
+)
+_LISTEN_DOCKER = (
+    "The proxy listens on port 8080 on this machine. Buyers reach it through your public URL: "
+    "https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md"
+)
+
+
 def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog | None, existing: _Existing) -> None:
     config = options.yaml_out or "satsgate-proxy.yaml"
     run.start_command = DOCKER_COMMAND if options.docker else start_command(config)
+    steps: list[str] = []
+    groups: list[str] = []
+
+    def add(text: str, group: str) -> None:
+        steps.append(text)
+        groups.append(group)
+
     if run.on_fly:
-        steps = ["Deploy to Fly: run target.commands in order, then target.check."]
+        add("Deploy to Fly: run target.commands in order, then target.check.", "start")
     else:
-        steps = [f"Start the proxy: {run.start_command}"]
+        add(f"Start the proxy: {run.start_command}", "start")
+        if run.mode == "proxy" and options.target != "cloudflare":
+            add(_LISTEN_DOCKER if options.docker else _LISTEN_LOCAL, "start")
     if "env_not_gitignored" in run.warnings:
-        steps.append("Add .env to .gitignore so the keys are not committed: echo .env >> .gitignore")
+        add("Add .env to .gitignore so the keys are not committed: echo .env >> .gitignore", "start")
     if "env_is_group_readable" in run.warnings:
-        steps.append("Make .env readable only by you, since it holds the proxy key: chmod 600 .env")
+        add("Make .env readable only by you, since it holds the proxy key: chmod 600 .env", "start")
     if run.lud21 and run.lud21.get("supported") is False:
-        steps.append(guide.guide_step("init", replace=True))
+        add(guide.guide_step("init", replace=True), "start")
     if run.kept_edited:
-        steps.append(
+        add(
             f"{config} was edited by hand, so init kept it as it is and did not run the 402 check. "
-            "Restart the proxy after an edit, then run satsgate status --check-address."
+            "Restart the proxy after an edit, then run satsgate status --check-address.",
+            "start",
         )
     elif table is not None:
         summary = _price_summary(table, options)
         if run.on_fly:
             summary = summary.replace("restart the proxy.", "redeploy with fly deploy --ha=false.")
-        steps.append(summary)
+        add(summary, "info")
     elif existing.state == "legacy":
-        steps.append(
+        add(
             f"{config} was written by an earlier satsgate and is kept as it is. For the price table "
             f"(every path at 10 sats, free /health and /docs, your routes listed), move it aside "
-            f"(mv {config} {config}.bak) and run satsgate init again. The keys are reused."
+            f"(mv {config} {config}.bak) and run satsgate init again. The keys are reused.",
+            "start",
         )
     framework = options.framework or "none"
     if framework == "none" and run.on_fly and fly_deploy.upstream_is_public(options.upstream):
-        steps.append(
+        add(
             f"Protect the origin: {options.upstream} is public, so a request that skips the proxy is not charged. "
             "In this folder run satsgate init --framework fastapi (or express, nginx) to copy a check that refuses it, "
-            "and give your server SATSGATE_ORIGIN_SECRET from .env."
+            "and give your server SATSGATE_ORIGIN_SECRET from .env.",
+            "start",
         )
     elif framework == "none":
-        steps.append(
+        add(
             "Protect the origin: requests that skip the proxy are not charged. Run satsgate init --framework fastapi "
-            "(or express, nginx) to copy a check that refuses them, and give your server SATSGATE_ORIGIN_SECRET from .env."
+            "(or express, nginx) to copy a check that refuses them, and give your server SATSGATE_ORIGIN_SECRET from .env.",
+            "start",
         )
     else:
         copied = ", ".join(name for name, _source in _SNIPPETS[framework])
-        steps.append(
+        add(
             f"Protect the origin: {copied} was copied next to the config. Use it in your server so requests that skip "
             "the proxy are refused, and give the server SATSGATE_ORIGIN_SECRET from .env "
-            "(for example uvicorn app:app --env-file .env, which needs pip install python-dotenv)."
+            "(for example uvicorn app:app --env-file .env, which needs pip install python-dotenv).",
+            "start",
         )
     if not run.on_fly:
-        steps.append(
+        add(
             "Behind Caddy: the packaged Caddy snippet forwards requests but does not check the proxy signature. "
-            "Pair it with one of the checks above."
+            "Pair it with one of the checks above.",
+            "optional",
         )
     elif run.mode == "proxy":
-        steps.append(f"To try it on this machine first: {start_command(config)}")
+        add(f"To try it on this machine first: {start_command(config)}", "start")
     if options.kind != "mcp":
-        steps.append(
+        add(
             "A FastAPI or Starlette app can skip the proxy: put @paid(sats=10) under the route decorator of "
             "each priced route and add app = protect(app). Both come from satsgate. protect reads "
-            "SATSGATE_API_KEY from the environment or from ./.env: start the app from this folder, for example uvicorn app:app."
+            "SATSGATE_API_KEY from the environment or from ./.env: start the app from this folder, for example uvicorn app:app.",
+            "optional",
         )
     else:
-        steps.append(
+        add(
             "An MCP Python server (MCPServer in mcp 2.x, FastMCP in mcp 1.x) can charge a tool in process, with no proxy: "
             "put @paid_tool(sats=10) under @mcp.tool() and add app = protect(mcp.streamable_http_app()). "
             "Both come from satsgate. Unmarked tools stay free. protect reads SATSGATE_API_KEY from the environment "
-            "or from ./.env: start the app from this folder, for example uvicorn server:app."
+            "or from ./.env: start the app from this folder, for example uvicorn server:app.",
+            "optional",
         )
-    steps.extend(_usdc_steps(run, options))
+    for step in _usdc_steps(run, options):
+        add(step, "optional")
     if run.terms_url:
         if run.terms and run.terms.get("accepted"):
-            steps.append(f"Terms: accepted (version {run.terms['version']}). {run.terms_url}")
+            add(f"Terms: accepted (version {run.terms['version']}). {run.terms_url}", "optional")
         else:
-            steps.append(f"Terms: {run.terms_url}")
+            add(f"Terms: {run.terms_url}", "optional")
     if run.kind_detected_note:
-        steps.append(run.kind_detected_note)
+        add(run.kind_detected_note, "info")
     run.next_steps = steps
+    run.step_groups = groups
 
 
 def _address_fix(options: InitOptions, *, human: bool) -> str:
@@ -2271,6 +2306,85 @@ def _usdc_steps(run: _Run, options: InitOptions) -> list[str]:
     return ["To also accept USDC on Base, run satsgate init --usdc. It gives you a link to connect a wallet."]
 
 
+_WROTE_SKIP = {
+    ".satsgate/.gitignore",
+    ".satsgate/mode.json",
+    ".satsgate/last-check.json",
+    ".satsgate/connect-link.txt",
+    ".satsgate/try.json",
+    ".satsgate/topup.json",
+}
+_ORIGIN_SNIPPETS = {name for pairs in _SNIPPETS.values() for name, _source in pairs}
+
+
+def _file_label(path: str, run: _Run) -> str | None:
+    name = path.rsplit("/", 1)[-1]
+    if path == ".satsgate/account.env" or path.endswith("/.satsgate/account.env"):
+        return "account key"
+    if path == ".env":
+        return "keys"
+    if name == "satsgate-gate.json":
+        return "gate routes"
+    if name == "docker-compose.satsgate.yml":
+        return "compose file"
+    prices = run.prices_file or ""
+    if prices and (path == prices or path.endswith("/" + prices.lstrip("./"))):
+        return "prices"
+    if name in _ORIGIN_SNIPPETS:
+        return "origin check"
+    if name.endswith((".yaml", ".yml")):
+        return "proxy config"
+    return None
+
+
+def _wrote_line(run: _Run) -> str | None:
+    wrote: list[str] = []
+    unchanged: list[str] = []
+    for path, state in run.files.items():
+        if path in _WROTE_SKIP:
+            continue
+        label = _file_label(path, run)
+        shown = f"{path} ({label})" if label else path
+        if state in {"created", "updated"}:
+            wrote.append(shown)
+        else:
+            unchanged.append(shown)
+    parts: list[str] = []
+    if wrote:
+        parts.append("Wrote: " + ", ".join(wrote) + ".")
+    if unchanged:
+        parts.append("Unchanged: " + ", ".join(unchanged) + ".")
+    if not parts:
+        return None
+    return " ".join(parts)
+
+
+def _print_proxy_groups(console: _Console, run: _Run) -> bool:
+    """Human proxy closing, grouped. Other modes, Fly, and a mismatched list keep the plain lines."""
+    steps = list(run.next_steps)
+    groups = list(run.step_groups)
+    if run.mode != "proxy" or run.on_fly or len(groups) != len(steps):
+        return False
+    guide_line = guide.guide_step("init", replace=True)
+    visible: list[tuple[str, str]] = []
+    for step, group in zip(steps, groups):
+        if run.lud21_shown is not None and step == guide_line:
+            continue
+        if run.fly_person and step.startswith(("Deploy to Fly:", "Deploy to Cloudflare:")):
+            continue
+        visible.append((step, group))
+    for heading, group in (("info", "info"), ("To start charging:", "start"), ("Optional:", "optional")):
+        lines = [step for step, item in visible if item == group]
+        if not lines:
+            continue
+        if heading != "info":
+            console.say(heading)
+            lines = [f"- {line}" for line in lines]
+        for line in lines:
+            console.say(line)
+    return True
+
+
 def _finish_success(run: _Run, console: _Console) -> None:
     if run.account_key:
         run.account = {
@@ -2282,6 +2396,9 @@ def _finish_success(run: _Run, console: _Console) -> None:
     if console.human:
         for line in run.referral_lines:
             console.say(line)
+        wrote = _wrote_line(run)
+        if wrote:
+            console.say(wrote)
     if console.human and run.account:
         console.say(f"Account {run.account['key_preview']} (fingerprint {run.account['fingerprint']}, the key itself is in .satsgate/account.env)")
         if run.api_key:
@@ -2297,6 +2414,11 @@ def _finish_success(run: _Run, console: _Console) -> None:
             if action.get("reason") == "origin_unprotected":
                 continue
             console.say(f"Action needed: {action['detail']} Then run: {action['command']}")
+        if run.mode in {"protect", "sdk", "gate"}:
+            for line in _referral_closing(run):
+                console.say(line)
+        if _print_proxy_groups(console, run):
+            return
         guide_line = guide.guide_step("init", replace=True)
         for step in run.next_steps:
             if run.lud21_shown is not None and step == guide_line:
@@ -3948,7 +4070,7 @@ def _route_summary(
         }
     route = settings.routes[-1] if table is not None else settings.routes[0]
     path = price_table.CATCH_ALL if table is not None else _route_path(options)
-    return {
+    summary = {
         "name": route.name,
         "kind": "api",
         "path": path,
@@ -3961,6 +4083,10 @@ def _route_summary(
         "free_paths": len(settings.free_patterns),
         "methods": sorted(route.methods),
     }
+    if table is not None:
+        summary["scope"] = "default"
+        summary["prices_in"] = "catalog"
+    return summary
 
 
 def run_init(
