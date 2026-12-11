@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `llms.txt` and `AGENTS.md` at the repository root, so agents can find the docs and set up a seller.
+- Four animated flow diagrams in `docs/diagrams/` (how a paid request works, `satsgate-proxy`, `satsgate-mcp` and `satsgate init`). The README and the proxy, MCP and CLI READMEs show them, and each has the same flow as text, for agents.
 
 ### Changed
 - The README, the customer quickstart, the CLI and proxy READMEs, and the API reference state the fee with one sentence: fee per paid request, from your prepaid sats balance, 2 sats or 10% of the price if lower; requests paid in USDC, at least US$0.001, until batch settlement exists.
