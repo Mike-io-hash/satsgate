@@ -16,11 +16,11 @@ This note is for a later deploy. It is not an authorization to deploy. Do not ru
 3. **Pages.** On the host: `python3 scripts/build_terms.py` and `python3 scripts/build_terms.py --check`. For the landing, inside the core image (the `satsgate` service has a `CMD` and no `ENTRYPOINT`, so the command override runs):
 
     ```
-    docker compose run --rm --no-deps --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo satsgate python scripts/build_landing.py
-    docker compose run --rm --no-deps --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo satsgate python scripts/build_landing.py --check
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo "$(docker compose config --images satsgate)" python scripts/build_landing.py
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo "$(docker compose config --images satsgate)" python scripts/build_landing.py --check
     ```
 
-    This release changes the landing page (new sections, cards and Pricing lines). First keep a copy of the current web/landing/dist next to the step 1 backups. Caddy reads the files on each request and build_landing.py rewrites them in place, so Caddy needs no restart; recreate it only if the checks below still show the old page.
+    If a plan variable is ever added to the core's compose passthrough, pass the same `-e` here. This release changes the landing page (new sections, cards and Pricing lines). First keep a copy of the current web/landing/dist next to the step 1 backups. Caddy reads the files on each request and build_landing.py rewrites them in place, so Caddy needs no restart; recreate it only if the checks below still show the old page.
 4. **Core.** Rebuild and replace the core only. The env is unchanged; no new variable.
 5. **Checks, no payment.**
     - `/health` reports `0.21.1`.

@@ -139,9 +139,9 @@ def write_dest(dest: Path, files: dict[str, str]) -> None:
 
 
 _IMAGE_HINT = (
-    'build_landing.py needs the core\'s Python packages. Run it inside the core image: '
-    'docker compose run --rm --no-deps --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo satsgate '
-    "python scripts/build_landing.py"
+    "build_landing.py needs the core's Python packages. Run it inside the core image: "
+    'docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo '
+    '"$(docker compose config --images satsgate)" python scripts/build_landing.py'
 )
 
 

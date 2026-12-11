@@ -292,6 +292,13 @@ def test_plan_number_words() -> None:
     assert "1.5 sats per unlock" in build_landing.render(_plans(fee_msat=1500), code=None)
 
 
+_CORE_LANDING_BUILD = (
+    'docker run --rm --network none --user "$(id -u):$(id -g)" '
+    '-v "$PWD:/repo" -w /repo "$(docker compose config --images satsgate)" '
+    "python scripts/build_landing.py"
+)
+
+
 def test_runbook_builds_the_landing_in_the_core_service() -> None:
     import yaml
 
@@ -300,13 +307,10 @@ def test_runbook_builds_the_landing_in_the_core_service() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "ENTRYPOINT" not in dockerfile
     assert "CMD " in dockerfile
-    command = (
-        'docker compose run --rm --no-deps --user "$(id -u):$(id -g)" '
-        '-v "$PWD:/repo" -w /repo satsgate python scripts/build_landing.py'
-    )
     text = (ROOT / "docs" / "deploy-core-0.21.1.md").read_text(encoding="utf-8")
-    assert command in text
-    assert command + " --check" in text
+    assert _CORE_LANDING_BUILD in text
+    assert _CORE_LANDING_BUILD + " --check" in text
+    assert _CORE_LANDING_BUILD in build_landing._IMAGE_HINT
 
 
 _APPROVED = (
@@ -734,12 +738,8 @@ def test_changelog_and_runbook_record_the_landing() -> None:
     assert _LANDING_BULLET not in core
     assert "referred_counts" in core
     runbook = (ROOT / "docs" / "deploy-core-0.21.1.md").read_text(encoding="utf-8")
-    command = (
-        'docker compose run --rm --no-deps --user "$(id -u):$(id -g)" '
-        '-v "$PWD:/repo" -w /repo satsgate python scripts/build_landing.py'
-    )
-    assert command in runbook
-    assert command + " --check" in runbook
+    assert _CORE_LANDING_BUILD in runbook
+    assert _CORE_LANDING_BUILD + " --check" in runbook
     assert "Recreate Caddy only if the landing output changed." not in runbook
     assert _PAGES_STEP in runbook
     assert (
@@ -751,3 +751,17 @@ def test_changelog_and_runbook_record_the_landing() -> None:
         "and `?ref=nope` serves the generic page."
     ) in runbook
     assert "Restore the saved web/landing/dist copy; no restart is needed." in runbook
+    assert "pass the same `-e` here." in runbook
+    assert "--env-file" not in runbook
+
+
+def test_landing_build_does_not_reuse_the_pinned_core_address() -> None:
+    import yaml
+
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    pinned = compose["services"]["satsgate"]["networks"]["internal"]["ipv4_address"]
+    assert pinned == "172.28.0.3"
+    runbook = (ROOT / "docs" / "deploy-core-0.21.1.md").read_text(encoding="utf-8")
+    assert "docker compose run" not in runbook
+    assert _CORE_LANDING_BUILD in runbook
+    assert _CORE_LANDING_BUILD + " --check" in runbook
