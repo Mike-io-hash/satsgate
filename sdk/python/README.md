@@ -151,12 +151,14 @@ A restricted key starts with `sgr_`. It can call `paywall_challenge`, `paywall_v
 `satsgate_sdk.receipts` checks a hosted-gate receipt without calling Satsgate. The secret is the site `origin_secret`. `verify_receipt` checks the HS256 signature, `aud`, `sub`, `iss`, `exp`, and `uses`. `MemoryReceiptStore` and `SqliteReceiptStore` reserve a use and commit it on a 2xx. `SatsgateReceiptMiddleware` is the ASGI wrapper. `python -m satsgate_sdk.receipts verify` checks one token. Vectors shared with the Express snippet are `tests/fixtures/receipt_vectors.json`.
 
 ```python
+import os
+
 from satsgate_sdk.receipts import SatsgateReceiptMiddleware, SqliteReceiptStore
 
 app = SatsgateReceiptMiddleware(
     app,
     site="my-shop",
-    secret=os.environ["SATSGATE_SITE_SECRET"],
+    secret=os.environ["SATSGATE_ORIGIN_SECRET"],
     store=SqliteReceiptStore("/data/receipts.sqlite3"),
 )
 ```

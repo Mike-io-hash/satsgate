@@ -79,16 +79,20 @@ docker compose -f proxy/docker-compose.yml up --build
 
 ## Backups
 
-Copy `satsgate.sqlite3` before you restart the core. Deploy notes for the current core line are `docs/deploy-core-0.20.1.md`, `docs/deploy-core-0.20.2-terms-sdk.md`, `docs/deploy-core-0.20.3.md`, `docs/deploy-core-0.20.4.md`, `docs/deploy-terms-2026-11-27.md`, `docs/deploy-core-0.20.5.md`, `docs/deploy-core-0.20.6.md`, `docs/deploy-core-0.20.7.md`, and `docs/deploy-core-0.20.8-gate-0.15.4.md`. Core health for this line is 0.20.8. Gate health for this line is 0.15.4.
+Copy `satsgate.sqlite3` before you restart the core. Deploy notes for each core and gate release are the `docs/deploy-*.md` files. They are for operators.
 
 ## Environment variables
 
 The tables below are the same settings the API reference describes.
 
+### USDC networks
+
 | Network | Network id | Circle USDC contract | Status |
 | --- | --- | --- | --- |
 | Base Sepolia (testnet) | `eip155:84532` | [`0x036CbD53842c5426634e7929541eC2318f3dCF7e`](https://sepolia.basescan.org/token/0x036CbD53842c5426634e7929541eC2318f3dCF7e) | Testing. A site in test mode offers only this USDC, through `https://x402.org/facilitator`. It is not a network for real buyers. |
 | Base | `eip155:8453` | [`0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`](https://basescan.org/token/0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913) | Live mode (on by default on api.satsgate.org; a self-hosted core needs `SATSGATE_X402_CDP=1` and CDP credentials). A site in live mode offers only this USDC, through the Coinbase CDP facilitator. |
+
+### Buyer limits
 
 | Limit | Default | Env |
 | --- | --- | --- |
@@ -148,3 +152,21 @@ A route with no `*` is exact. A route that ends with `/*`, and whose `*` is its 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SATSGATE_TREASURY_EVM_ADDRESS` | unset | Satsgate's own Base payTo for USDC top-ups. Unset or invalid turns this rail off. Not used for merchant route payments. |
+
+### Pricing and limits
+
+These are read by the core process. The bundled `docker-compose.yml` does not pass them to the container, so a Compose deployment uses the defaults unless you add them there.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SATSGATE_FREE_QUOTA` | 500 | Free paid unlocks per UTC month. |
+| `SATSGATE_FEE_MSAT` | 2000 | Standard fee per paid unlock, in millisatoshis (2 sats). |
+| `SATSGATE_FEE_CAP_BPS` | 1000 | Fee cap as a share of the price, in basis points. 1000 is 10%. |
+| `SATSGATE_USDC_FEE_FLOOR_USD_ATOMIC` | 1000 | Minimum fee for a request paid in USDC, in atomic USDC (US$0.001), until batch settlement exists. |
+| `SATSGATE_TOPUP_MIN_SATS` | 1000 | Minimum Lightning top-up, in sats. |
+| `SATSGATE_TOPUP_MIN_USD_ATOMIC` | 1000000 | Minimum USDC top-up, in atomic USDC (US$1). |
+| `SATSGATE_LOW_BALANCE_MSAT` | 200000 | Balance below which the low-balance advice applies, in millisatoshis. |
+| `SATSGATE_ADMIN_REFUND_MAX_MSAT` | 10000000000 | Largest admin refund, in millisatoshis. |
+| `SATSGATE_SIGNUP_MAX_PER_IP_PER_DAY` | 3 | New accounts per IP per day. |
+| `SATSGATE_SIGNUP_MAX_GLOBAL_PER_DAY` | 100 | New accounts per day in total. |
+| `SATSGATE_ADVICE_TZ` | `America/Argentina/Buenos_Aires` | Timezone used by advice messages. |

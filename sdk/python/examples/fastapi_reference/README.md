@@ -4,7 +4,7 @@ This example shows a more complete paywall integration pattern for satsgate cust
 
 What it demonstrates:
 - Proper HTTP 402 + `WWW-Authenticate` L402 challenge when Authorization is missing
-- L402 verification + prepaid credit spending via satsgate
+- L402 verification and the prepaid service balance via satsgate
 - In-memory caching (SDK) until `cache_until`, so a paid session does not call `/verify` on every request. That hint is not a content-access window
 
 ## Setup
@@ -39,6 +39,8 @@ export PAYWALL_RESOURCE=example/premium
 export PAYWALL_AMOUNT_SATS=10
 export PAYWALL_MEMO="Premium access"
 ```
+
+Use a restricted key (`sgr_...`, see [docs/api.md](../../../../docs/api.md#restricted-api-keys)) on the server; keep the account key off it.
 
 ## One-time: configure your payee
 

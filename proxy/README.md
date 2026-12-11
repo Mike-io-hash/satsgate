@@ -8,17 +8,21 @@ The proxy is version **0.21.0**. It works with core 0.20.3 or later and with gat
 
 ## Install
 
+Most people do not install the proxy by hand: `satsgate init` writes the config for you (see [Run it](#run-it)).
+
+With pip:
+
 ```bash
 pip install satsgate-proxy
 ```
 
-or
+No install, run the proxy with a config that `satsgate init` wrote:
 
 ```bash
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-or
+With Docker:
 
 ```bash
 docker pull ghcr.io/mike-io-hash/satsgate-proxy:0.21.0
@@ -45,6 +49,14 @@ Merchants: `payTo` must be an address you control on Base. Prove it with the sam
 Satsgate never custodies, receives, forwards, or refunds buyer funds. The USDC moves from the buyer to the merchant's `payTo`. The proxy does not hold a buyer wallet and does not run its own facilitator.
 
 ## Run it
+
+**Fastest path.** In your project folder run `uvx satsgate init`. It opens a free account, asks for your Lightning Address, creates the restricted `sgr_` key and the origin secret, writes `satsgate-proxy.yaml` and `.env`, and checks that an unpaid request gets a 402. Nothing is paid. Then start the proxy:
+
+```bash
+uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
+```
+
+**Manual path**, only if you already have an account key (`sg_...`) and want to do each step yourself:
 
 1. On the core, with the account key (`sg_...`), set the Lightning Address that should be paid. Then mint a restricted key. The proxy refuses any key that does not start with `sgr_`.
 
@@ -348,7 +360,7 @@ With `signal: in_band`, the price notice is HTTP 200 and a JSON-RPC tool result.
 | `one_rail_only` | More than one payment rail was sent. |
 | `bad_signature` | The x402 payment was not accepted. The proxy answers this before any core call when the `_meta` value is not an object, the encoded `_meta` payment is longer than 8192 characters, or the `PAYMENT-SIGNATURE` header is empty, longer than 8192 bytes, or contains a line break. The core can also answer `bad_signature` at verify or settle, for example when the payment payload cannot be decoded. |
 | x402 rejection codes | Verify or settle was rejected. `reason` is present when the core sent one. |
-| `paywall_unavailable` | The paywall could not offer a price or finish the payment. |
+| `paywall_unavailable` | The paywall could not offer a price or finish the payment. A common cause is no free unlocks left and an empty prepaid balance; see [Pricing](https://github.com/Mike-io-hash/satsgate/blob/main/README.md#pricing). |
 
 Pending and rate-limit results also keep the `Retry-After` header.
 
@@ -382,7 +394,7 @@ Limits that apply to MCP routes:
 
 ## Price
 
-A new account gets **500 free unlocks per UTC month**. After that, each unlock is **2 sats**. On Lightning, never more than 10% of the request's price; on USDC, at least US$0.001. The fee is taken once per payment, and only after the origin returns 2xx. `uses:N` and `pass:<seconds>` still bundle requests inside that one payment. `pricing.sats_per_credit` in an old config is ignored.
+Each month (UTC) you get **500 free unlocks**, shared by every account that pays out to the same address. After that, the fee applies. Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists. The proxy asks core to confirm the payment without charging, calls your origin, and asks core to charge the fee only when your origin answers 2xx. The fee is taken once per payment. `uses:N` and `pass:<seconds>` still bundle requests inside that one payment. `pricing.sats_per_credit` in an old config is ignored.
 
 The Lightning payment goes to the merchant's payee when the invoice is paid, before the origin runs. A failed origin takes no fee and no use. The buyer retries the same macaroon or signature. Any remedy for that failed origin is between the buyer and the merchant. USDC test payments through this proxy do not use the free unlocks or the prepaid balance.
 
