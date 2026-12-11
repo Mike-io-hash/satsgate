@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Docs] - 2026-12-11
+
+### Added
+- `llms.txt` and `AGENTS.md` at the repository root, so agents can find the docs and set up a seller.
+
+### Changed
+- The README, the customer quickstart, the CLI and proxy READMEs, and the API reference state the fee with one sentence: fee per paid request, from your prepaid sats balance, 2 sats or 10% of the price if lower; requests paid in USDC, at least US$0.001, until batch settlement exists.
+- Docs audit fixes: the hosted-gate USDC flow in the API reference and the MCP README, the proxy image name in the README, old version numbers, how to top up through the API, the proxy "Run it" steps, the forecast example, and `docs/x402-design.md` marked as a historical document.
+
+## [Landing] - 2026-12-11
+
+### Changed
+- Landing page: the Pricing text uses the same fee sentence, with the fee, the share of the price and the USDC minimum taken from the plan values. The free-unlocks line says the quota is shared by accounts that pay out to the same Lightning Address. "How it works" says Satsgate checks the payment and your proxy or your server then serves the request.
+
 ## [Package release] - 2026-12-10
 
 `satsgate-proxy` 0.21.0 and `satsgate` 0.11.0. `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0 and the hosted gate are unchanged. Publish `satsgate-proxy` first (PyPI, then the GHCR image once `verify-pypi` is green, as in `docs/publishing.md`), then `satsgate`, which needs `satsgate-proxy>=0.21.0,<0.22` and writes the `0.21.0` image tag into `fly.toml` and the compose file. `satsgate` 0.10.x keeps `satsgate-proxy` 0.20.x.
