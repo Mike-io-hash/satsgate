@@ -122,15 +122,15 @@ a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 <ol class="cards steps" role="list">
 <li class="card"><p>Run the command in your project. It asks for one Lightning Address and sets up the proxy, protect(app) or the hosted gate.</p></li>
 <li class="card"><p>Buyers and their agents get a 402 with a Lightning invoice and, if you turn it on, USDC on Base.</p></li>
-<li class="card"><p>They pay your wallet directly. Satsgate checks the payment and lets the request through.</p></li>
+<li class="card"><p>They pay your wallet directly. Satsgate checks the payment. Your proxy or your server then serves the request.</p></li>
 </ol>
 </section>
 
 <section aria-labelledby="pricing">
 <h2 id="pricing">Pricing</h2>
 <div class="card price">
-<p>{{QUOTA}} free live unlocks a month per account.</p>
-<p>After that, {{FEE}} per unlock, paid from a prepaid balance you top up from {{TOPUP_MIN_SATS}} sats or {{TOPUP_MIN_USDC}} USDC. {{CAP_SENTENCE}}</p>
+<p>{{QUOTA}} free live unlocks a month, shared by accounts that pay out to the same Lightning Address.</p>
+<p>After that, paid from a prepaid balance you top up from {{TOPUP_MIN_SATS}} sats or {{TOPUP_MIN_USDC}} USDC. {{FEE_SENTENCE}}</p>
 <p>Buyers pay you directly: Satsgate takes no cut of their payment.</p>
 <p>No KYC and non-custodial. Satsgate never holds, receives, or forwards the buyer's payment.</p>
 </div>
