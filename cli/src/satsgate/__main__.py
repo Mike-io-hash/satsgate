@@ -11,6 +11,7 @@ from satsgate.init import InitOptions, parse_paid_tool, run_init
 from satsgate.referral import ReferralOptions, run_referral
 from satsgate.price import PriceOptions, parse_change, run_price
 from satsgate.status import StatusOptions, run_status
+from satsgate.topup import TopupOptions, run_topup
 from satsgate.trial import TryOptions, run_try
 from satsgate_proxy import __version__ as proxy_version
 from satsgate_sdk import __version__ as sdk_version
@@ -213,6 +214,43 @@ def build_parser() -> argparse.ArgumentParser:
     referral.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
     referral.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
     referral.add_argument("--use", default=None, metavar="CODE", help="Add this referral code to the account in this folder.")
+    topup = sub.add_parser(
+        "topup",
+        help="Add prepaid balance to the account in this folder, by Lightning or USDC.",
+        description="Add prepaid balance to the account in this folder, by Lightning or USDC.",
+    )
+    topup.add_argument("--sats", default=None, help="Amount in sats, paid by Lightning. At least the minimum the API reports.")
+    topup.add_argument(
+        "--usd",
+        default=None,
+        help="Amount in USDC on Base, up to 6 decimals, paid by an agent or wallet that signs x402 payments. At least the minimum the API reports.",
+    )
+    topup.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    topup.add_argument("--no-wait", action="store_true", help="Print the invoice or the offer and return at once. Check it later with --check.")
+    topup.add_argument(
+        "--check",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="PAYMENT_HASH",
+        help="Check a saved top-up once, without waiting. With --preimage it can finish a payment from a wallet that does not support payment checks.",
+    )
+    topup.add_argument("--preimage", default=None, help="With --check: the payment preimage from the payer's wallet (64 hex characters).")
+    topup.add_argument("--timeout", type=int, default=600, help="Seconds to wait for the payment. Default: 600.")
+    topup.add_argument("--no-qr", action="store_true", help="Print the invoice without the QR.")
+    topup.add_argument("--new", action="store_true", help="Drop the saved unpaid invoice and make a new one.")
+    topup.add_argument(
+        "--account-env",
+        default=None,
+        help="File that holds SATSGATE_ACCOUNT_KEY. Default: .satsgate/account.env in this folder.",
+    )
+    topup.add_argument(
+        "--payment-signature-file",
+        default=None,
+        metavar="PATH",
+        help="Step 2 of a USDC top-up: the signed PAYMENT-SIGNATURE value, read from this file, or from standard input when PATH is -.",
+    )
+    topup.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
     return parser
 
 
@@ -262,6 +300,23 @@ def try_options_from(args: argparse.Namespace) -> TryOptions:
         no_qr=bool(args.no_qr),
         replace_lightning_address=bool(args.replace_lightning_address),
         accept_terms=bool(args.accept_terms),
+    )
+
+
+def topup_options_from(args: argparse.Namespace) -> TopupOptions:
+    return TopupOptions(
+        api_url=args.api_url,
+        sats=args.sats,
+        usd=args.usd,
+        json_mode=bool(args.json),
+        no_wait=bool(args.no_wait),
+        check=args.check,
+        preimage=args.preimage,
+        timeout=int(args.timeout),
+        no_qr=bool(args.no_qr),
+        new=bool(args.new),
+        account_env=args.account_env,
+        payment_signature_file=args.payment_signature_file,
     )
 
 
@@ -315,6 +370,8 @@ def run(argv: list[str] | None = None) -> int:
         return run_try(try_options_from(args))
     if args.command == "status":
         return run_status(status_options_from(args))
+    if args.command == "topup":
+        return run_topup(topup_options_from(args))
     if args.command == "referral":
         return run_referral(ReferralOptions(api_url=args.api_url, json_mode=bool(args.json), use=args.use))
     if args.command != "init":
