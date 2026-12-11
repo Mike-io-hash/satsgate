@@ -714,6 +714,30 @@ def test_public_docs_use_the_landing_fee_sentence() -> None:
         assert _FEE_SENTENCE in text, rel
         for phrase in _OLD_FEE_PHRASES:
             assert phrase not in text, f"{phrase} in {rel}"
+    api = (ROOT / "docs" / "api.md").read_text(encoding="utf-8")
+    assert "model B (quota, 2 sats, Lightning 10% cap, US$0.001 USDC floor, bonus tiers)" in api
+    assert "On USDC, the fee is the same base fee, but never less than the US$0.001 floor." in api
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert (
+        "- After that, 2 sats per unlock. On Lightning, never more than 10% of the request's price; "
+        "on USDC, at least US$0.001."
+    ) in readme
+    assert "- The USDC floor covers the facilitator's per-transaction cost only." in readme
+
+
+# On USDC the floor can be more than 10% of a small price. "Never more than 10%" is Lightning only.
+_USDC_CAPPED_PHRASES = (
+    "USDC item is never more than 10%",
+    "on USDC, never more than",
+    "USDC is never more than 10%",
+)
+
+
+def test_public_docs_do_not_say_usdc_is_never_more_than_10_percent() -> None:
+    for rel in sorted(WORDING_FILES):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        for phrase in _USDC_CAPPED_PHRASES:
+            assert phrase not in text, f"{phrase} in {rel}"
 
 
 def test_t_dm_3_2_readme_shape() -> None:
