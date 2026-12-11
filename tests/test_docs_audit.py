@@ -27,6 +27,7 @@ PUBLIC_DOCS = (
     "docs/self-hosting.md",
     "docs/publishing.md",
     "docs/referrals.md",
+    "docs/diagrams/README.md",
 )
 # Terms text, the CHANGELOG history and code strings are reviewed separately and are not public docs here.
 BANNED_FEE_WORDING = ("never more than 10%", "10% cap", "capped at 10%", "with a **10%** cap")

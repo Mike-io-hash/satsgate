@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 958" width="640" height="958" role="img" aria-labelledby="ttl dsc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <title id="ttl">Satsgate: how a paid request works</title>
+  <desc id="dsc">Animated diagram: a buyer requests a paid URL and gets a 402 with the price. The buyer pays the seller's wallet directly, in Lightning or USDC on Base, and retries with proof of payment. The request is then served. After the free quota, a fee comes from the seller's prepaid balance. No KYC and non-custodial.</desc>
+  <style>
+    :root {
+      --text: #1f2328; --muted: #57606a; --lane: #c8ced6; --box: #f6f8fa; --stroke: #8c959f;
+      --req: #0969da; --chal: #bf3989; --pay: #bc4c00; --ok: #1a7f37; --accent: #8250df;
+      --numtxt: #ffffff; --chip: #ffffff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --text: #e6edf3; --muted: #9198a1; --lane: #444c56; --box: #21262d; --stroke: #6e7681;
+        --req: #58a6ff; --chal: #f778ba; --pay: #f0883e; --ok: #3fb950; --accent: #bc8cff;
+        --numtxt: #0d1117; --chip: #0d1117;
+      }
+    }
+    .lane { stroke: var(--lane); stroke-width: 2; stroke-dasharray: 4 6; }
+    .actor { fill: var(--box); stroke: var(--stroke); stroke-width: 2; }
+    .actor-pay { fill: var(--box); stroke: var(--accent); stroke-width: 2.5; }
+    .name { fill: var(--text); font-size: 19px; font-weight: 600; text-anchor: middle; }
+    .sub { fill: var(--muted); font-size: 19px; text-anchor: middle; }
+    .lbl { fill: var(--text); font-size: 19px; font-weight: 600; text-anchor: middle; }
+    .note { fill: var(--muted); font-size: 19px; text-anchor: middle; }
+    .lbl[text-anchor="start"], .note[text-anchor="start"], .name[text-anchor="start"], .sub[text-anchor="start"] { text-anchor: start; }
+    .num { fill: var(--numtxt); font-size: 19px; font-weight: 700; text-anchor: middle; }
+    .msg line, .msg path { stroke-width: 3; fill: none; }
+    .req { stroke: var(--req); } .chal { stroke: var(--chal); } .pay { stroke: var(--pay); } .ok { stroke: var(--ok); }
+    .fill-req { fill: var(--req); } .fill-chal { fill: var(--chal); } .fill-pay { fill: var(--pay); } .fill-ok { fill: var(--ok); } .fill-accent { fill: var(--accent); }
+    .cap { fill: var(--text); font-size: 23px; font-weight: 700; }
+    .capnum { fill: var(--numtxt); font-size: 19px; font-weight: 700; text-anchor: middle; }
+    .foot { fill: var(--muted); font-size: 19px; }
+    .coin { fill: var(--pay); stroke: var(--chip); stroke-width: 2; }
+    .cointxt { fill: var(--numtxt); font-size: 19px; font-weight: 700; text-anchor: middle; }
+    .badge { fill: var(--box); stroke: var(--accent); stroke-width: 2; }
+    .badgetxt { fill: var(--accent); font-size: 19px; font-weight: 700; text-anchor: middle; }
+    .meter { fill: none; stroke: var(--stroke); stroke-width: 2; }
+    .level { fill: var(--accent); }
+    .fee { fill: var(--pay); }
+
+    /* 7 frames x 3 s = 21 s loop. Elements of frame k appear at its start and stay until the loop restarts. */
+    .f1 { animation: f1 21s infinite; } .f2 { animation: f2 21s infinite; } .f3 { animation: f3 21s infinite; }
+    .f4 { animation: f4 21s infinite; } .f5 { animation: f5 21s infinite; } .f6 { animation: f6 21s infinite; } .f7 { animation: f7 21s infinite; }
+    @keyframes f1 { 0%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes f2 { 0%, 14.2% { opacity: 0; } 15.5%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes f3 { 0%, 28.5% { opacity: 0; } 29.8%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes f4 { 0%, 42.8% { opacity: 0; } 44.1%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes f5 { 0%, 57.1% { opacity: 0; } 58.4%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes f6 { 0%, 71.4% { opacity: 0; } 72.7%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes f7 { 0%, 85.6% { opacity: 0; } 86.9%, 99% { opacity: 1; } 100% { opacity: 0; } }
+
+    /* One caption at a time. */
+    .c1 { animation: c1 21s infinite; } .c2 { animation: c2 21s infinite; } .c3 { animation: c3 21s infinite; }
+    .c4 { animation: c4 21s infinite; } .c5 { animation: c5 21s infinite; } .c6 { animation: c6 21s infinite; } .c7 { animation: c7 21s infinite; }
+    @keyframes c1 { 0%, 13.5% { opacity: 1; } 14.3%, 100% { opacity: 0; } }
+    @keyframes c2 { 0%, 14.2% { opacity: 0; } 15%, 27.8% { opacity: 1; } 28.6%, 100% { opacity: 0; } }
+    @keyframes c3 { 0%, 28.5% { opacity: 0; } 29.3%, 42.1% { opacity: 1; } 42.9%, 100% { opacity: 0; } }
+    @keyframes c4 { 0%, 42.8% { opacity: 0; } 43.6%, 56.4% { opacity: 1; } 57.2%, 100% { opacity: 0; } }
+    @keyframes c5 { 0%, 57.1% { opacity: 0; } 57.9%, 70.7% { opacity: 1; } 71.5%, 100% { opacity: 0; } }
+    @keyframes c6 { 0%, 71.4% { opacity: 0; } 72.2%, 85% { opacity: 1; } 85.8%, 100% { opacity: 0; } }
+    @keyframes c7 { 0%, 85.6% { opacity: 0; } 86.4%, 99% { opacity: 1; } 100% { opacity: 0; } }
+
+    /* Motion: dots and the coin travel during their own frame. */
+    .m1 { animation: m1 21s infinite; } .m2 { animation: m2 21s infinite; } .m3 { animation: m3 21s infinite; }
+    .m4 { animation: m4 21s infinite; } .m5a { animation: m5a 21s infinite; } .m5b { animation: m5b 21s infinite; }
+    .fee { animation: fee 21s infinite; transform-box: fill-box; transform-origin: center; }
+    @keyframes m1 { 0% { transform: translateX(0); opacity: 0; } 2% { opacity: 1; } 11% { transform: translateX(180px); opacity: 1; } 13%, 100% { transform: translateX(180px); opacity: 0; } }
+    @keyframes m2 { 0%, 14.3% { transform: translateX(0); opacity: 0; } 16% { opacity: 1; } 25% { transform: translateX(-180px); opacity: 1; } 27.5%, 100% { transform: translateX(-180px); opacity: 0; } }
+    @keyframes m3 { 0%, 28.6% { transform: translate(0, 0); opacity: 0; } 30% { opacity: 1; } 39% { transform: translate(0, 250px); opacity: 1; } 41.5%, 100% { transform: translate(0, 250px); opacity: 0; } }
+    @keyframes m4 { 0%, 42.9% { transform: translateX(0); opacity: 0; } 44.5% { opacity: 1; } 53% { transform: translateX(180px); opacity: 1; } 56%, 100% { transform: translateX(180px); opacity: 0; } }
+    @keyframes m5a { 0%, 57.2% { transform: translateX(0); opacity: 0; } 58% { opacity: 1; } 61.5% { transform: translateX(180px); opacity: 1; } 62.5%, 100% { transform: translateX(180px); opacity: 0; } }
+    @keyframes m5b { 0%, 63% { transform: translateX(0); opacity: 0; } 63.5% { opacity: 1; } 69.5% { transform: translateX(-360px); opacity: 1; } 70.5%, 100% { transform: translateX(-360px); opacity: 0; } }
+    @keyframes fee { 0%, 85.7% { opacity: 0; transform: translateY(-14px); } 87.5% { opacity: 1; } 90%, 99% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(0); } }
+
+    .static-caps { display: none; }
+    @media (prefers-reduced-motion: reduce) {
+      .f1, .f2, .f3, .f4, .f5, .f6, .f7 { animation: none; opacity: 1; }
+      .c1, .c2, .c3, .c4, .c5, .c6, .c7, .m1, .m2, .m3, .m4, .m5a, .m5b { animation: none; opacity: 0; }
+      .fee { animation: none; opacity: 1; }
+      .static-caps { display: block; }
+      .rmshift { transform: translateY(102px); }
+    }
+    .sc { fill: var(--text); font-size: 19px; font-weight: 600; }
+  </style>
+  <defs>
+    <marker id="a-req" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-req"/></marker>
+    <marker id="a-chal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-chal"/></marker>
+    <marker id="a-pay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-pay"/></marker>
+    <marker id="a-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-ok"/></marker>
+  </defs>
+
+  <!-- Caption strip (animated: one caption per frame). -->
+  <g class="c1"><circle cx="34" cy="42" r="18" class="fill-req"/><text class="capnum" x="34" y="48">1</text><text class="cap" x="64" y="50">Buyer requests a paid URL</text></g>
+  <g class="c2"><circle cx="34" cy="42" r="18" class="fill-chal"/><text class="capnum" x="34" y="48">2</text><text class="cap" x="64" y="50">Seller's paywall answers 402 with a price</text></g>
+  <g class="c3"><circle cx="34" cy="42" r="18" class="fill-pay"/><text class="capnum" x="34" y="48">3</text><text class="cap" x="64" y="50">Buyer pays the seller's wallet directly</text></g>
+  <g class="c4"><circle cx="34" cy="42" r="18" class="fill-req"/><text class="capnum" x="34" y="48">4</text><text class="cap" x="64" y="50">Buyer retries with proof of payment</text></g>
+  <g class="c5"><circle cx="34" cy="42" r="18" class="fill-ok"/><text class="capnum" x="34" y="48">5</text><text class="cap" x="64" y="50">Payment confirmed, request served</text></g>
+  <g class="c6"><circle cx="34" cy="42" r="18" class="fill-accent"/><text class="capnum" x="34" y="48">6</text><text class="cap" x="64" y="50">No KYC and non-custodial</text></g>
+  <g class="c7"><circle cx="34" cy="42" r="18" class="fill-accent"/><text class="capnum" x="34" y="48">7</text><text class="cap" x="64" y="50">Fee comes from prepaid balance</text></g>
+  <!-- Static fallback list, shown only under prefers-reduced-motion. -->
+  <g class="static-caps">
+    <text class="sc" x="16" y="28">1. Buyer requests a paid URL</text>
+    <text class="sc" x="16" y="54">2. Seller's paywall answers 402 with a price</text>
+    <text class="sc" x="16" y="80">3. Buyer pays the seller's wallet directly</text>
+    <text class="sc" x="16" y="106">4. Buyer retries with proof of payment</text>
+    <text class="sc" x="16" y="132">5. Payment confirmed, request served</text>
+    <text class="sc" x="16" y="158">6. No KYC and non-custodial</text>
+    <text class="sc" x="16" y="184">7. Fee comes from prepaid balance</text>
+  </g>
+
+  <g class="rmshift">
+  <g transform="translate(0,16)">
+  <!-- Actors -->
+  <rect class="actor" x="16" y="80" width="180" height="64" rx="10"/>
+  <text class="name" x="106" y="107">Buyer</text>
+  <text class="sub" x="106" y="129">human or agent</text>
+  <rect class="actor-pay" x="226" y="80" width="180" height="64" rx="10"/>
+  <text class="name" x="316" y="107">Seller's paywall</text>
+  <text class="sub" x="316" y="129">(Satsgate)</text>
+  <rect class="actor" x="436" y="80" width="188" height="64" rx="10"/>
+  <text class="name" x="530" y="107">Seller's API</text>
+
+  <line class="lane" x1="106" y1="144" x2="106" y2="620"/>
+  <line class="lane" x1="316" y1="144" x2="316" y2="620"/>
+  <line class="lane" x1="530" y1="144" x2="530" y2="560"/>
+
+  <!-- 1. Buyer requests a paid URL -->
+  <g class="f1">
+    <g class="msg req"><line x1="110" y1="190" x2="310" y2="190" marker-end="url(#a-req)"/></g>
+    <text class="lbl" x="210" y="178">GET paid URL</text>
+  </g>
+  <circle class="m1 fill-req" cx="110" cy="190" r="7"/>
+
+  <!-- 2. 402 with a price -->
+  <g class="f2">
+    <g class="msg chal"><line x1="312" y1="250" x2="112" y2="250" marker-end="url(#a-chal)"/></g>
+    <text class="lbl" x="210" y="238">402 · price</text>
+    <text class="note" x="210" y="272">Lightning or USDC on Base</text>
+  </g>
+  <circle class="m2 fill-chal" cx="312" cy="250" r="7"/>
+
+  <!-- 3. Buyer pays the seller's wallet directly -->
+  <g class="f3">
+    <g class="msg pay"><path d="M64,150 C40,170 64,190 64,210 L64,560" marker-end="url(#a-pay)" stroke-dasharray="8 6"/></g>
+    <text class="lbl" x="76" y="330" text-anchor="start">pays directly</text>
+    <text class="note" x="76" y="351" text-anchor="start">not through Satsgate</text>
+  </g>
+  <g class="m3"><circle class="coin" cx="64" cy="300" r="12"/></g>
+
+  <!-- 4. Retry with proof of payment -->
+  <g class="f4">
+    <g class="msg req"><line x1="110" y1="480" x2="310" y2="480" marker-end="url(#a-req)"/></g>
+    <text class="lbl" x="210" y="468">proof of payment</text>
+  </g>
+  <circle class="m4 fill-req" cx="110" cy="480" r="7"/>
+
+  <!-- 5. Payment confirmed, request served -->
+  <g class="f5">
+    <g class="msg ok"><line x1="320" y1="516" x2="524" y2="516" marker-end="url(#a-ok)"/></g>
+    <text class="lbl" x="423" y="504">forward</text>
+    <g class="msg ok"><line x1="526" y1="546" x2="112" y2="546" marker-end="url(#a-ok)"/></g>
+    <text class="lbl" x="318" y="568">paid response</text>
+  </g>
+  <circle class="m5a fill-ok" cx="320" cy="516" r="7"/>
+  <circle class="m5b fill-ok" cx="526" cy="546" r="7"/>
+
+  <!-- Bottom actors -->
+  <rect class="actor" x="16" y="624" width="180" height="70" rx="10"/>
+  <text class="name" x="106" y="652">Seller's wallet</text>
+  <text class="sub" x="106" y="675">Lightning / USDC</text>
+  <rect class="actor" x="226" y="624" width="398" height="70" rx="10"/>
+  <text class="name" x="244" y="652" text-anchor="start">Satsgate balance</text>
+  <text class="sub" x="244" y="675" text-anchor="start">seller's prepaid balance</text>
+
+  <!-- 6. No KYC and non-custodial -->
+  <g class="f6">
+    <rect class="badge" x="16" y="584" width="234" height="34" rx="17"/>
+    <text class="badgetxt" x="133" y="607">No KYC and non-custodial</text>
+  </g>
+
+  <!-- 7. Fee comes from prepaid balance -->
+  <g class="f7">
+    <rect class="meter" x="566" y="638" width="44" height="42" rx="4"/>
+    <rect class="level" x="570" y="650" width="36" height="26" rx="2"/>
+    <rect class="fee" x="570" y="642" width="36" height="7" rx="2"/>
+    <text class="note" x="425" y="608">after the free quota, one fee per payment</text>
+  </g>
+
+  </g>
+
+  <!-- Footnotes -->
+  <text class="foot" x="16" y="744">Hosted gate: the buyer pays at the gate, gets a receipt, and shows it</text>
+  <text class="foot" x="16" y="766">to the seller's server.</text>
+  <text class="foot" x="16" y="794">Fee per paid request, from your prepaid sats balance: 2 sats,</text>
+  <text class="foot" x="16" y="816">or 10% of the price if lower. Requests paid in USDC: at least</text>
+  <text class="foot" x="16" y="838">US$0.001, until batch settlement exists.</text>
+  </g>
+</svg>

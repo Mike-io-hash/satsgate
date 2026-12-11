@@ -6,6 +6,34 @@ No node to run, and no custody: the buyer pays the seller's wallet. After 500 fr
 
 `satsgate init` takes a merchant from nothing to a self-hosted paywall config. It opens a free account, saves the account key in `.satsgate/account.env`, asks for a Lightning Address, mints a restricted proxy key, writes `.env` and `satsgate-proxy.yaml`, and checks the paywall with a real 402. That check does not pay, verify, or settle. It also reads whether the Lightning Address advertises LUD-21 verify.
 
+![Animated diagram of satsgate init in proxy mode, as a person runs it. Optionally, before init, you can pay a demo paywall yourself: one real 10-sat payment to your own address. You run uvx satsgate init, choose how to charge, add your Lightning Address, and init opens a free account saved in .satsgate/. You confirm the prices in one table, init checks that an unpaid request gets a 402 and nothing is paid, writes the config with secrets in .env, and you start the proxy behind your public URL.](https://raw.githubusercontent.com/Mike-io-hash/satsgate/main/docs/diagrams/cli.svg)
+
+<details>
+<summary>Text version of the satsgate init diagram</summary>
+
+```mermaid
+sequenceDiagram
+    participant Y as You
+    participant I as satsgate init
+    participant API as Satsgate API
+    participant F as Your project folder
+    opt Optional: pay a demo paywall yourself
+        Y->>I: satsgate try (real 10-sat payment to your own address)
+    end
+    Y->>I: 1. Run uvx satsgate init
+    I->>Y: 2. Choose how to charge
+    Y->>I: 3. Add your Lightning Address
+    I->>API: 4. Free account, saved in .satsgate/
+    API-->>I: Account key
+    I->>Y: 5. Confirm prices, one table
+    I->>API: 6. Test 402 check: nothing is paid
+    API-->>I: 402 with price
+    I->>F: 7. Config written, secrets in .env
+    Y->>Y: 8. Start the proxy behind your public URL
+```
+
+</details>
+
 Terms: https://satsgate.org/terms. Source: https://github.com/Mike-io-hash/satsgate. API reference: https://github.com/Mike-io-hash/satsgate/blob/main/docs/api.md.
 
 It does not ask for a seed, a private key, or a recovery phrase. It does not hold sats or USDC. The account key is not copied into the project `.env`. The project `.env` holds `SATSGATE_API_KEY` (`sgr_`) and `SATSGATE_ORIGIN_SECRET`.

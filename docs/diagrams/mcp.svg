@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 1060" width="640" height="1060" role="img" aria-labelledby="ttl dsc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <title id="ttl">satsgate-mcp: how an agent pays for a tool call</title>
+  <desc id="dsc">Animated diagram of satsgate-mcp on the buyer side: add satsgate-mcp to your agent client and set spending caps first. The discover tool reads the 402 price without paying. Then either a connected wallet pays the seller's wallet directly, or a person scans the invoice. The tool retries with proof of payment and the response comes back to the agent. A valid token is reused, so the same access is not paid twice.</desc>
+  <style>
+    :root {
+      --text: #1f2328; --muted: #57606a; --lane: #c8ced6; --box: #f6f8fa; --stroke: #8c959f;
+      --req: #0969da; --chal: #bf3989; --pay: #bc4c00; --ok: #1a7f37; --accent: #8250df; --err: #cf222e;
+      --numtxt: #ffffff; --chip: #ffffff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --text: #e6edf3; --muted: #9198a1; --lane: #444c56; --box: #21262d; --stroke: #6e7681;
+        --req: #58a6ff; --chal: #f778ba; --pay: #f0883e; --ok: #3fb950; --accent: #bc8cff; --err: #ff7b72;
+        --numtxt: #0d1117; --chip: #0d1117;
+      }
+    }
+    .lane { stroke: var(--lane); stroke-width: 2; stroke-dasharray: 4 6; }
+    .actor { fill: var(--box); stroke: var(--stroke); stroke-width: 2; }
+    .actor-pay { fill: var(--box); stroke: var(--accent); stroke-width: 2.5; }
+    .name { fill: var(--text); font-size: 19px; font-weight: 600; text-anchor: middle; }
+    .sub { fill: var(--muted); font-size: 19px; text-anchor: middle; }
+    .lbl { fill: var(--text); font-size: 19px; font-weight: 600; text-anchor: middle; }
+    .note { fill: var(--muted); font-size: 19px; text-anchor: middle; }
+    .start { text-anchor: start; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .msg line, .msg path { stroke-width: 3; fill: none; }
+    .req { stroke: var(--req); } .chal { stroke: var(--chal); } .pay { stroke: var(--pay); } .ok { stroke: var(--ok); } .err { stroke: var(--err); } .acc { stroke: var(--accent); }
+    .fill-req { fill: var(--req); } .fill-chal { fill: var(--chal); } .fill-pay { fill: var(--pay); } .fill-ok { fill: var(--ok); } .fill-err { fill: var(--err); } .fill-accent { fill: var(--accent); }
+    .cap { fill: var(--text); font-size: 23px; font-weight: 700; }
+    .capnum { fill: var(--numtxt); font-size: 19px; font-weight: 700; text-anchor: middle; }
+    .foot { fill: var(--muted); font-size: 19px; }
+    .sc { fill: var(--text); font-size: 19px; font-weight: 600; }
+    .coin { fill: var(--pay); stroke: var(--chip); stroke-width: 2; }
+    .badge { fill: var(--box); stroke: var(--accent); stroke-width: 2; }
+    .badge-err { fill: var(--box); stroke: var(--err); stroke-width: 2; }
+    .badgetxt { fill: var(--accent); font-size: 19px; font-weight: 700; text-anchor: middle; }
+    .badgetxt-err { fill: var(--err); font-size: 19px; font-weight: 700; text-anchor: middle; }
+    .meter { fill: none; stroke: var(--stroke); stroke-width: 2; }
+    .level { fill: var(--accent); }
+    .fee { fill: var(--pay); }
+    .card { fill: var(--box); stroke: var(--stroke); stroke-width: 2; }
+    .card-acc { fill: var(--box); stroke: var(--accent); stroke-width: 2.5; }
+    .card-opt { fill: var(--box); stroke: var(--stroke); stroke-width: 2; stroke-dasharray: 7 6; }
+    .chipbox { fill: var(--box); stroke: var(--stroke); stroke-width: 1.5; }
+    .chipsel { fill: var(--accent); }
+    .chiptxt { fill: var(--text); font-size: 19px; font-weight: 600; text-anchor: middle; }
+    .chiptxtsel { fill: var(--numtxt); font-size: 19px; font-weight: 700; text-anchor: middle; }
+    .skel { stroke: var(--lane); stroke-width: 5; stroke-linecap: round; }
+    .qr { fill: var(--text); }
+    .dot { }
+    .v1_7 { animation: v1_7 21s infinite; }
+    @keyframes v1_7 { 0%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .v2_7 { animation: v2_7 21s infinite; }
+    @keyframes v2_7 { 0%, 14.29% { opacity: 0; } 15.43%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .v3_7 { animation: v3_7 21s infinite; }
+    @keyframes v3_7 { 0%, 28.57% { opacity: 0; } 29.71%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .v4_7 { animation: v4_7 21s infinite; }
+    @keyframes v4_7 { 0%, 42.86% { opacity: 0; } 44.00%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .v5_7 { animation: v5_7 21s infinite; }
+    @keyframes v5_7 { 0%, 57.14% { opacity: 0; } 58.29%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .v6_7 { animation: v6_7 21s infinite; }
+    @keyframes v6_7 { 0%, 71.43% { opacity: 0; } 72.57%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .v7_7 { animation: v7_7 21s infinite; }
+    @keyframes v7_7 { 0%, 85.71% { opacity: 0; } 86.86%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .c1 { animation: c1 21s infinite; }
+    @keyframes c1 { 0%, 13.43% { opacity: 1; } 14.29%, 100% { opacity: 0; } }
+    .c2 { animation: c2 21s infinite; }
+    @keyframes c2 { 0%, 14.29% { opacity: 0; } 15.14%, 27.71% { opacity: 1; } 28.57%, 100% { opacity: 0; } }
+    .c3 { animation: c3 21s infinite; }
+    @keyframes c3 { 0%, 28.57% { opacity: 0; } 29.43%, 42.00% { opacity: 1; } 42.86%, 100% { opacity: 0; } }
+    .c4 { animation: c4 21s infinite; }
+    @keyframes c4 { 0%, 42.86% { opacity: 0; } 43.71%, 56.29% { opacity: 1; } 57.14%, 100% { opacity: 0; } }
+    .c5 { animation: c5 21s infinite; }
+    @keyframes c5 { 0%, 57.14% { opacity: 0; } 58.00%, 70.57% { opacity: 1; } 71.43%, 100% { opacity: 0; } }
+    .c6 { animation: c6 21s infinite; }
+    @keyframes c6 { 0%, 71.43% { opacity: 0; } 72.29%, 84.86% { opacity: 1; } 85.71%, 100% { opacity: 0; } }
+    .c7 { animation: c7 21s infinite; }
+    @keyframes c7 { 0%, 85.71% { opacity: 0; } 86.57%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .d0 { animation: d0 21s infinite; }
+    @keyframes d0 { 0%, 0.29% { transform: translate(0, 0); opacity: 0; } 1.43% { opacity: 1; } 10.29% { transform: translate(192px, 0px); opacity: 1; } 12.57%, 100% { transform: translate(192px, 0px); opacity: 0; } }
+    .d1 { animation: d1 21s infinite; }
+    @keyframes d1 { 0%, 28.86% { transform: translate(0, 0); opacity: 0; } 30.00% { opacity: 1; } 38.86% { transform: translate(196px, 0px); opacity: 1; } 41.14%, 100% { transform: translate(196px, 0px); opacity: 0; } }
+    .d2 { animation: d2 21s infinite; }
+    @keyframes d2 { 0%, 28.86% { transform: translate(0, 0); opacity: 0; } 30.00% { opacity: 1; } 38.86% { transform: translate(-196px, 0px); opacity: 1; } 41.14%, 100% { transform: translate(-196px, 0px); opacity: 0; } }
+    .d3 { animation: d3 21s infinite; }
+    @keyframes d3 { 0%, 57.43% { transform: translate(0, 0); opacity: 0; } 58.57% { opacity: 1; } 67.43% { transform: translate(196px, 0px); opacity: 1; } 69.71%, 100% { transform: translate(196px, 0px); opacity: 0; } }
+    .d4 { animation: d4 21s infinite; }
+    @keyframes d4 { 0%, 71.71% { transform: translate(0, 0); opacity: 0; } 72.86% { opacity: 1; } 81.71% { transform: translate(-196px, 0px); opacity: 1; } 84.00%, 100% { transform: translate(-196px, 0px); opacity: 0; } }
+    .d5 { animation: d5 21s infinite; }
+    @keyframes d5 { 0%, 71.71% { transform: translate(0, 0); opacity: 0; } 72.86% { opacity: 1; } 81.71% { transform: translate(-192px, 0px); opacity: 1; } 84.00%, 100% { transform: translate(-192px, 0px); opacity: 0; } }
+    .d6 { animation: d6 21s infinite; }
+    @keyframes d6 { 0%, 86.00% { transform: translate(0, 0); opacity: 0; } 87.14% { opacity: 1; } 96.00% { transform: translate(196px, 0px); opacity: 1; } 98.29%, 100% { transform: translate(196px, 0px); opacity: 0; } }
+    .d7 { animation: d7 21s infinite; }
+    @keyframes d7 { 0%, 86.00% { transform: translate(0, 0); opacity: 0; } 87.14% { opacity: 1; } 96.00% { transform: translate(-196px, 0px); opacity: 1; } 98.29%, 100% { transform: translate(-196px, 0px); opacity: 0; } }
+    .p0 { offset-path: path("M334,508 H600 V860"); offset-rotate: 0deg; animation: p0 21s infinite; }
+    @keyframes p0 { 0%, 43.14% { offset-distance: 0%; opacity: 0; } 44.29% { opacity: 1; } 53.14% { offset-distance: 100%; opacity: 1; } 55.43%, 100% { offset-distance: 100%; opacity: 0; } }
+    .static-caps { display: none; }
+    @media (prefers-reduced-motion: reduce) {
+      .an { animation: none !important; opacity: 1 !important; }
+      .capg, .dot { animation: none !important; opacity: 0 !important; }
+      .static-caps { display: block; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .rmshift { transform: translateY(100px); }
+    }
+  </style>
+  <defs>
+    <marker id="a-req" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-req"/></marker>
+    <marker id="a-chal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-chal"/></marker>
+    <marker id="a-pay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-pay"/></marker>
+    <marker id="a-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-ok"/></marker>
+    <marker id="a-err" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-err"/></marker>
+    <marker id="a-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-accent"/></marker>
+  </defs>
+  <!-- Captions: one at a time -->
+  <g class="capg c1"><circle cx="34" cy="42" r="18" class="fill-req"/><text class="capnum" x="34" y="48">1</text><text class="cap" x="64" y="50">Add satsgate-mcp to your agent client</text></g>
+  <g class="capg c2"><circle cx="34" cy="42" r="18" class="fill-accent"/><text class="capnum" x="34" y="48">2</text><text class="cap" x="64" y="50">Set spending caps first</text></g>
+  <g class="capg c3"><circle cx="34" cy="42" r="18" class="fill-chal"/><text class="capnum" x="34" y="48">3</text><text class="cap" x="64" y="50">discover reads the 402 price</text></g>
+  <g class="capg c4"><circle cx="34" cy="42" r="18" class="fill-pay"/><text class="capnum" x="34" y="48">4</text><text class="cap" x="64" y="50">Pay: wallet, or a person scans</text></g>
+  <g class="capg c5"><circle cx="34" cy="42" r="18" class="fill-req"/><text class="capnum" x="34" y="48">5</text><text class="cap" x="64" y="50">Retry with proof of payment</text></g>
+  <g class="capg c6"><circle cx="34" cy="42" r="18" class="fill-ok"/><text class="capnum" x="34" y="48">6</text><text class="cap" x="64" y="50">Response comes back to the agent</text></g>
+  <g class="capg c7"><circle cx="34" cy="42" r="18" class="fill-accent"/><text class="capnum" x="34" y="48">7</text><text class="cap" x="64" y="50">Valid token reused, not paid twice</text></g>
+  <g class="static-caps"><text class="sc" x="16" y="28">1. Add satsgate-mcp to your agent client</text><text class="sc" x="16" y="54">2. Set spending caps first</text><text class="sc" x="16" y="80">3. discover reads the 402 price</text><text class="sc" x="16" y="106">4. Pay: wallet, or a person scans</text><text class="sc" x="16" y="132">5. Retry with proof of payment</text><text class="sc" x="16" y="158">6. Response comes back to the agent</text><text class="sc" x="16" y="184">7. Valid token reused, not paid twice</text></g>
+  <!-- Static parts -->
+  <g class="rmshift">
+  <rect class="actor" x="16" y="96" width="180" height="64" rx="10"/><text class="name" x="106" y="123">Agent</text><text class="sub" x="106" y="145">MCP client</text>
+  <rect class="actor-pay" x="226" y="96" width="180" height="64" rx="10"/><text class="name" x="316" y="135">satsgate-mcp</text>
+  <rect class="actor" x="436" y="96" width="188" height="64" rx="10"/><text class="name" x="530" y="123">Seller's paywall</text><text class="sub" x="530" y="145">(Satsgate)</text>
+  <line class="lane" x1="106" y1="160" x2="106" y2="884"/>
+  <line class="lane" x1="316" y1="160" x2="316" y2="884"/>
+  <line class="lane" x1="530" y1="160" x2="530" y2="884"/>
+  <rect class="actor" x="436" y="884" width="188" height="70" rx="10"/><text class="name" x="530" y="914">Seller's wallet</text><text class="sub" x="530" y="937">Lightning / USDC</text>
+  <!-- Animated parts -->
+  <g class="an v1_7"><g class="msg req"><line x1="110" y1="206" x2="310" y2="206" marker-end="url(#a-req)"/></g><text class="lbl" x="210" y="194">add server</text><text class="note" x="210" y="230">command: satsgate-mcp</text></g>
+  <g class="an v2_7"><rect class="card-acc" x="236" y="262" width="160" height="62" rx="10"/><text class="lbl" x="316" y="287">max per payment</text><text class="lbl" x="316" y="310">max per day</text></g>
+  <g class="an v3_7"><g class="msg req"><line x1="320" y1="384" x2="524" y2="384" marker-end="url(#a-req)"/></g><text class="lbl mono" x="422" y="372" style="font-size:19px">discover</text></g>
+  <g class="an v3_7"><g class="msg chal"><line x1="526" y1="436" x2="322" y2="436" marker-end="url(#a-chal)"/></g><text class="lbl" x="424" y="424">402 · price</text><text class="note" x="424" y="458">Lightning or USDC on Base</text></g>
+  <g class="an v4_7"><g class="msg pay"><path d="M330,508 H600 V882" marker-end="url(#a-pay)" stroke-dasharray="8 6"/></g></g>
+  <g class="an v4_7"><text class="lbl" x="465" y="494">pays directly</text></g>
+  <g class="an v4_7"><rect class="qr" x="336" y="518" width="5" height="5"/><rect class="qr" x="343" y="518" width="5" height="5"/><rect class="qr" x="350" y="518" width="5" height="5"/><rect class="qr" x="336" y="525" width="5" height="5"/><rect class="qr" x="336" y="532" width="5" height="5"/><rect class="qr" x="350" y="532" width="5" height="5"/><rect class="qr" x="343" y="525" width="5" height="5"/><text class="note start" x="364" y="530">wallet (NWC)</text><text class="note start" x="364" y="550">or scan the QR</text></g>
+  <g class="an v5_7"><g class="msg req"><line x1="320" y1="606" x2="524" y2="606" marker-end="url(#a-req)"/></g><text class="lbl" x="422" y="594">proof of payment</text></g>
+  <g class="an v6_7"><g class="msg ok"><line x1="526" y1="662" x2="322" y2="662" marker-end="url(#a-ok)"/></g><text class="lbl" x="424" y="650">paid response</text></g>
+  <g class="an v6_7"><g class="msg ok"><line x1="312" y1="714" x2="112" y2="714" marker-end="url(#a-ok)"/></g><text class="lbl" x="212" y="702">paid response</text></g>
+  <g class="an v7_7"><g class="msg acc"><line x1="320" y1="770" x2="524" y2="770" marker-end="url(#a-accent)"/></g><text class="lbl" x="422" y="758">stored token</text></g>
+  <g class="an v7_7"><g class="msg ok"><line x1="526" y1="822" x2="322" y2="822" marker-end="url(#a-ok)"/></g><text class="lbl" x="424" y="810">paid response</text></g>
+  <g class="an v7_7"><rect class="badge" x="250" y="840" width="132" height="30" rx="15"/><text class="badgetxt" x="316" y="860">not paid again</text></g>
+  <circle class="dot d0 fill-req" cx="114" cy="206" r="7"/>
+  <circle class="dot d1 fill-req" cx="324" cy="384" r="7"/>
+  <circle class="dot d2 fill-chal" cx="522" cy="436" r="7"/>
+  <circle class="dot d3 fill-req" cx="324" cy="606" r="7"/>
+  <circle class="dot d4 fill-ok" cx="522" cy="662" r="7"/>
+  <circle class="dot d5 fill-ok" cx="308" cy="714" r="7"/>
+  <circle class="dot d6 fill-acc" cx="324" cy="770" r="7"/>
+  <circle class="dot d7 fill-ok" cx="522" cy="822" r="7"/>
+  <circle class="dot p0 coin" cx="0" cy="0" r="12"/>
+  </g>
+</svg>
