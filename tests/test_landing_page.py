@@ -25,6 +25,11 @@ LANDING_CSP = (
     "form-action 'none'; frame-ancestors 'none'; object-src 'none'"
 )
 
+TEXT_CSP = (
+    "default-src 'none'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'; object-src 'none'"
+)
+
 
 def _plans(**overrides: int) -> dict:
     base = {
@@ -80,6 +85,52 @@ def test_prices_come_from_the_plans_document() -> None:
     assert "10,000 sats" in ref
     assert 'href="/terms#referral-program"' in ref
     assert "No KYC and non-custodial." in generic
+
+
+def test_build_copies_the_agent_files_byte_for_byte(tmp_path: Path) -> None:
+    files = build_landing.build_files(_plans())
+    assert set(files) == {"index.html", "ref.html", "llms.txt", "AGENTS.md"}
+    assert files["llms.txt"] == (ROOT / "llms.txt").read_text(encoding="utf-8")
+    assert files["AGENTS.md"] == (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    dest = tmp_path / "dist"
+    assert build_landing.main(["--dest", str(dest)]) == 0
+    assert (dest / "llms.txt").read_bytes() == (ROOT / "llms.txt").read_bytes()
+    assert (dest / "AGENTS.md").read_bytes() == (ROOT / "AGENTS.md").read_bytes()
+    assert build_landing.main(["--check", "--dest", str(dest)]) == 0
+    (dest / "AGENTS.md").write_text("old\n", encoding="utf-8")
+    assert build_landing.main(["--check", "--dest", str(dest)]) == 1
+    assert build_landing.main(["--dest", str(dest)]) == 0
+    assert build_landing.main(["--check", "--dest", str(dest)]) == 0
+    (dest / "llms.txt").unlink()
+    assert build_landing.main(["--check", "--dest", str(dest)]) == 1
+
+
+def test_agent_files_work_when_served_from_satsgate_org() -> None:
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    llms = (ROOT / "llms.txt").read_text(encoding="utf-8")
+    # A relative link would resolve against https://satsgate.org/ and 404.
+    for target in re.findall(r"\]\(([^)]*)\)", agents):
+        assert target.startswith("https://"), target
+    assert "(https://satsgate.org/llms.txt)" in agents
+    assert "(https://satsgate.org/AGENTS.md)" in llms
+    for target in re.findall(r"\]\(([^)]*)\)", llms):
+        assert target.startswith("https://"), target
+    for text in (agents, llms):
+        assert "uvx satsgate init" in text
+        assert "python -m satsgate init" in text
+    assert "`stderr` may carry progress events" in agents
+
+
+def test_compose_mounts_the_landing_folder_and_no_single_files() -> None:
+    import yaml
+
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    volumes = compose["services"]["caddy"]["volumes"]
+    assert "./web/landing/dist:/srv/landing:ro" in volumes
+    # A single-file bind mount keeps the old inode after a git pull. The two files
+    # reach the container through web/landing/dist instead.
+    for volume in volumes:
+        assert "llms.txt" not in volume and "AGENTS.md" not in volume, volume
 
 
 def test_check_fails_when_the_build_is_stale(tmp_path: Path) -> None:
@@ -257,6 +308,41 @@ def test_live_caddy_serves_the_landing(tmp_path: Path) -> None:
         assert response.getheader("Location") == "https://github.com/Mike-io-hash/satsgate"
         response.read()
         other.close()
+
+        for path, source in (("/llms.txt", "llms.txt"), ("/AGENTS.md", "AGENTS.md")):
+            status, headers, body = _get(port, path)
+            assert status == 200, path
+            assert headers.get("content-type") == "text/plain; charset=utf-8", path
+            assert headers.get("cache-control") == "no-cache", path
+            assert headers.get("x-content-type-options") == "nosniff", path
+            assert headers.get("x-frame-options") == "DENY", path
+            assert headers.get("referrer-policy") == "no-referrer", path
+            assert headers.get("content-security-policy") == TEXT_CSP, path
+            assert "set-cookie" not in headers, path
+            assert body == (ROOT / source).read_bytes(), path
+        # Another letter case serves the same file, not the redirect.
+        status, headers, body = _get(port, "/AGENTS.MD")
+        assert status == 200
+        assert headers.get("content-type") == "text/plain; charset=utf-8"
+        assert body == (ROOT / "AGENTS.md").read_bytes()
+        # HEAD answers like GET, without a body.
+        head = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        head.request("HEAD", "/llms.txt", headers={"Host": "satsgate.org"})
+        response = head.getresponse()
+        assert response.status == 200
+        assert response.getheader("Content-Type") == "text/plain; charset=utf-8"
+        response.read()
+        head.close()
+
+        # Every other path keeps the redirect, including look-alikes and sub-paths.
+        for path in ("/docs", "/llms.txt/", "/llms.txt/x", "/AGENTS.md/x", "/llms", "/agents.txt", "/ref.html", "/index.html"):
+            other = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            other.request("GET", path, headers={"Host": "satsgate.org"})
+            response = other.getresponse()
+            assert response.status == 301, path
+            assert response.getheader("Location") == "https://github.com/Mike-io-hash/satsgate", path
+            response.read()
+            other.close()
     finally:
         server.stop()
 
@@ -560,17 +646,63 @@ def test_placeholders_stay_only_in_the_referral_commands() -> None:
     assert "--ref" not in index
     assert index.count("uvx satsgate init") == 2
     assert "<pre><code>uvx satsgate init</code></pre>" in index
+    assert "<pre><code>pip install satsgate\npython -m satsgate init</code></pre>" in index
     assert "<dd>Run <code>uvx satsgate init</code>. An agent adds <code>--json</code>, which does not prompt.</dd>" in index
     assert '<a href="/terms">Terms</a>' in index
     assert "/terms#referral-program" not in index
-    assert ref.count("{{") == 2
-    assert ref.count("}}") == 2
-    assert ref.count(REF_PLACEHOLDER) == 2
+    pip_command = "python -m satsgate init --ref " + REF_PLACEHOLDER
+    assert ref.count("{{") == 3
+    assert ref.count("}}") == 3
+    assert ref.count(REF_PLACEHOLDER) == 3
     assert ref.count(command) == 2
+    assert ref.count(pip_command) == 1
+    assert f"<pre><code>pip install satsgate\n{pip_command}</code></pre>" in ref
     assert f"<pre><code>{command}</code></pre>" in ref
     assert f"<dd>Run <code>{command}</code>. An agent adds <code>--json</code>, which does not prompt.</dd>" in ref
     assert "Someone shared Satsgate with you." in ref
     assert 'href="/terms#referral-program"' in ref
+
+
+_INSTALL_COPY = (
+    '<p class="sub">Run in your project folder.</p>',
+    '<p class="label">Option 1 (uv)</p>',
+    '<p class="label">Option 2 (pip)</p>',
+    (
+        '<p class="sub">Try it first (no API needed \u2014 one real 10-sat payment to your own Lightning Address): '
+        "<code>uvx satsgate try</code> or <code>python -m satsgate try</code></p>"
+    ),
+)
+
+
+@pytest.mark.parametrize("snippet", _INSTALL_COPY)
+def test_both_install_options_and_try_are_on_both_pages(snippet: str) -> None:
+    index, ref = _both()
+    assert snippet in index
+    assert snippet in ref
+
+
+def test_install_block_reads_in_order_and_try_needs_no_api() -> None:
+    index, ref = _both()
+    for page in (index, ref):
+        text = _visible_text(page)
+        position = 0
+        for needle in (
+            "Run in your project folder.",
+            "Option 1 (uv)",
+            "uvx satsgate init",
+            "Option 2 (pip)",
+            "pip install satsgate",
+            "python -m satsgate init",
+            "Try it first (no API needed",
+            "one real 10-sat payment to your own Lightning Address",
+            "uvx satsgate try",
+            "python -m satsgate try",
+            "Open source on GitHub.",
+        ):
+            found = text.find(needle, position)
+            assert found >= position, needle
+            position = found + len(needle)
+        assert "<script" not in page.lower()
 
 
 def test_css_off_reading_order() -> None:

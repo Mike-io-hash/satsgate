@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Docs and landing] - 2026-12-11
+
+Docs and landing page only. No package changes: nothing to publish. `satsgate` 0.12.0 behaves as before; the docs now describe it as it is.
+
+### Added
+- `https://satsgate.org/llms.txt` and `https://satsgate.org/AGENTS.md` serve the two files as plain text (`text/plain; charset=utf-8`, `Cache-Control: no-cache`), instead of redirecting to the GitHub repository. Every other path on `satsgate.org` still redirects. `scripts/build_landing.py` copies both files from the repository root into `web/landing/dist`, so a deploy must run it (and `--check`) as it already does for the landing page.
+
+### Changed
+- The landing page shows two ways to start: Option 1 (`uv`) and Option 2 (`pip`, then `python -m satsgate init`), says to run it in your project folder, and shows `try` (no API needed, one real 10-sat payment to your own Lightning Address) with both forms. The referral page shows both commands with the same code.
+- The README, `cli`, `proxy`, `sdk`, `gate` and `mcp` READMEs and `CUSTOMER_QUICKSTART.md` show Option 1 (`uv`) and Option 2 (`pip`, with `python -m ...`), with macOS, Linux and Windows PowerShell variants where the shell matters. Where `satsgate 0.12.0` still behaves differently (the proxy does not read `.env` by itself; `init` can print `uvx` or plain `satsgate` commands), the docs say so and show the working command.
+- `proxy/README.md` no longer mixes `export` with `--env-file`, and gives a Python one-liner next to `openssl` for the origin secret. `mcp/README.md` adds `uvx` and `python -m satsgate_mcp` configs next to `"command": "satsgate-mcp"`. `CUSTOMER_QUICKSTART.md` adds `Invoke-RestMethod` for Windows PowerShell.
+- `AGENTS.md` says that `stdout` carries one JSON object and `stderr` may carry progress events, lists both options for every command, and links to absolute URLs so it reads the same when served from `satsgate.org`. `llms.txt` lists both options and links to `https://satsgate.org/AGENTS.md`.
+
 ## [Package release] - 2026-12-11
 
 `satsgate` 0.12.0. `satsgate-proxy` 0.21.0, `satsgate-sdk` 0.11.1, `satsgate-mcp` 0.15.0, the core, and the hosted gate are unchanged. Publish `satsgate` only.
