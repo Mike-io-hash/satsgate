@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 1090" width="640" height="1090" role="img" aria-labelledby="ttl dsc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <title id="ttl">Satsgate proxy: how a paid request works</title>
+  <desc id="dsc">Animated diagram of satsgate-proxy: requests reach the proxy first. A priced route without payment gets a 402. The buyer pays the seller's wallet directly and retries with proof of payment. The proxy forwards the request with a signature header for your origin. When the origin answers 2xx, the unlock fee is debited from the seller's prepaid balance, and only then. If the origin fails, the fee is not debited.</desc>
+  <style>
+    :root {
+      --text: #1f2328; --muted: #57606a; --lane: #c8ced6; --box: #f6f8fa; --stroke: #8c959f;
+      --req: #0969da; --chal: #bf3989; --pay: #bc4c00; --ok: #1a7f37; --accent: #8250df; --err: #cf222e;
+      --numtxt: #ffffff; --chip: #ffffff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --text: #e6edf3; --muted: #9198a1; --lane: #444c56; --box: #21262d; --stroke: #6e7681;
+        --req: #58a6ff; --chal: #f778ba; --pay: #f0883e; --ok: #3fb950; --accent: #bc8cff; --err: #ff7b72;
+        --numtxt: #0d1117; --chip: #0d1117;
+      }
+    }
+    .lane { stroke: var(--lane); stroke-width: 2; stroke-dasharray: 4 6; }
+    .actor { fill: var(--box); stroke: var(--stroke); stroke-width: 2; }
+    .actor-pay { fill: var(--box); stroke: var(--accent); stroke-width: 2.5; }
+    .name { fill: var(--text); font-size: 19px; font-weight: 600; text-anchor: middle; }
+    .sub { fill: var(--muted); font-size: 19px; text-anchor: middle; }
+    .lbl { fill: var(--text); font-size: 19px; font-weight: 600; text-anchor: middle; }
+    .note { fill: var(--muted); font-size: 19px; text-anchor: middle; }
+    .start { text-anchor: start; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .msg line, .msg path { stroke-width: 3; fill: none; }
+    .req { stroke: var(--req); } .chal { stroke: var(--chal); } .pay { stroke: var(--pay); } .ok { stroke: var(--ok); } .err { stroke: var(--err); } .acc { stroke: var(--accent); }
+    .fill-req { fill: var(--req); } .fill-chal { fill: var(--chal); } .fill-pay { fill: var(--pay); } .fill-ok { fill: var(--ok); } .fill-err { fill: var(--err); } .fill-accent { fill: var(--accent); }
+    .cap { fill: var(--text); font-size: 23px; font-weight: 700; }
+    .capnum { fill: var(--numtxt); font-size: 19px; font-weight: 700; text-anchor: middle; }
+    .foot { fill: var(--muted); font-size: 19px; }
+    .sc { fill: var(--text); font-size: 19px; font-weight: 600; }
+    .coin { fill: var(--pay); stroke: var(--chip); stroke-width: 2; }
+    .badge { fill: var(--box); stroke: var(--accent); stroke-width: 2; }
+    .badge-err { fill: var(--box); stroke: var(--err); stroke-width: 2; }
+    .badgetxt { fill: var(--accent); font-size: 19px; font-weight: 700; text-anchor: middle; }
+    .badgetxt-err { fill: var(--err); font-size: 19px; font-weight: 700; text-anchor: middle; }
+    .meter { fill: none; stroke: var(--stroke); stroke-width: 2; }
+    .level { fill: var(--accent); }
+    .fee { fill: var(--pay); }
+    .card { fill: var(--box); stroke: var(--stroke); stroke-width: 2; }
+    .card-acc { fill: var(--box); stroke: var(--accent); stroke-width: 2.5; }
+    .card-opt { fill: var(--box); stroke: var(--stroke); stroke-width: 2; stroke-dasharray: 7 6; }
+    .chipbox { fill: var(--box); stroke: var(--stroke); stroke-width: 1.5; }
+    .chipsel { fill: var(--accent); }
+    .chiptxt { fill: var(--text); font-size: 19px; font-weight: 600; text-anchor: middle; }
+    .chiptxtsel { fill: var(--numtxt); font-size: 19px; font-weight: 700; text-anchor: middle; }
+    .skel { stroke: var(--lane); stroke-width: 5; stroke-linecap: round; }
+    .qr { fill: var(--text); }
+    .dot { }
+    .v1_8 { animation: v1_8 24s infinite; }
+    @keyframes v1_8 { 0%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .v2_8 { animation: v2_8 24s infinite; }
+    @keyframes v2_8 { 0%, 12.50% { opacity: 0; } 13.50%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .v3_8 { animation: v3_8 24s infinite; }
+    @keyframes v3_8 { 0%, 25.00% { opacity: 0; } 26.00%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .v4_8 { animation: v4_8 24s infinite; }
+    @keyframes v4_8 { 0%, 37.50% { opacity: 0; } 38.50%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .v5_8 { animation: v5_8 24s infinite; }
+    @keyframes v5_8 { 0%, 50.00% { opacity: 0; } 51.00%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .v6_8 { animation: v6_8 24s infinite; }
+    @keyframes v6_8 { 0%, 62.50% { opacity: 0; } 63.50%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .v7_8 { animation: v7_8 24s infinite; }
+    @keyframes v7_8 { 0%, 75.00% { opacity: 0; } 76.00%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .v8_8 { animation: v8_8 24s infinite; }
+    @keyframes v8_8 { 0%, 87.50% { opacity: 0; } 88.50%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .c1 { animation: c1 24s infinite; }
+    @keyframes c1 { 0%, 11.75% { opacity: 1; } 12.50%, 100% { opacity: 0; } }
+    .c2 { animation: c2 24s infinite; }
+    @keyframes c2 { 0%, 12.50% { opacity: 0; } 13.25%, 24.25% { opacity: 1; } 25.00%, 100% { opacity: 0; } }
+    .c3 { animation: c3 24s infinite; }
+    @keyframes c3 { 0%, 25.00% { opacity: 0; } 25.75%, 36.75% { opacity: 1; } 37.50%, 100% { opacity: 0; } }
+    .c4 { animation: c4 24s infinite; }
+    @keyframes c4 { 0%, 37.50% { opacity: 0; } 38.25%, 49.25% { opacity: 1; } 50.00%, 100% { opacity: 0; } }
+    .c5 { animation: c5 24s infinite; }
+    @keyframes c5 { 0%, 50.00% { opacity: 0; } 50.75%, 61.75% { opacity: 1; } 62.50%, 100% { opacity: 0; } }
+    .c6 { animation: c6 24s infinite; }
+    @keyframes c6 { 0%, 62.50% { opacity: 0; } 63.25%, 74.25% { opacity: 1; } 75.00%, 100% { opacity: 0; } }
+    .c7 { animation: c7 24s infinite; }
+    @keyframes c7 { 0%, 75.00% { opacity: 0; } 75.75%, 86.75% { opacity: 1; } 87.50%, 100% { opacity: 0; } }
+    .c8 { animation: c8 24s infinite; }
+    @keyframes c8 { 0%, 87.50% { opacity: 0; } 88.25%, 99% { opacity: 1; } 100% { opacity: 0; } }
+    .d0 { animation: d0 24s infinite; }
+    @keyframes d0 { 0%, 0.25% { transform: translate(0, 0); opacity: 0; } 1.25% { opacity: 1; } 9.00% { transform: translate(192px, 0px); opacity: 1; } 11.00%, 100% { transform: translate(192px, 0px); opacity: 0; } }
+    .d1 { animation: d1 24s infinite; }
+    @keyframes d1 { 0%, 12.75% { transform: translate(0, 0); opacity: 0; } 13.75% { opacity: 1; } 21.50% { transform: translate(-192px, 0px); opacity: 1; } 23.50%, 100% { transform: translate(-192px, 0px); opacity: 0; } }
+    .d2 { animation: d2 24s infinite; }
+    @keyframes d2 { 0%, 25.25% { transform: translate(0, 0); opacity: 0; } 26.25% { opacity: 1; } 34.00% { transform: translate(0px, 614px); opacity: 1; } 36.00%, 100% { transform: translate(0px, 614px); opacity: 0; } }
+    .d3 { animation: d3 24s infinite; }
+    @keyframes d3 { 0%, 37.75% { transform: translate(0, 0); opacity: 0; } 38.75% { opacity: 1; } 46.50% { transform: translate(192px, 0px); opacity: 1; } 48.50%, 100% { transform: translate(192px, 0px); opacity: 0; } }
+    .d4 { animation: d4 24s infinite; }
+    @keyframes d4 { 0%, 50.25% { transform: translate(0, 0); opacity: 0; } 51.25% { opacity: 1; } 59.00% { transform: translate(196px, 0px); opacity: 1; } 61.00%, 100% { transform: translate(196px, 0px); opacity: 0; } }
+    .d5 { animation: d5 24s infinite; }
+    @keyframes d5 { 0%, 62.75% { transform: translate(0, 0); opacity: 0; } 63.75% { opacity: 1; } 71.50% { transform: translate(-196px, 0px); opacity: 1; } 73.50%, 100% { transform: translate(-196px, 0px); opacity: 0; } }
+    .d6 { animation: d6 24s infinite; }
+    @keyframes d6 { 0%, 62.75% { transform: translate(0, 0); opacity: 0; } 63.75% { opacity: 1; } 71.50% { transform: translate(-192px, 0px); opacity: 1; } 73.50%, 100% { transform: translate(-192px, 0px); opacity: 0; } }
+    .d7 { animation: d7 24s infinite; }
+    @keyframes d7 { 0%, 87.75% { transform: translate(0, 0); opacity: 0; } 88.75% { opacity: 1; } 96.50% { transform: translate(-196px, 0px); opacity: 1; } 98.50%, 100% { transform: translate(-196px, 0px); opacity: 0; } }
+    .d8 { animation: d8 24s infinite; }
+    @keyframes d8 { 0%, 87.75% { transform: translate(0, 0); opacity: 0; } 88.75% { opacity: 1; } 96.50% { transform: translate(-192px, 0px); opacity: 1; } 98.50%, 100% { transform: translate(-192px, 0px); opacity: 0; } }
+    .p0 { offset-path: path("M322,616 H600 V776"); offset-rotate: 0deg; animation: p0 24s infinite; }
+    @keyframes p0 { 0%, 75.25% { offset-distance: 0%; opacity: 0; } 76.25% { opacity: 1; } 84.00% { offset-distance: 100%; opacity: 1; } 86.00%, 100% { offset-distance: 100%; opacity: 0; } }
+    .static-caps { display: none; }
+    @media (prefers-reduced-motion: reduce) {
+      .an { animation: none !important; opacity: 1 !important; }
+      .capg, .dot { animation: none !important; opacity: 0 !important; }
+      .static-caps { display: block; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .rmshift { transform: translateY(124px); }
+    }
+  </style>
+  <defs>
+    <marker id="a-req" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-req"/></marker>
+    <marker id="a-chal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-chal"/></marker>
+    <marker id="a-pay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-pay"/></marker>
+    <marker id="a-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-ok"/></marker>
+    <marker id="a-err" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-err"/></marker>
+    <marker id="a-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-accent"/></marker>
+  </defs>
+  <!-- Captions: one at a time -->
+  <g class="capg c1"><circle cx="34" cy="42" r="18" class="fill-req"/><text class="capnum" x="34" y="48">1</text><text class="cap" x="64" y="50">Requests reach the proxy first</text></g>
+  <g class="capg c2"><circle cx="34" cy="42" r="18" class="fill-chal"/><text class="capnum" x="34" y="48">2</text><text class="cap" x="64" y="50">Priced route, no payment: 402</text></g>
+  <g class="capg c3"><circle cx="34" cy="42" r="18" class="fill-pay"/><text class="capnum" x="34" y="48">3</text><text class="cap" x="64" y="50">Buyer pays the seller's wallet</text></g>
+  <g class="capg c4"><circle cx="34" cy="42" r="18" class="fill-req"/><text class="capnum" x="34" y="48">4</text><text class="cap" x="64" y="50">Retry with proof of payment</text></g>
+  <g class="capg c5"><circle cx="34" cy="42" r="18" class="fill-ok"/><text class="capnum" x="34" y="48">5</text><text class="cap" x="64" y="50">Proxy forwards, signed for your origin</text></g>
+  <g class="capg c6"><circle cx="34" cy="42" r="18" class="fill-ok"/><text class="capnum" x="34" y="48">6</text><text class="cap" x="64" y="50">Origin answers 2xx</text></g>
+  <g class="capg c7"><circle cx="34" cy="42" r="18" class="fill-accent"/><text class="capnum" x="34" y="48">7</text><text class="cap" x="64" y="50">Fee debited only after 2xx</text></g>
+  <g class="capg c8"><circle cx="34" cy="42" r="18" class="fill-err"/><text class="capnum" x="34" y="48">8</text><text class="cap" x="64" y="50">Origin error: fee not debited</text></g>
+  <g class="static-caps"><text class="sc" x="16" y="28">1. Requests reach the proxy first</text><text class="sc" x="16" y="54">2. Priced route, no payment: 402</text><text class="sc" x="16" y="80">3. Buyer pays the seller's wallet</text><text class="sc" x="16" y="106">4. Retry with proof of payment</text><text class="sc" x="16" y="132">5. Proxy forwards, signed for your origin</text><text class="sc" x="16" y="158">6. Origin answers 2xx</text><text class="sc" x="16" y="184">7. Fee debited only after 2xx</text><text class="sc" x="16" y="210">8. Origin error: fee not debited</text></g>
+  <!-- Static parts -->
+  <g class="rmshift">
+  <rect class="actor" x="16" y="96" width="180" height="64" rx="10"/><text class="name" x="106" y="123">Buyer</text><text class="sub" x="106" y="145">human or agent</text>
+  <rect class="actor-pay" x="226" y="96" width="180" height="64" rx="10"/><text class="name" x="316" y="135">Satsgate proxy</text>
+  <rect class="actor" x="436" y="96" width="188" height="64" rx="10"/><text class="name" x="530" y="135">Seller's API</text>
+  <line class="lane" x1="106" y1="160" x2="106" y2="800"/>
+  <line class="lane" x1="316" y1="160" x2="316" y2="800"/>
+  <line class="lane" x1="530" y1="160" x2="530" y2="800"/>
+  <rect class="actor" x="16" y="800" width="180" height="70" rx="10"/><text class="name" x="106" y="830">Seller's wallet</text><text class="sub" x="106" y="853">Lightning / USDC</text>
+  <rect class="actor" x="226" y="800" width="398" height="70" rx="10"/><text class="name start" x="244" y="830">Satsgate balance</text><text class="sub start" x="244" y="853">seller's prepaid balance</text>
+  <!-- Animated parts -->
+  <g class="an v1_8"><g class="msg req"><line x1="110" y1="206" x2="310" y2="206" marker-end="url(#a-req)"/></g><text class="lbl" x="210" y="194">GET paid URL</text></g>
+  <g class="an v2_8"><g class="msg chal"><line x1="312" y1="262" x2="112" y2="262" marker-end="url(#a-chal)"/></g><text class="lbl" x="212" y="250">402 · price</text><text class="note" x="212" y="284">Lightning or USDC on Base</text></g>
+  <g class="an v3_8"><g class="msg pay"><path d="M64,160 L64,798" marker-end="url(#a-pay)" stroke-dasharray="8 6"/></g></g>
+  <g class="an v3_8"><text class="lbl start" x="76" y="326">pays directly</text></g>
+  <g class="an v3_8"><text class="note start" x="76" y="347">not through Satsgate</text></g>
+  <g class="an v4_8"><g class="msg req"><line x1="110" y1="402" x2="310" y2="402" marker-end="url(#a-req)"/></g><text class="lbl" x="210" y="390">proof of payment</text></g>
+  <g class="an v5_8"><g class="msg ok"><line x1="320" y1="458" x2="524" y2="458" marker-end="url(#a-ok)"/></g><text class="lbl" x="422" y="446">forward, signed</text><text class="note" x="422" y="480">X-Satsgate-Signature</text></g>
+  <g class="an v6_8"><g class="msg ok"><line x1="526" y1="522" x2="322" y2="522" marker-end="url(#a-ok)"/></g><text class="lbl" x="424" y="510">2xx</text></g>
+  <g class="an v6_8"><g class="msg ok"><line x1="312" y1="574" x2="112" y2="574" marker-end="url(#a-ok)"/></g><text class="lbl" x="212" y="562">paid response</text></g>
+  <g class="an v7_8"><g class="msg acc"><path d="M320,616 H600 V786" marker-end="url(#a-accent)"/></g></g>
+  <g class="an v7_8"><text class="note" x="452" y="604">after the free quota, one fee per payment</text></g>
+  <g class="an v7_8"><rect class="meter" x="566" y="808" width="44" height="42" rx="4"/><rect class="level" x="570" y="820" width="36" height="26" rx="2"/><rect class="fee" x="570" y="812" width="36" height="7" rx="2"/></g>
+  <g class="an v8_8"><text class="note start" x="76" y="652">If the origin fails</text></g>
+  <g class="an v8_8"><g class="msg err"><line x1="526" y1="700" x2="322" y2="700" marker-end="url(#a-err)"/></g><text class="lbl" x="424" y="688">origin error</text></g>
+  <g class="an v8_8"><g class="msg err"><line x1="312" y1="752" x2="112" y2="752" marker-end="url(#a-err)"/></g><text class="lbl" x="212" y="740">same proof can retry</text></g>
+  <g class="an v8_8"><rect class="badge-err" x="244" y="764" width="146" height="30" rx="15"/><text class="badgetxt-err" x="317" y="784">fee not debited</text></g>
+  <circle class="dot d0 fill-req" cx="114" cy="206" r="7"/>
+  <circle class="dot d1 fill-chal" cx="308" cy="262" r="7"/>
+  <circle class="dot d2 coin" cx="64" cy="172" r="12"/>
+  <circle class="dot d3 fill-req" cx="114" cy="402" r="7"/>
+  <circle class="dot d4 fill-ok" cx="324" cy="458" r="7"/>
+  <circle class="dot d5 fill-ok" cx="522" cy="522" r="7"/>
+  <circle class="dot d6 fill-ok" cx="308" cy="574" r="7"/>
+  <circle class="dot d7 fill-err" cx="522" cy="700" r="7"/>
+  <circle class="dot d8 fill-err" cx="308" cy="752" r="7"/>
+  <circle class="dot p0 fill-accent" cx="0" cy="0" r="7"/>
+  <text class="foot" x="16" y="906">Fee per paid request, from your prepaid sats balance: 2 sats,</text>
+  <text class="foot" x="16" y="928">or 10% of the price if lower. Requests paid in USDC: at least</text>
+  <text class="foot" x="16" y="950">US$0.001, until batch settlement exists.</text>
+  </g>
+</svg>
