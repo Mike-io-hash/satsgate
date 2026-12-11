@@ -689,7 +689,8 @@ def test_t_dm_3_1_a_removed_setting_is_reported() -> None:
 
 
 _FEE_SENTENCE = (
-    "On Lightning, never more than 10% of the request's price; on USDC, at least US$0.001."
+    "Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. "
+    "Requests paid in USDC: at least US$0.001, until batch settlement exists."
 )
 _FEE_DOCS = (
     "README.md",
@@ -697,6 +698,8 @@ _FEE_DOCS = (
     "cli/README.md",
     "proxy/README.md",
     "docs/api.md",
+    "llms.txt",
+    "AGENTS.md",
 )
 _OLD_FEE_PHRASES = (
     "capped at 10%",
@@ -705,6 +708,9 @@ _OLD_FEE_PHRASES = (
     "US$0.001 floor on USDC items",
     "USDC items have a floor of US$0.001",
     "same cap plus the floor",
+    "never more than 10%",
+    "Lightning 10% cap",
+    "10% cap",
 )
 
 
@@ -715,13 +721,13 @@ def test_public_docs_use_the_landing_fee_sentence() -> None:
         for phrase in _OLD_FEE_PHRASES:
             assert phrase not in text, f"{phrase} in {rel}"
     api = (ROOT / "docs" / "api.md").read_text(encoding="utf-8")
-    assert "model B (quota, 2 sats, Lightning 10% cap, US$0.001 USDC floor, bonus tiers)" in api
-    assert "On USDC, the fee is the same base fee, but never less than the US$0.001 floor." in api
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert (
-        "- After that, 2 sats per unlock. On Lightning, never more than 10% of the request's price; "
-        "on USDC, at least US$0.001."
-    ) in readme
+        "model B (quota, fee of 2 sats or 10% of the price if lower, US$0.001 minimum on requests paid in USDC "
+        "until batch settlement exists, bonus tiers)"
+    ) in api
+    assert "On USDC, the fee is never less than US$0.001, until batch settlement exists." in api
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "- After that, the fee applies. " + _FEE_SENTENCE in readme
     assert "- The USDC floor covers the facilitator's per-transaction cost only." in readme
 
 

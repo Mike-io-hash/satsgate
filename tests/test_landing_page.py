@@ -46,9 +46,9 @@ def test_prices_come_from_the_plans_document() -> None:
     generic = build_landing.render(_plans(), code=None)
     assert "500 free unlocks a month." in generic
     assert (
-        "After that, 2 sats per unlock, paid from a prepaid balance you top up from "
-        "1,000 sats or 1 USDC. On Lightning, never more than 10% of the request's price; "
-        "on USDC, at least US$0.001."
+        "After that, paid from a prepaid balance you top up from 1,000 sats or 1 USDC. "
+        "Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. "
+        "Requests paid in USDC: at least US$0.001, until batch settlement exists."
     ) in generic
     assert "{{" not in generic
     changed = build_landing.render(
@@ -63,11 +63,11 @@ def test_prices_come_from_the_plans_document() -> None:
         code=None,
     )
     assert "7 free unlocks a month." in changed
-    assert "7 free live unlocks a month per account." in changed
+    assert "7 free live unlocks a month, shared by accounts that pay out to the same Lightning Address." in changed
     assert (
-        "After that, 3 sats per unlock, paid from a prepaid balance you top up from "
-        "2,500 sats or 2.5 USDC. On Lightning, never more than 5% of the request's price; "
-        "on USDC, at least US$0.0025."
+        "After that, paid from a prepaid balance you top up from 2,500 sats or 2.5 USDC. "
+        "Fee per paid request, from your prepaid sats balance: 3 sats, or 5% of the price if lower. "
+        "Requests paid in USDC: at least US$0.0025, until batch settlement exists."
     ) in changed
     for stale in ("500 free", "1,000 sats", "1 USDC", "10%", "US$0.001"):
         assert stale not in changed, stale
@@ -277,19 +277,23 @@ def test_plan_number_words() -> None:
     assert build_landing._usdc_words(1000) == "0.001"
     assert build_landing._usdc_words(2500) == "0.0025"
     assert build_landing._usdc_words(0) == "0"
-    assert build_landing._cap_sentence("10%", 1000) == (
-        "On Lightning, never more than 10% of the request's price; on USDC, at least US$0.001."
+    assert build_landing._fee_sentence("2 sats", "10%", 1000) == (
+        "Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. "
+        "Requests paid in USDC: at least US$0.001, until batch settlement exists."
     )
-    assert build_landing._cap_sentence("5%", 2500) == (
-        "On Lightning, never more than 5% of the request's price; on USDC, at least US$0.0025."
+    assert build_landing._fee_sentence("3 sats", "5%", 2500) == (
+        "Fee per paid request, from your prepaid sats balance: 3 sats, or 5% of the price if lower. "
+        "Requests paid in USDC: at least US$0.0025, until batch settlement exists."
     )
-    assert build_landing._cap_sentence("10%", 0) == "Never more than 10% of the request's price."
-    assert build_landing._cap_sentence("5%", 0) == "Never more than 5% of the request's price."
+    assert build_landing._fee_sentence("2 sats", "10%", 0) == (
+        "Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower."
+    )
     assert build_landing._fee_words(1000) == "1 sat"
     assert build_landing._fee_words(1500) == "1.5 sats"
     assert build_landing._fee_words(2000) == "2 sats"
-    assert "1 sat per unlock" in build_landing.render(_plans(fee_msat=1000), code=None)
-    assert "1.5 sats per unlock" in build_landing.render(_plans(fee_msat=1500), code=None)
+    assert "balance: 1 sat, or 10%" in build_landing.render(_plans(fee_msat=1000), code=None)
+    assert "balance: 1.5 sats, or 10%" in build_landing.render(_plans(fee_msat=1500), code=None)
+    assert not hasattr(build_landing, "_cap_sentence")
 
 
 _CORE_LANDING_BUILD = (
@@ -342,10 +346,10 @@ _APPROVED = (
     "How it works",
     "Run the command in your project. It asks for one Lightning Address and sets up the proxy, protect(app) or the hosted gate.",
     "Buyers and their agents get a 402 with a Lightning invoice and, if you turn it on, USDC on Base.",
-    "They pay your wallet directly. Satsgate checks the payment and lets the request through.",
+    "They pay your wallet directly. Satsgate checks the payment. Your proxy or your server then serves the request.",
     "Pricing",
-    "500 free live unlocks a month per account.",
-    "After that, 2 sats per unlock, paid from a prepaid balance you top up from 1,000 sats or 1 USDC. On Lightning, never more than 10% of the request's price; on USDC, at least US$0.001.",
+    "500 free live unlocks a month, shared by accounts that pay out to the same Lightning Address.",
+    "After that, paid from a prepaid balance you top up from 1,000 sats or 1 USDC. Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists.",
     "Buyers pay you directly: Satsgate takes no cut of their payment.",
     "No KYC and non-custodial. Satsgate never holds, receives, or forwards the buyer's payment.",
     "<dt>What</dt><dd>Satsgate is a paywall for an HTTP API or a remote MCP server. Buyers, human or AI agent, pay per request in Lightning or USDC on Base, on the same 402.</dd>",
@@ -385,10 +389,10 @@ _READING_ORDER = (
     "How it works",
     "Run the command in your project. It asks for one Lightning Address and sets up the proxy, protect(app) or the hosted gate.",
     "Buyers and their agents get a 402 with a Lightning invoice and, if you turn it on, USDC on Base.",
-    "They pay your wallet directly. Satsgate checks the payment and lets the request through.",
+    "They pay your wallet directly. Satsgate checks the payment. Your proxy or your server then serves the request.",
     "Pricing",
-    "500 free live unlocks a month per account.",
-    "After that, 2 sats per unlock, paid from a prepaid balance you top up from 1,000 sats or 1 USDC. On Lightning, never more than 10% of the request's price; on USDC, at least US$0.001.",
+    "500 free live unlocks a month, shared by accounts that pay out to the same Lightning Address.",
+    "After that, paid from a prepaid balance you top up from 1,000 sats or 1 USDC. Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists.",
     "Buyers pay you directly: Satsgate takes no cut of their payment.",
     "No KYC and non-custodial. Satsgate never holds, receives, or forwards the buyer's payment.",
     "In short",
@@ -651,11 +655,11 @@ print(json.dumps(plans_document()))
     assert document["topup_min_sats"] == 1000
     assert document["topup_min_usd_atomic"] == 1_000_000
     assert document["usdc_floor_usd_atomic"] == 1000
-    assert "500 free live unlocks a month per account." in page
+    assert "500 free live unlocks a month, shared by accounts that pay out to the same Lightning Address." in page
     assert (
-        "After that, 2 sats per unlock, paid from a prepaid balance you top up from "
-        "1,000 sats or 1 USDC. On Lightning, never more than 10% of the request's price; "
-        "on USDC, at least US$0.001."
+        "After that, paid from a prepaid balance you top up from 1,000 sats or 1 USDC. "
+        "Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. "
+        "Requests paid in USDC: at least US$0.001, until batch settlement exists."
     ) in page
     assert "Buyers pay you directly: Satsgate takes no cut of their payment." in page
     assert "No KYC and non-custodial. Satsgate never holds, receives, or forwards the buyer's payment." in page
@@ -663,7 +667,8 @@ print(json.dumps(plans_document()))
 
 def test_zero_usdc_floor_drops_the_usdc_clause() -> None:
     page = build_landing.render(_plans(usdc_floor_usd_atomic=0), code=None)
-    assert page.count("Never more than 10% of the request's price.") == 1
+    assert page.count("Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower.</p>") == 1
+    assert "Requests paid in USDC" not in page
     assert "On Lightning" not in page
     assert "US$" not in page
     assert "USDC, at least" not in page
