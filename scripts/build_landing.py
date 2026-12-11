@@ -44,10 +44,12 @@ def _usdc_words(atomic: int) -> str:
     return str(whole) if frac == 0 else f"{whole}.{frac:06d}".rstrip("0")
 
 
-def _cap_sentence(cap: str, floor_atomic: int) -> str:
+def _fee_sentence(fee: str, cap: str, floor_atomic: int) -> str:
+    """The fee note. A floor of 0 drops the USDC clause."""
+    base = f"Fee per paid request, from your prepaid sats balance: {fee}, or {cap} of the price if lower."
     if floor_atomic <= 0:
-        return f"Never more than {cap} of the request's price."
-    return f"On Lightning, never more than {cap} of the request's price; on USDC, at least US${_usdc_words(floor_atomic)}."
+        return base
+    return f"{base} Requests paid in USDC: at least US${_usdc_words(floor_atomic)}, until batch settlement exists."
 
 
 def _plans() -> dict:
@@ -95,8 +97,7 @@ def render(plans: dict, *, code: str | None) -> str:
         terms = "/terms#referral-program"
     page = (
         text.replace("{{QUOTA}}", str(quota))
-        .replace("{{FEE}}", fee)
-        .replace("{{CAP_SENTENCE}}", _cap_sentence(cap, int(plans["usdc_floor_usd_atomic"])))
+        .replace("{{FEE_SENTENCE}}", _fee_sentence(fee, cap, int(plans["usdc_floor_usd_atomic"])))
         .replace("{{TOPUP_MIN_SATS}}", _sats_words(int(plans["topup_min_sats"])))
         .replace("{{TOPUP_MIN_USDC}}", _usdc_words(int(plans["topup_min_usd_atomic"])))
         .replace("{{REF_BOX}}", box)

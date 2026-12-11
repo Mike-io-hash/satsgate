@@ -53,7 +53,7 @@ routes:
     access: per_request
     scope: route
     description: One article read
-  # A cheap call is a bundle. One credit, twenty requests.
+  # A cheap call is a bundle: one payment, twenty requests.
   - name: search
     methods: [GET]
     path: /search

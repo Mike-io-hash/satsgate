@@ -1,0 +1,41 @@
+# Satsgate
+
+> Satsgate puts a paywall in front of an HTTP API or a remote MCP server. Buyers and their agents pay per request in Lightning (L402) or USDC on Base (x402), on the same 402. Payments go straight to the seller's wallet. No KYC and non-custodial.
+
+Sellers set up with one command: `uvx satsgate init`. It opens a free account, asks for a Lightning Address, writes the config and `.env`, and checks that an unpaid request gets a 402. The check pays nothing.
+
+Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists. The first 500 paid unlocks per UTC month are free.
+
+Agents setting up for an owner: use `satsgate init --json --lightning-address <owner's Lightning Address> --accept-terms`. It does not prompt and prints one JSON object. Never ask for a seed phrase or a private key. Satsgate never needs one.
+
+## Start here
+
+- [README](https://github.com/Mike-io-hash/satsgate/blob/main/README.md): what Satsgate is, quickstart, pricing, the four ways to integrate.
+- [CLI guide](https://github.com/Mike-io-hash/satsgate/blob/main/cli/README.md): `satsgate init`, `try`, `price`, `status`, `referral`; human and agent modes; files written; exit codes.
+- [Customer quickstart](https://github.com/Mike-io-hash/satsgate/blob/main/CUSTOMER_QUICKSTART.md): account, top-up and first paywall calls over the API.
+
+## Seller integration
+
+- [Proxy](https://github.com/Mike-io-hash/satsgate/blob/main/proxy/README.md): `satsgate-proxy` in front of an existing HTTP API or remote MCP server.
+- [Python SDK](https://github.com/Mike-io-hash/satsgate/blob/main/sdk/python/README.md): mint and verify challenges from your own code.
+- [Hosted gate](https://github.com/Mike-io-hash/satsgate/blob/main/gate/README.md): buyers pay at `gate.satsgate.org` and get a signed receipt; the seller's server checks it.
+- [Deploy on Fly.io](https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-fly.md), [deploy anywhere](https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md), [protect on Cloudflare Workers](https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-cloudflare.md).
+
+## Buyer agents
+
+- [satsgate-mcp](https://github.com/Mike-io-hash/satsgate/blob/main/mcp/README.md): read a 402, pay inside spending caps, retry with proof of payment.
+
+## Reference
+
+- [API reference](https://github.com/Mike-io-hash/satsgate/blob/main/docs/api.md)
+- [Referrals](https://github.com/Mike-io-hash/satsgate/blob/main/docs/referrals.md)
+- [Self-hosting the core](https://github.com/Mike-io-hash/satsgate/blob/main/docs/self-hosting.md)
+- [Changelog](https://github.com/Mike-io-hash/satsgate/blob/main/CHANGELOG.md)
+- [Terms](https://satsgate.org/terms)
+- [Support](https://github.com/Mike-io-hash/satsgate/blob/main/SUPPORT.md)
+- Health: https://api.satsgate.org/health
+- Manifest: https://api.satsgate.org/.well-known/satsgate.json
+
+## Historical
+
+- [x402 design notes](https://github.com/Mike-io-hash/satsgate/blob/main/docs/x402-design.md): historical document, partly out of date. Use the API reference for current behavior.

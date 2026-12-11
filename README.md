@@ -64,7 +64,7 @@ satsgate init --docker
 docker compose -f docker-compose.satsgate.yml up
 ```
 
-The image is `ghcr.io/mike-io-hash/satsgate-proxy:0.17.x`. The compose file pins the proxy version you installed.
+The image is `ghcr.io/mike-io-hash/satsgate-proxy`. `satsgate init --docker` pins the exact version in `docker-compose.satsgate.yml`, so you do not need to choose a tag.
 
 Copy the proxy signature check with `--framework fastapi`, `express`, or `nginx`. It refuses requests that did not come through the proxy: a client that can reach your server directly must fail closed. Try an unpaid request. The proxy answers 402. Paying that invoice sends real sats to the Lightning Address you set.
 
@@ -159,9 +159,9 @@ The buyer pays the seller's wallet directly. The seller loads a prepaid service 
 
 - Test mode is free.
 - The first 500 paid unlocks per UTC month are free, shared by accounts that pay out to the same address.
-- After that, 2 sats per unlock. On Lightning, never more than 10% of the request's price; on USDC, at least US$0.001.
+- After that, the fee applies. Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists.
 - The USDC floor covers the facilitator's per-transaction cost only.
-- Top up from 1,000 sats or US$1.
+- Top up from 1,000 sats or US$1: call `POST /v1/topup/lightning` with `{"sats": 1000}` or `POST /v1/topup/usdc` with `{"usd": "1.00"}`, with your account key in `X-Api-Key`. Steps: [CUSTOMER_QUICKSTART.md](CUSTOMER_QUICKSTART.md#top-up). `satsgate status` shows your balance.
 - Loading the balance adds 10% from 100,000 sats, and 20% from 1,000,000 sats.
 - If the free quota and the balance are both empty, buyers get `502 paywall_unavailable`.
 ## USDC payments: Base network only
@@ -235,12 +235,12 @@ Report a security issue as described in [SECURITY.md](SECURITY.md).
 ## Documentation
 
 - [docs/api.md](docs/api.md) and [docs/referrals.md](docs/referrals.md)
-- [docs/self-hosting.md](docs/self-hosting.md)
+- [docs/self-hosting.md](docs/self-hosting.md). The `docs/deploy-*.md` files are release notes for operators. Sellers do not need them.
 - [docs/x402-design.md](docs/x402-design.md)
 - [CUSTOMER_QUICKSTART.md](CUSTOMER_QUICKSTART.md)
 - [cli/README.md](cli/README.md), with [protect on Cloudflare Workers](docs/deploy-cloudflare.md)
 - [sdk/python/README.md](sdk/python/README.md)
-- [proxy/README.md](proxy/README.md), with [deploying it on a VPS, Render, Railway or Cloud Run](docs/deploy-anywhere.md)
+- [proxy/README.md](proxy/README.md), with [deploying it on Fly.io](docs/deploy-fly.md) or [on a VPS, Render, Railway or Cloud Run](docs/deploy-anywhere.md)
 - [mcp/README.md](mcp/README.md)
 - [Terms](https://satsgate.org/terms)
 - [CHANGELOG.md](CHANGELOG.md)

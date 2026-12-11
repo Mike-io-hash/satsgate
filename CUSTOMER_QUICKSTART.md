@@ -31,15 +31,18 @@ Node.js and an NWC wallet are optional, for the demo scripts only. Treat an NWC 
 
 ## 1) Get an API key
 
-`POST /v1/accounts` with an empty body returns an `sg_` key once. The balance starts at 0. The first 500 live unlocks in a UTC month are free. After that the fee is 2 sats. On Lightning, never more than 10% of the request's price; on USDC, at least US$0.001. The prepaid balance does not expire.
-
-To add balance, `POST /v1/topup/lightning` with `{"sats": 1000}` (minimum 1,000) or `POST /v1/topup/usdc` with `{"usd": "1.00"}` (minimum US$1).
+`POST /v1/accounts` with an empty body returns an `sg_` key once. The balance starts at 0. The first 500 live unlocks in a UTC month are free. After that the fee applies. Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists. The prepaid balance does not expire.
 
 ```bash
+export SATSGATE_BASE_URL=https://api.satsgate.org
 curl -fsS -X POST "$SATSGATE_BASE_URL/v1/accounts" -H 'content-type: application/json' -d '{}'
 ```
 
 Save the returned `api_key` (it is shown once).
+
+### Top up
+
+To add balance, `POST /v1/topup/lightning` with `{"sats": 1000}` (minimum 1,000) or `POST /v1/topup/usdc` with `{"usd": "1.00"}` (minimum US$1), with your account key in `X-Api-Key`.
 
 If the hosted payee's provider advertises LUD-21 `verify` (Alby does), you can skip NWC: pay the 402 invoice from any wallet, then poll `GET /v1/topup/status/{payment_hash}` with `Authorization: L402 <macaroon>` until `settled` is true. The Python SDK method is `poll_topup`. Wallet of Satoshi still needs the preimage. The invoice is payable until its own expiry (often about a day). The macaroon stays valid through that time plus a short grace, not only for 10 minutes.
 
@@ -168,7 +171,7 @@ curl -s -X POST https://api.satsgate.org/v1/api-keys \
 
 That key can call the paywall challenge, status, and verify routes for resources starting with `demo/`. It cannot top up, change the payee, manage keys, or read the ledger. Drop the prefix field to allow every resource. Revoke it with `POST /v1/api-keys/{id}/revoke` using the account key. Python: `SatsgateClient.create_api_key`, `list_api_keys`, `revoke_api_key` (satsgate-sdk 0.4.0).
 
-To put that key in front of an API you already have, without writing paywall code, run [`satsgate-proxy`](./proxy/README.md). It is a separate process (version 0.20.1) and uses resource ids `route:<name>` or `site`, so set `resource_prefix` to match those (or omit it). The core in this quickstart stays the hosted API. `x402: true` without `x402_mode` is Base Sepolia. `x402_mode: live` is Base (on by default on api.satsgate.org).
+To put that key in front of an API you already have, without writing paywall code, run [`satsgate-proxy`](./proxy/README.md). It is a separate process and uses resource ids `route:<name>` or `site`, so set `resource_prefix` to match those (or omit it). The core in this quickstart stays the hosted API. `x402: true` without `x402_mode` is Base Sepolia. `x402_mode: live` is Base (on by default on api.satsgate.org).
 
 A buyer-side agent uses [`satsgate-mcp`](https://github.com/Mike-io-hash/satsgate/blob/main/mcp/README.md) (version 0.15.0). Works with core 0.20.3 or later. That process does not create challenges. It pays a Lightning URL the proxy already protects, reads an x402 offer without signing it, and `list_sites` reads the public directory of approved sites, including a USD-priced route. The optional `sgr_` key on the MCP server is only for read-only status and is a different key from the one in the proxy.
 
@@ -199,7 +202,7 @@ node client_paywall_credit_demo.mjs demo/test 1
 
 Expected:
 - your payee receives **1 sat**
-- your verification balance decreases by **1**
+- your free unlocks left go down by 1 (or, after the 500 free unlocks, your prepaid service balance goes down by the unlock fee)
 
 ## 4) Integrate into your backend (Python)
 
@@ -226,10 +229,11 @@ Core stores a site, and `satsgate-gate` charges at `https://gate.satsgate.org/<s
 
 ## Usage & automation
 
-- Forecast + recommended purchase + top-up trigger:
+- Pace of recent paid unlocks, in millisatoshis:
 
 ```bash
-curl -s \
-  -H 'X-Api-Key: sg_...YOUR_API_KEY...' \
-  'https://api.satsgate.org/v1/usage/forecast?lookback_hours=24&buffer_days=7&max_topups=3&trigger_hours=24'
+curl -s -H 'X-Api-Key: sg_...YOUR_API_KEY...' \
+  'https://api.satsgate.org/v1/usage/forecast?lookback_hours=24'
 ```
+
+It estimates how long your balance lasts at the recent pace. It does not recommend a top-up amount.

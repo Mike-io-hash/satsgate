@@ -4,7 +4,7 @@ Open to everyone. On `gate.satsgate.org`, a new site goes live by itself after a
 
 The hosted gate. One process serves many approved sites at `https://gate.satsgate.org/<slug>/<path>`.
 
-Version **0.15.6**. Works with core 0.20.3 or later and gate 0.15.2 or later. This process sells a signed receipt and nothing else. It does not call the origin, relay the buyer, or serve seller content. A site can offer Lightning, x402 (USDC on one Base network), or both. x402 is off until the merchant turns it on. A new site stores no mode. Turning x402 on without a mode stores test (Base Sepolia). Live (Base) is a separate choice and is on by default on api.satsgate.org. Test mode issues a receipt and does not debit the prepaid service balance. Live mode and Lightning debit the unlock fee from the prepaid service balance when the receipt is issued. The self-hosted proxy, `satsgate-proxy`, is a different program. In `mode: paywall` it still forwards and still charges after a successful origin. In `mode: receipt` it checks `Satsgate-Receipt` and does not call core. This process has no origin secret and does not call the facilitator. A debit from this gate still has a null `api_key_id`, because the gate authenticates with `GATE_TOKEN` rather than an `sgr_` key.
+Version **0.15.6**. Works with core 0.20.3 or later. This process sells a signed receipt and nothing else. It does not call the origin, relay the buyer, or serve seller content. A site can offer Lightning, x402 (USDC on one Base network), or both. x402 is off until the merchant turns it on. A new site stores no mode. Turning x402 on without a mode stores test (Base Sepolia). Live (Base) is a separate choice and is on by default on api.satsgate.org. Test mode issues a receipt and does not debit the prepaid service balance. Live mode and Lightning debit the unlock fee from the prepaid service balance when the receipt is issued. The self-hosted proxy, `satsgate-proxy`, is a different program. In `mode: paywall` it still forwards and still charges after a successful origin. In `mode: receipt` it checks `Satsgate-Receipt` and does not call core. This process has no origin secret and does not call the facilitator. A debit from this gate still has a null `api_key_id`, because the gate authenticates with `GATE_TOKEN` rather than an `sgr_` key.
 
 ## USDC payments: Base network only
 
@@ -29,7 +29,7 @@ The routes are not in the public OpenAPI document. When the token is unset they 
 
 ## What a request does
 
-`GET /` is service JSON (`name`, `version`, `delivery`, `terms`, `abuse`). `GET /healthz` stays `{"ok": true, "component": "satsgate-gate", "version": "0.15.6"}`. A 402 adds `powered_by` last when the core sends it. Payment headers are unchanged. The gate does not read the request body. `HEAD` returns the same headers and no body. Responses set `Cache-Control: no-store`.
+`GET /` is service JSON: `ok`, `service`, `version` and `delivery` (`receipt`), plus `terms_url` and `abuse_contact` when the operator has set them. `GET /healthz` stays `{"ok": true, "component": "satsgate-gate", "version": "0.15.6"}`. A 402 adds `powered_by` last when the core sends it. Payment headers are unchanged. The gate does not read the request body. `HEAD` returns the same headers and no body. Responses set `Cache-Control: no-store`.
 
 1. `GET /internal/gate/sites/<slug>/status` on every request. This is not cached. Anything other than `approved` is HTTP 404. A registered site that is pending or disabled answers `site_not_active` with a short `hint`, and nothing is charged. Pending and disabled look the same. An unknown slug answers `not_found`.
 2. The site record (origin URL, routes, rails, `x402_mode`) is cached for `SATSGATE_GATE_CACHE_SECONDS` (default 5). A config that still contains `origin_secret` is rejected. A disable still takes effect on the next request because step 1 is uncached.
@@ -80,6 +80,8 @@ The site must be `approved`. `listed: false` keeps it off `GET /v1/sites`. The g
 
 Test-mode rate limits and the abuse contact are the gate variables added for receipts. The CDP key stays on core. Core already has `SATSGATE_X402_FACILITATOR_URL` (default `https://x402.org/facilitator`) for test mode, `SATSGATE_X402_NETWORK` (`eip155:84532` only; mainnet is `SATSGATE_X402_CDP`, not this variable), and `SATSGATE_X402_OFFER_SECONDS`. Do not point those at a Satsgate process. This service does not custody, receive, forward, or refund buyer funds.
 
-## Private Sepolia check
+## Private Sepolia check (gate operators only)
 
-After the gate image is deployed, use an unlisted approved site and a buyer wallet funded with faucet USDC on Base Sepolia. The merchant test `payTo` for that check is your own Base Sepolia test address (`0xYOUR_BASE_ADDRESS`). It is not a default and it is not compiled into the gate. Confirm the settlement transaction's `to` is that address. Confirm the origin request has `X-Satsgate-Paid-Usd-Atomic` and no `PAYMENT-SIGNATURE`. Then make the origin fail and confirm the prepaid service balance does not move. Retry the same `PAYMENT-SIGNATURE` and confirm it still serves, then settles once.
+Sellers do not need this. To sell through the hosted gate, run `uvx satsgate init --mode gate`.
+
+After the gate image is deployed, use an unlisted approved site and a buyer wallet funded with faucet USDC on Base Sepolia. The merchant test `payTo` for that check is your own Base Sepolia test address (`0xYOUR_BASE_ADDRESS`). It is not a default and it is not compiled into the gate. Confirm the settlement transaction's `to` is that address. Confirm the paid response carries the receipt and `redeem_url`. This gate does not call the origin. Send the same `PAYMENT-SIGNATURE` again and confirm it returns the same receipt and settles only once.
