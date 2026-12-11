@@ -33,13 +33,21 @@ This package is version **0.15.0**. It talks to whatever URL returned the 402. W
 
 ## Install
 
+Option 1 (`uv`). No install; your agent client starts it with `uvx satsgate-mcp` (see the configs in [Run it](#run-it)). To try it in a terminal:
+
+```bash
+uvx satsgate-mcp --version
+```
+
+Option 2 (`pip`):
+
 ```bash
 pip install satsgate-mcp
 ```
 
-or `pip install "satsgate[mcp]"`.
+or `pip install "satsgate[mcp]"`. Then `python -m satsgate_mcp --version` checks it. `python -m satsgate_mcp` works the same on Windows, macOS and Linux and needs nothing on your `PATH`. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows).
 
-The console script is `satsgate-mcp`. `satsgate-mcp --help` prints the environment variables it reads and exits. `satsgate-mcp --version` prints `satsgate-mcp` and the version. With no arguments it speaks MCP on stdio.
+The console script is `satsgate-mcp`. It is on your `PATH` only when the folder where `pip` puts scripts is on it (on Windows, often not), and never after `uvx`. `satsgate-mcp --help` prints the environment variables it reads and exits. `satsgate-mcp --version` prints `satsgate-mcp` and the version. With no arguments it speaks MCP on stdio.
 
 ## USDC payments: Base network only
 
@@ -60,17 +68,29 @@ This MCP server does not send that USDC and does not hold a key. It shows the ne
 
 ## Run it
 
+macOS and Linux:
+
 ```bash
 pip install satsgate-mcp
 export SATSGATE_MCP_DATA_DIR="$HOME/.local/share/satsgate-mcp"
 export SATSGATE_MCP_MAX_PAYMENT_SATS=100
 export SATSGATE_MCP_DAILY_MAX_SATS=500
-satsgate-mcp
+python -m satsgate_mcp
 ```
 
-`satsgate-mcp` speaks MCP over stdio. Logs go to stderr.
+Windows PowerShell:
 
-Claude Desktop or Cursor config:
+```powershell
+pip install satsgate-mcp
+$env:SATSGATE_MCP_DATA_DIR = "$HOME\satsgate-mcp-data"
+$env:SATSGATE_MCP_MAX_PAYMENT_SATS = "100"
+$env:SATSGATE_MCP_DAILY_MAX_SATS = "500"
+python -m satsgate_mcp
+```
+
+With `uv`, replace the last line with `uvx satsgate-mcp`. If the `satsgate-mcp` command is on your `PATH`, plain `satsgate-mcp` does the same. `satsgate-mcp` speaks MCP over stdio. Logs go to stderr. Set both caps before the agent pays: without them, an NWC payment is refused.
+
+Claude Desktop or Cursor config. This one needs the `satsgate-mcp` command on your `PATH`:
 
 ```json
 {
@@ -89,7 +109,43 @@ Claude Desktop or Cursor config:
 }
 ```
 
-Put `SATSGATE_MCP_NWC_URI` in that env block when you want the agent to pay. Do not paste the URI into the chat. The tools have no argument for it, and it is not logged.
+No `PATH` setup (the usual case with `pip` on Windows): start it with Python. Use `"command": "py"` if `python` is not found on Windows, or `python3` on macOS and Linux. The `env` block is the same as above.
+
+```json
+{
+  "mcpServers": {
+    "satsgate": {
+      "command": "python",
+      "args": ["-m", "satsgate_mcp"],
+      "env": {
+        "SATSGATE_MCP_DATA_DIR": "/absolute/path/to/satsgate-mcp-data",
+        "SATSGATE_MCP_MAX_PAYMENT_SATS": "100",
+        "SATSGATE_MCP_DAILY_MAX_SATS": "500"
+      }
+    }
+  }
+}
+```
+
+With `uv`, nothing to install first:
+
+```json
+{
+  "mcpServers": {
+    "satsgate": {
+      "command": "uvx",
+      "args": ["satsgate-mcp"],
+      "env": {
+        "SATSGATE_MCP_DATA_DIR": "/absolute/path/to/satsgate-mcp-data",
+        "SATSGATE_MCP_MAX_PAYMENT_SATS": "100",
+        "SATSGATE_MCP_DAILY_MAX_SATS": "500"
+      }
+    }
+  }
+}
+```
+
+On Windows, write the data dir with forward slashes (`C:/Users/you/satsgate-mcp-data`) or doubled backslashes in JSON. Put `SATSGATE_MCP_NWC_URI` in that env block when you want the agent to pay. Do not paste the URI into the chat. The tools have no argument for it, and it is not logged.
 
 ## Tools
 
@@ -267,15 +323,27 @@ Use a route priced at 1 to 21 sats. Pay from a wallet that is not the payee.
 
 ### Human QR
 
+macOS and Linux:
+
 ```bash
 pip install satsgate-mcp
 export SATSGATE_MCP_DATA_DIR="$HOME/.local/share/satsgate-mcp"
 satsgate-mcp-pay 'https://YOUR-PROXY/blog/post'
 ```
 
+Windows PowerShell (without `PATH` setup, use `python -m satsgate_mcp.manual` in place of `satsgate-mcp-pay`):
+
+```powershell
+pip install satsgate-mcp
+$env:SATSGATE_MCP_DATA_DIR = "$HOME\satsgate-mcp-data"
+python -m satsgate_mcp.manual 'https://YOUR-PROXY/blog/post'
+```
+
+With `uv`: `uvx --from satsgate-mcp satsgate-mcp-pay 'https://YOUR-PROXY/blog/post'`.
+
 The process prints the amount, the invoice, a text QR, and the path of a PNG under the data dir. Pay that invoice. It keeps polling until the invoice expires. The wait starts at 2 seconds and grows toward 15 seconds. `--polls N` and `--timeout SECONDS` are optional caps. Status lines start with a UTC timestamp. No NWC URI is required. The macaroon is not printed.
 
-If it stops before the origin body is printed, it prints a command you can paste. That command resumes the same `payment_hash` from the data dir and does not mint a new invoice:
+If it stops before the origin body is printed, it prints a command you can paste. In `satsgate-mcp` 0.15.0 that command starts with `SATSGATE_MCP_DATA_DIR=... ` (macOS and Linux shell syntax). On Windows PowerShell, set `$env:SATSGATE_MCP_DATA_DIR` first and run `python -m satsgate_mcp.manual --resume PAYMENT_HASH` (or `satsgate-mcp-pay --resume PAYMENT_HASH`). That command resumes the same `payment_hash` from the data dir and does not mint a new invoice:
 
 ```bash
 SATSGATE_MCP_DATA_DIR="$HOME/.local/share/satsgate-mcp" satsgate-mcp-pay --resume PAYMENT_HASH
@@ -290,6 +358,15 @@ export SATSGATE_MCP_NWC_URI='nostr+walletconnect://...'
 export SATSGATE_MCP_MAX_PAYMENT_SATS=50
 export SATSGATE_MCP_DAILY_MAX_SATS=200
 satsgate-mcp-pay --nwc 'https://YOUR-PROXY/blog/post'
+```
+
+Windows PowerShell:
+
+```powershell
+$env:SATSGATE_MCP_NWC_URI = 'nostr+walletconnect://...'
+$env:SATSGATE_MCP_MAX_PAYMENT_SATS = "50"
+$env:SATSGATE_MCP_DAILY_MAX_SATS = "200"
+python -m satsgate_mcp.manual --nwc 'https://YOUR-PROXY/blog/post'
 ```
 
 ### lnget and fetch402 against the proxy

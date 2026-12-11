@@ -44,6 +44,19 @@
 	}
 }
 
+# /llms.txt and /AGENTS.md are plain text for agents and crawlers. No script, no
+# styles, no third-party hosts, no cookies. Every other header matches the landing.
+(satsgate_text_headers) {
+	header {
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Strict-Transport-Security "max-age=31536000"
+		Content-Security-Policy "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
+	}
+}
+
 {$SATSGATE_HOSTNAME} {
 	encode zstd gzip
 
@@ -179,6 +192,29 @@ gate.satsgate.org {
 			try_files {path} {path}/index.html
 			file_server
 		}
+	}
+
+	# The agent files. scripts/build_landing.py copies them from the repository root
+	# into web/landing/dist, which is mounted at /srv/landing. Only these two exact
+	# paths: every other path keeps the redirect below. The rewrite makes a path in
+	# another letter case (/AGENTS.MD) serve the same file. A file that
+	# build_landing.py has not copied yet is a 404 here, not the redirect.
+	handle /llms.txt {
+		import satsgate_text_headers
+		header Content-Type "text/plain; charset=utf-8"
+		header Cache-Control "no-cache"
+		root * /srv/landing
+		rewrite * /llms.txt
+		file_server
+	}
+
+	handle /AGENTS.md {
+		import satsgate_text_headers
+		header Content-Type "text/plain; charset=utf-8"
+		header Cache-Control "no-cache"
+		root * /srv/landing
+		rewrite * /AGENTS.md
+		file_server
 	}
 
 	# Only the exact path /. Every other path keeps the redirect below.

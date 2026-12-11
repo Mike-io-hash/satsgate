@@ -96,7 +96,13 @@ a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 <p class="sub">Charge AI agents in Lightning and USDC on the same 402.</p>
 <p class="sub">Payments go straight to your wallet. {{QUOTA}} free unlocks a month.</p>
 {{REF_BOX}}
+<p class="sub">Run in your project folder.</p>
+<p class="label">Option 1 (uv)</p>
 <pre><code>{{COMMAND}}</code></pre>
+<p class="label">Option 2 (pip)</p>
+<pre><code>pip install satsgate
+{{COMMAND_PIP}}</code></pre>
+<p class="sub">Try it first (no API needed — one real 10-sat payment to your own Lightning Address): <code>uvx satsgate try</code> or <code>python -m satsgate try</code></p>
 <p class="proof">Open source on GitHub. Built on open standards: L402 and x402.</p>
 
 <section aria-labelledby="why">

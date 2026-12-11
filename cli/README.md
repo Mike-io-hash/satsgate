@@ -38,11 +38,24 @@ Terms: https://satsgate.org/terms. Source: https://github.com/Mike-io-hash/satsg
 
 It does not ask for a seed, a private key, or a recovery phrase. It does not hold sats or USDC. The account key is not copied into the project `.env`. The project `.env` holds `SATSGATE_API_KEY` (`sgr_`) and `SATSGATE_ORIGIN_SECRET`.
 
+Run `init` in your project folder. Pick one option and stay with it.
+
+Option 1 (`uv`):
+
 ```bash
 uvx satsgate init
 ```
 
-or `pip install satsgate`, then `satsgate init`.
+Option 2 (`pip`):
+
+```bash
+pip install satsgate
+python -m satsgate init
+```
+
+`python -m satsgate ...` works the same on Windows, macOS and Linux and needs nothing on your `PATH`. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows). The plain `satsgate ...` form works only when the `satsgate` command is on your `PATH`, which is not the case after `uvx` and may not be the case after `pip` (on Windows, the `Scripts` folder is often not on `PATH`). In the rest of this file, `satsgate ...` stands for `uvx satsgate ...` (Option 1) or `python -m satsgate ...` (Option 2): use the one you started with.
+
+In `satsgate` 0.12.0, some commands that `init` prints at the end (the start command, the next steps, the referral line) may still start with `uvx` or with plain `satsgate`, whichever way you started it. If you chose Option 2, run them as `python -m satsgate ...` and `python -m satsgate_proxy ...`. The `.env` loading step in [Start](#start) also applies.
 
 Six commands:
 
@@ -57,10 +70,19 @@ Details: [docs/referrals.md](https://github.com/Mike-io-hash/satsgate/blob/main/
 
 ## Try it
 
-Once you have a Lightning Address, this takes about five minutes:
+Once you have a Lightning Address, this takes about five minutes. It needs no API of your own and no project folder: it makes one real 10-sat payment to your own Lightning Address.
+
+Option 1 (`uv`):
 
 ```bash
 uvx satsgate try
+```
+
+Option 2 (`pip`):
+
+```bash
+pip install satsgate
+python -m satsgate try
 ```
 
 `try` opens or reuses the free account in `.satsgate/`, sets your Lightning Address, and mints a restricted key for this run only. A demo origin, the proxy, and a buyer run in the same process. Nothing listens on a port. The buyer asks `GET /hello`, gets a 402 for 10 sats (`--sats` sets 1 to 1000), and the terminal shows the invoice and a QR a phone camera can scan (`--no-qr` hides it).
@@ -214,15 +236,35 @@ Lightning has no test network. A paid Lightning request moves real sats to the m
 
 ## Start
 
+Run this from the folder where `init` wrote `satsgate-proxy.yaml` and `.env`.
+
+Option 1 (`uv`):
+
 ```bash
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
+```
+
+Option 2 (`pip`). In `satsgate` 0.12.0 the proxy does not read `.env` by itself, so load it first.
+
+macOS and Linux:
+
+```bash
+set -a; . ./.env; set +a
+python -m satsgate_proxy --config satsgate-proxy.yaml
+```
+
+Windows PowerShell:
+
+```powershell
+Get-Content .env | ForEach-Object { if ($_ -match '^(SATSGATE_[A-Z0-9_]+)=(.*)$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] } }
+python -m satsgate_proxy --config satsgate-proxy.yaml
 ```
 
 `satsgate` 0.12.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.21.0`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
 
 ## Inside a Python app
 
-A FastAPI or Starlette app can skip the proxy: put `@paid(sats=10)` under the route decorator of each priced route, and add `app = protect(app)`. An MCP tool (`MCPServer` in `mcp` 2.x, `FastMCP` in `mcp` 1.x) uses `@paid_tool(sats=10)` and `protect(mcp.streamable_http_app())`. Both come from `satsgate`. `protect` reads `SATSGATE_API_KEY` from the environment or from `./.env`: start the app from this folder, for example `uvicorn app:app`. See [Charge from inside a Python app](https://github.com/Mike-io-hash/satsgate/blob/main/proxy/README.md#charge-from-inside-a-python-app).
+A FastAPI or Starlette app can skip the proxy: put `@paid(sats=10)` under the route decorator of each priced route, and add `app = protect(app)`. An MCP tool (`MCPServer` in `mcp` 2.x, `FastMCP` in `mcp` 1.x) uses `@paid_tool(sats=10)` and `protect(mcp.streamable_http_app())`. Both come from `satsgate`. `protect` reads `SATSGATE_API_KEY` from the environment or from `./.env`: start the app from this folder, for example `uvicorn app:app` (or `python -m uvicorn app:app`, which works when `uvicorn` is not on your `PATH`). See [Charge from inside a Python app](https://github.com/Mike-io-hash/satsgate/blob/main/proxy/README.md#charge-from-inside-a-python-app).
 
 `satsgate init` asks how you will charge when you run it yourself in a new folder. `--mode proxy` (the default) writes the proxy config. `--mode protect` or `--mode sdk` writes `satsgate-prices.json` and ends with one block to paste and, for protect, one command to run (`uvicorn main:app` or `uvicorn server:app`). `--prices-out` chooses another prices file, and the block to paste names it. An agent passes `--mode` and `--json` and is not asked.
 

@@ -42,17 +42,35 @@ The proxy is version **0.21.0**. It works with core 0.20.3 or later and with gat
 
 Most people do not install the proxy by hand: `satsgate init` writes the config for you (see [Run it](#run-it)).
 
-With pip:
+Option 1 (`uv`). No install, run the proxy with a config that `satsgate init` wrote:
+
+```bash
+uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
+```
+
+Option 2 (`pip`):
 
 ```bash
 pip install satsgate-proxy
 ```
 
-No install, run the proxy with a config that `satsgate init` wrote:
+(`pip install satsgate` installs the proxy too.) Then run it from the folder where `init` wrote `satsgate-proxy.yaml` and `.env`. In `satsgate-proxy` 0.21.0 the proxy does not read `.env` by itself, so load it first.
+
+macOS and Linux:
 
 ```bash
-uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
+set -a; . ./.env; set +a
+python -m satsgate_proxy --config satsgate-proxy.yaml
 ```
+
+Windows PowerShell:
+
+```powershell
+Get-Content .env | ForEach-Object { if ($_ -match '^(SATSGATE_[A-Z0-9_]+)=(.*)$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] } }
+python -m satsgate_proxy --config satsgate-proxy.yaml
+```
+
+`python -m satsgate_proxy` works the same on Windows, macOS and Linux and needs nothing on your `PATH`. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows).
 
 With Docker:
 
@@ -82,11 +100,21 @@ Satsgate never custodies, receives, forwards, or refunds buyer funds. The USDC m
 
 ## Run it
 
-**Fastest path.** In your project folder run `uvx satsgate init`. It opens a free account, asks for your Lightning Address, creates the restricted `sgr_` key and the origin secret, writes `satsgate-proxy.yaml` and `.env`, and checks that an unpaid request gets a 402. Nothing is paid. Then start the proxy:
+**Fastest path.** In your project folder run `uvx satsgate init` (Option 1, `uv`) or `pip install satsgate` and then `python -m satsgate init` (Option 2, `pip`). It opens a free account, asks for your Lightning Address, creates the restricted `sgr_` key and the origin secret, writes `satsgate-proxy.yaml` and `.env`, and checks that an unpaid request gets a 402. Nothing is paid. Then start the proxy, from the same folder.
+
+Option 1 (`uv`):
 
 ```bash
 uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
 ```
+
+Option 2 (`pip`): load `.env` first, as shown in [Install](#install), then:
+
+```bash
+python -m satsgate_proxy --config satsgate-proxy.yaml
+```
+
+In `satsgate` 0.12.0, some commands that `init` prints at the end may still start with `uvx` or with plain `satsgate`, whichever way you started it. If you chose Option 2, run them as `python -m satsgate ...` and `python -m satsgate_proxy ...`.
 
 **Manual path**, only if you already have an account key (`sg_...`) and want to do each step yourself:
 
@@ -101,19 +129,31 @@ uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
      -d '{"label":"shop-proxy","resource_prefix":"route:"}'
    ```
 
-2. Generate one origin secret and give it to both the proxy and the origin. `openssl rand -hex 32` is a good value. Shorter than 16 characters refuses to start. Shorter than 32 logs a warning.
+2. Generate one origin secret and give it to both the proxy and the origin. `openssl rand -hex 32` is a good value, and so is `python -c "import secrets; print(secrets.token_hex(32))"` (it also works on Windows). Shorter than 16 characters refuses to start. Shorter than 32 logs a warning.
 
-3. Run `satsgate init` to write `satsgate-proxy.yaml`. Set `upstream.base_url` to the origin (no path, no userinfo). Put the `sgr_` key and the origin secret in the environment, not in the file. Upstream credentials, if you inject any, are also environment variables and are never logged.
+3. Run `satsgate init` (as `uvx satsgate init` or `python -m satsgate init`) to write `satsgate-proxy.yaml`. Set `upstream.base_url` to the origin (no path, no userinfo). Put the `sgr_` key and the origin secret in the environment, not in the file. Upstream credentials, if you inject any, are also environment variables and are never logged.
 
 4. Add the proxy signature check from `snippets/` (FastAPI, Express, or nginx). Reject a missing or bad `X-Satsgate-Signature`. A client who can reach the origin directly must not skip the paywall. Stock Caddy does not verify HMAC; `snippets/Caddyfile` only shows a network gate in front of that check.
 
 5. Start the proxy and do not publish the origin port.
 
+   Set the two variables in the shell that starts the proxy. This path does not use a `.env` file.
+
+   macOS and Linux:
+
    ```bash
    export SATSGATE_API_KEY='sgr_...'
    export SATSGATE_ORIGIN_SECRET="$(openssl rand -hex 32)"
-   uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
    ```
+
+   Windows PowerShell:
+
+   ```powershell
+   $env:SATSGATE_API_KEY = 'sgr_...'
+   $env:SATSGATE_ORIGIN_SECRET = python -c "import secrets; print(secrets.token_hex(32))"
+   ```
+
+   Then start it. Option 1 (`uv`): `uvx satsgate-proxy --config satsgate-proxy.yaml`. Option 2 (`pip`): `python -m satsgate_proxy --config satsgate-proxy.yaml`. Give the same `SATSGATE_ORIGIN_SECRET` value to your origin (print it with `echo "$SATSGATE_ORIGIN_SECRET"`, or `$env:SATSGATE_ORIGIN_SECRET` in PowerShell).
 
    Buyers use the proxy's published port. `GET /healthz` is the proxy (`{"ok":true,"component":"satsgate-proxy","version":"0.21.0"}`). It is not forwarded.
 

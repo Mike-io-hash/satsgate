@@ -4,9 +4,15 @@ Charge AI agents in Lightning and USDC on the same 402. Payments go straight to 
 
 Python client for **Satsgate** model B. A vendor opens an account, holds a prepaid balance in millisatoshis, and charges a live unlock from that balance. The balance is not money and is not redeemable for sats, USDC, or fiat. Works with core 0.20.3 or later.
 
+Option 1 (`uv`), in a `uv` project: `uv add satsgate-sdk`. Without a project: `uv pip install satsgate-sdk`.
+
+Option 2 (`pip`):
+
 ```bash
 pip install satsgate-sdk
 ```
+
+To set up an account and a prices file for your own code, run `init` in your project folder (`uvx satsgate init --mode sdk` with Option 1, or `pip install satsgate` and then `python -m satsgate init --mode sdk` with Option 2). The CLI guide is in [cli/README.md](https://github.com/Mike-io-hash/satsgate/blob/main/cli/README.md).
 
 ## USDC payments: Base network only
 

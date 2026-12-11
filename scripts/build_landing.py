@@ -2,8 +2,9 @@
 """Build the public landing page. Numbers come from the pricing document.
 
 Writes web/landing/dist/index.html (no referral code) and ref.html (the code
-is filled by Caddy from the ref query). --check exits non-zero when dist is
-missing or stale. It does not write.
+is filled by Caddy from the ref query). It also copies llms.txt and AGENTS.md
+from the repository root, so Caddy serves them at /llms.txt and /AGENTS.md.
+--check exits non-zero when dist is missing or stale. It does not write.
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "web" / "landing" / "template.html"
 DEST = ROOT / "web" / "landing" / "dist"
+# Served as plain text at https://satsgate.org/<name>. Copied byte for byte.
+DOC_FILES = ("llms.txt", "AGENTS.md")
 _MARKER = "{{"
 
 
@@ -83,6 +86,7 @@ def render(plans: dict, *, code: str | None) -> str:
     if code is None:
         box = ""
         command = "uvx satsgate init"
+        command_pip = "python -m satsgate init"
         terms = "/terms"
     else:
         reward_max, window_days = _reward_numbers()
@@ -94,6 +98,7 @@ def render(plans: dict, *, code: str | None) -> str:
             'Referral credit is not money. <a href="/terms#referral-program">Terms</a></p></div>'
         )
         command = "uvx satsgate init --ref " + code
+        command_pip = "python -m satsgate init --ref " + code
         terms = "/terms#referral-program"
     page = (
         text.replace("{{QUOTA}}", str(quota))
@@ -102,6 +107,7 @@ def render(plans: dict, *, code: str | None) -> str:
         .replace("{{TOPUP_MIN_USDC}}", _usdc_words(int(plans["topup_min_usd_atomic"])))
         .replace("{{REF_BOX}}", box)
         .replace("{{COMMAND}}", command)
+        .replace("{{COMMAND_PIP}}", command_pip)
         .replace("{{TERMS_HREF}}", terms)
     )
     if code is None and _MARKER in page:
@@ -113,11 +119,17 @@ def render(plans: dict, *, code: str | None) -> str:
     return page if page.endswith("\n") else page + "\n"
 
 
+def doc_files() -> dict[str, str]:
+    """The agent files, read from the repository root."""
+    return {name: (ROOT / name).read_text(encoding="utf-8") for name in DOC_FILES}
+
+
 def build_files(plans: dict | None = None) -> dict[str, str]:
     document = _plans() if plans is None else plans
     return {
         "index.html": render(document, code=None),
         "ref.html": render(document, code='{{html (.Req.URL.Query.Get "ref")}}'),
+        **doc_files(),
     }
 
 
