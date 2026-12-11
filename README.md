@@ -129,6 +129,7 @@ app = protect(mcp.streamable_http_app())
 
 ## How it works
 
+![Animated diagram: a buyer requests a paid URL and gets a 402 with the price. The buyer pays the seller's wallet directly, in Lightning or USDC on Base, and retries with proof of payment. The request is then served. After the free quota, a fee comes from the seller's prepaid balance. No KYC and non-custodial.](docs/diagrams/global.svg)
 ```
 buyer
   |  402  (L402, and x402 when USDC is on)
@@ -234,7 +235,7 @@ Report a security issue as described in [SECURITY.md](SECURITY.md).
 
 ## Documentation
 
-- [docs/api.md](docs/api.md) and [docs/referrals.md](docs/referrals.md)
+- [docs/api.md](docs/api.md), [docs/referrals.md](docs/referrals.md) and the [flow diagrams as text](docs/diagrams/README.md)
 - [docs/self-hosting.md](docs/self-hosting.md). The `docs/deploy-*.md` files are release notes for operators. Sellers do not need them.
 - [docs/x402-design.md](docs/x402-design.md)
 - [CUSTOMER_QUICKSTART.md](CUSTOMER_QUICKSTART.md)
@@ -256,4 +257,3 @@ Support: [SUPPORT.md](SUPPORT.md). Development setup: [CONTRIBUTING.md](CONTRIBU
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
-

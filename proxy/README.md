@@ -4,6 +4,38 @@ Charge AI agents in Lightning and USDC on the same 402. Payments go straight to 
 
 A reverse proxy a merchant runs beside an existing HTTP API. The buyer hits the proxy. The proxy sells the request through [Satsgate](https://api.satsgate.org) and forwards only a paid request to the origin. The merchant does not write paywall code.
 
+![Animated diagram of satsgate-proxy: requests reach the proxy first. A priced route without payment gets a 402. The buyer pays the seller's wallet directly and retries with proof of payment. The proxy forwards the request with a signature header for your origin. When the origin answers 2xx, the unlock fee is debited from the seller's prepaid balance, and only then. If the origin fails, the fee is not debited.](https://raw.githubusercontent.com/Mike-io-hash/satsgate/main/docs/diagrams/proxy.svg)
+
+<details>
+<summary>Text version of the proxy diagram</summary>
+
+```mermaid
+sequenceDiagram
+    participant B as Buyer
+    participant P as Satsgate proxy
+    participant W as Seller's wallet
+    participant A as Seller's API
+    participant L as Satsgate balance
+    B->>P: 1. Requests reach the proxy first
+    P-->>B: 2. Priced route, no payment: 402
+    B->>W: 3. Buyer pays the seller's wallet
+    B->>P: 4. Retry with proof of payment
+    P->>A: 5. Proxy forwards, signed for your origin
+    alt Origin answers 2xx
+        A-->>P: 6. Origin answers 2xx
+        P-->>B: Paid response
+        P->>L: 7. Fee debited only after 2xx
+    else Origin fails
+        A-->>P: Origin error
+        P-->>B: Error passed through
+        Note over P,L: 8. Origin error: fee not debited
+    end
+```
+
+Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists.
+
+</details>
+
 The proxy is version **0.21.0**. It works with core 0.20.3 or later and with gate 0.15.2 or later. Default `mode: paywall` talks to the Satsgate core paywall (challenge, verify, status, charge, and x402 verify/settle). `mode: receipt` does not call core and does not use an API key. It checks `Satsgate-Receipt` with the site secret and forwards a successful check to the origin. The proxy does not sell prepaid balance and does not call the facilitator. Top up on the core with `POST /v1/topup/lightning` or `POST /v1/topup/usdc`. On api.satsgate.org a USDC top-up is Base mainnet USDC (a self-hosted core needs `SATSGATE_X402_CDP=1`; see [self-hosting](https://github.com/Mike-io-hash/satsgate/blob/main/docs/self-hosting.md)). The hosted gate is a separate program and only sells receipts. Buyer USDC on a proxied paywall route goes to the merchant's verified `payTo`. In receipt mode the buyer already paid the gate.
 
 ## Install

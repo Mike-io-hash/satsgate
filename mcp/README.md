@@ -4,6 +4,31 @@ Charge AI agents in Lightning and USDC on the same 402. Payments go straight to 
 
 A buyer-side MCP server. An agent (Claude Desktop, Cursor, or any stdio MCP client) can see the price of a Satsgate-paywalled URL, pay it, and read the response.
 
+![Animated diagram of satsgate-mcp on the buyer side: add satsgate-mcp to your agent client and set spending caps first. The discover tool reads the 402 price without paying. Then either a connected wallet pays the seller's wallet directly, or a person scans the invoice. The tool retries with proof of payment and the response comes back to the agent. A valid token is reused, so the same access is not paid twice.](https://raw.githubusercontent.com/Mike-io-hash/satsgate/main/docs/diagrams/mcp.svg)
+
+<details>
+<summary>Text version of the satsgate-mcp diagram</summary>
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant M as satsgate-mcp
+    participant S as Seller's paywall (Satsgate)
+    participant W as Seller's wallet
+    A->>M: 1. Add satsgate-mcp to your agent client
+    Note over M: 2. Set spending caps first
+    M->>S: 3. discover reads the 402 price
+    S-->>M: 402 with price
+    M->>W: 4. Pay: wallet, or a person scans
+    M->>S: 5. Retry with proof of payment
+    S-->>M: Paid response
+    M-->>A: 6. Response comes back to the agent
+    M->>S: Next call, stored token
+    Note over M,S: 7. Valid token reused, not paid twice
+```
+
+</details>
+
 This package is version **0.15.0**. It talks to whatever URL returned the 402. Works with core 0.20.3 or later and gate 0.15.2 or later. On a gate host (`SATSGATE_MCP_GATE_HOSTS`, default `gate.satsgate.org`) `pay_and_fetch` pays the gate, keeps the receipt, and repeats the request at `redeem_url` when that host is on the allowlist. The receipt is not logged. A stored receipt is returned by `challenge_status`. The body sent to a gate host is not forwarded. A 402 may offer Lightning, x402 (USDC on Base), or both. One 402 lists one USDC network. `list_sites` includes a public route priced only in USD, with `price_currency` and `price_usd_atomic`. This process cannot load a seller's prepaid service balance, and it does not hold a buyer private key. An account tops up on the core with `POST /v1/topup/lightning` or `POST /v1/topup/usdc`. On api.satsgate.org a USDC top-up is Base mainnet USDC (a self-hosted core needs `SATSGATE_X402_CDP=1`; see [self-hosting](https://github.com/Mike-io-hash/satsgate/blob/main/docs/self-hosting.md)). The USDC path is not an MCP tool.
 
 ## Install
