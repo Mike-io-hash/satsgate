@@ -62,7 +62,7 @@ The balance field is `balance_msat`. It does not expire. The 500 free unlocks re
 Endpoints:
 
 - `POST /v1/accounts` → open an account. The `sg_` key is returned once.
-- `GET /v1/plans` → model B (quota, 2 sats, 10% cap, US$0.001 floor, bonus tiers). Not a pack list.
+- `GET /v1/plans` → model B (quota, 2 sats, Lightning 10% cap, US$0.001 USDC floor, bonus tiers). Not a pack list.
 - `POST /v1/topup/lightning` with `{"sats": N}` → 402 invoice for exactly N sats (minimum 1,000).
 - `POST /v1/topup/usdc` with `{"usd": "1.00"}` → 402 USDC payment for a free amount (minimum US$1), when the treasury address is set.
 - `GET /v1/topup/status/{payment_hash}` with `Authorization: L402 <macaroon>` → poll until the invoice settles, then add the settled amount to `balance_msat`.
@@ -96,9 +96,9 @@ Reporting:
 
 ## What an unlock costs
 
-The first 500 successful live unlocks in a UTC month are free, shared by accounts that pay out to the same Lightning Address or the same verified EVM address. After that, the merchant pays a prepaid fee: 2 sats, capped at 10% of the item, with a US$0.001 floor on USDC items only. The fee is locked when the challenge is issued. The buyer still pays the item price to the merchant.
+The first 500 successful live unlocks in a UTC month are free, shared by accounts that pay out to the same Lightning Address or the same verified EVM address. After that, the merchant pays a prepaid fee: 2 sats. On Lightning, never more than 10% of the request's price; on USDC, at least US$0.001. The fee is locked when the challenge is issued. The buyer still pays the item price to the merchant.
 
-A 10-sat Lightning item is a 1-sat fee (10%). A 21-sat item is 2 sats. A USDC item uses the same cap plus the floor. One settled payment is one unlock, not one HTTP call. A cheap call can be a bundle or a time pass (`max_uses` or `access_seconds`).
+A 10-sat Lightning item is a 1-sat fee (10%). A 21-sat item is 2 sats. On USDC, the fee is the same base fee, but never less than the US$0.001 floor. One settled payment is one unlock, not one HTTP call. A cheap call can be a bundle or a time pass (`max_uses` or `access_seconds`).
 
 ## Paywall (for your customers)
 

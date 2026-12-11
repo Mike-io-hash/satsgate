@@ -31,7 +31,7 @@ Node.js and an NWC wallet are optional, for the demo scripts only. Treat an NWC 
 
 ## 1) Get an API key
 
-`POST /v1/accounts` with an empty body returns an `sg_` key once. The balance starts at 0. The first 500 live unlocks in a UTC month are free. After that the fee is 2 sats, capped at 10% of the item, with a US$0.001 floor on USDC items. The prepaid balance does not expire.
+`POST /v1/accounts` with an empty body returns an `sg_` key once. The balance starts at 0. The first 500 live unlocks in a UTC month are free. After that the fee is 2 sats. On Lightning, never more than 10% of the request's price; on USDC, at least US$0.001. The prepaid balance does not expire.
 
 To add balance, `POST /v1/topup/lightning` with `{"sats": 1000}` (minimum 1,000) or `POST /v1/topup/usdc` with `{"usd": "1.00"}` (minimum US$1).
 

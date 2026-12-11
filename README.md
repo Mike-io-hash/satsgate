@@ -159,8 +159,8 @@ The buyer pays the seller's wallet directly. The seller loads a prepaid service 
 
 - Test mode is free.
 - The first 500 paid unlocks per UTC month are free, shared by accounts that pay out to the same address.
-- After that, 2 sats per unlock, capped at 10% of the item price.
-- USDC items have a floor of US$0.001. That floor covers the facilitator's per-transaction cost only.
+- After that, 2 sats per unlock. On Lightning, never more than 10% of the request's price; on USDC, at least US$0.001.
+- The USDC floor covers the facilitator's per-transaction cost only.
 - Top up from 1,000 sats or US$1.
 - Loading the balance adds 10% from 100,000 sats, and 20% from 1,000,000 sats.
 - If the free quota and the balance are both empty, buyers get `502 paywall_unavailable`.

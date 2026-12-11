@@ -729,7 +729,9 @@ def test_build_then_check_and_a_changed_byte_is_stale(tmp_path: Path) -> None:
 def test_changelog_and_runbook_record_the_landing() -> None:
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     before, after_heading = changelog.split("## [Landing] - 2026-12-10\n", 1)
-    assert before.rfind("## [") == before.rfind("## [Package release] - 2026-12-10")
+    assert before.rfind("## [") == before.rfind("## [Docs] - 2026-12-10")
+    above_docs = before.split("## [Docs] - 2026-12-10\n", 1)[0]
+    assert above_docs.rfind("## [") == above_docs.rfind("## [Package release] - 2026-12-10")
     body, after = after_heading.split("## [0.21.1] - 2026-12-10\n", 1)
     assert "### Changed" in body
     assert _LANDING_BULLET in body
