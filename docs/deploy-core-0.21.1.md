@@ -20,11 +20,13 @@ This note is for a later deploy. It is not an authorization to deploy. Do not ru
     docker compose run --rm --no-deps --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo satsgate python scripts/build_landing.py --check
     ```
 
-    Recreate Caddy only if the landing output changed.
+    This release changes the landing page (new sections, cards and Pricing lines). First keep a copy of the current web/landing/dist next to the step 1 backups. Caddy reads the files on each request and build_landing.py rewrites them in place, so Caddy needs no restart; recreate it only if the checks below still show the old page.
 4. **Core.** Rebuild and replace the core only. The env is unchanged; no new variable.
 5. **Checks, no payment.**
     - `/health` reports `0.21.1`.
     - `GET /v1/client/referral` of the test account has `referred_counts` and `referrer_rewarded_msat`.
     - The sweep log is silent when idle.
     - The 402 of the usual test site still carries `powered_by`.
-6. **Rollback.** Retag `pre-0.21.1` and recreate the core. The new column and index are ignored by 0.21.0. `SATSGATE_REFERRALS=0` remains the fast switch.
+    - `GET https://satsgate.org/` returns 200 with the unchanged Content-Security-Policy and `Cache-Control: no-store`; the body contains "Why Satsgate exists", is under 15,000 bytes and has no script.
+    - `GET https://satsgate.org/?ref=<the test account's code>` shows the code in two install commands, and `?ref=nope` serves the generic page.
+6. **Rollback.** Retag `pre-0.21.1` and recreate the core. The new column and index are ignored by 0.21.0. `SATSGATE_REFERRALS=0` remains the fast switch. Restore the saved web/landing/dist copy; no restart is needed.
