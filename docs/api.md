@@ -66,6 +66,7 @@ Endpoints:
 - `POST /v1/topup/lightning` with `{"sats": N}` → 402 invoice for exactly N sats (minimum 1,000).
 - `POST /v1/topup/usdc` with `{"usd": "1.00"}` → 402 USDC payment for a free amount (minimum US$1), when the treasury address is set.
 - `GET /v1/topup/status/{payment_hash}` with `Authorization: L402 <macaroon>` → poll until the invoice settles, then add the settled amount to `balance_msat`.
+- The CLI does these calls for you: `satsgate topup` (see [`cli/README.md`](../cli/README.md#top-up)). It saves the unpaid invoice in `.satsgate/topup.json` and prints one JSON object with `--json`.
 - `GET /v1/balance` with `X-Api-Key: ...` → `balance_msat`, `balance_sats`, and the unlock estimate. An `sgr_` key can read this.
 - `GET /v1/client` with `X-Api-Key: ...` → client info (Lightning payee, and `payee_evm_address` / `payee_evm_verified` when set)
 - `POST /v1/client/terms` with `X-Api-Key: ...` and `{"accept_terms": "<terms_version>"}` → accept the current terms for the account (see Terms acceptance below)

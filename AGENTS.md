@@ -29,7 +29,7 @@ uvx satsgate init --json --lightning-address merchant@pay.example --accept-terms
 
 - `satsgate try` shows a Lightning invoice for a real payment (10 sats by default) to the owner's own Lightning Address. The owner pays it from their wallet and sees the demo request unlock. Ask the owner before running it.
 - Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists. The first 500 paid unlocks per UTC month are free.
-- To add prepaid balance, call `POST /v1/topup/lightning` (minimum 1,000 sats) or `POST /v1/topup/usdc` (minimum US$1) with the account key. See [CUSTOMER_QUICKSTART.md](CUSTOMER_QUICKSTART.md).
+- To add prepaid balance, run `satsgate topup --sats 1000 --json` (Lightning, minimum 1,000 sats), then `satsgate topup --check --json` until `status` is `paid`. For USDC (minimum US$1), an agent that signs x402 payments runs `satsgate topup --usd 1.00 --json`, signs the offer within about 60 seconds, and runs the printed `next_command` with `--payment-signature-file`. The API calls `POST /v1/topup/lightning` and `POST /v1/topup/usdc` do the same with the account key. See [CUSTOMER_QUICKSTART.md](CUSTOMER_QUICKSTART.md).
 
 ## Buyer agents
 

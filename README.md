@@ -162,7 +162,7 @@ The buyer pays the seller's wallet directly. The seller loads a prepaid service 
 - The first 500 paid unlocks per UTC month are free, shared by accounts that pay out to the same address.
 - After that, the fee applies. Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists.
 - The USDC floor covers the facilitator's per-transaction cost only.
-- Top up from 1,000 sats or US$1: call `POST /v1/topup/lightning` with `{"sats": 1000}` or `POST /v1/topup/usdc` with `{"usd": "1.00"}`, with your account key in `X-Api-Key`. Steps: [CUSTOMER_QUICKSTART.md](CUSTOMER_QUICKSTART.md#top-up). `satsgate status` shows your balance.
+- Top up from 1,000 sats or US$1: run `satsgate topup` (a QR for a person, `--json` for an agent; USDC with `--usd` for agents that sign x402 payments). The API is the alternative: `POST /v1/topup/lightning` with `{"sats": 1000}` or `POST /v1/topup/usdc` with `{"usd": "1.00"}`, with your account key in `X-Api-Key`. Steps: [CUSTOMER_QUICKSTART.md](CUSTOMER_QUICKSTART.md#top-up). `satsgate status` shows your balance and warns when it is low.
 - Loading the balance adds 10% from 100,000 sats, and 20% from 1,000,000 sats.
 - If the free quota and the balance are both empty, buyers get `502 paywall_unavailable`.
 ## USDC payments: Base network only
@@ -208,7 +208,7 @@ Paying also needs `SATSGATE_MCP_NWC_URI` or the USD caps in that env block. Wall
 
 | Package | Where |
 | --- | --- |
-| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.11.0 |
+| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.12.0 |
 | `satsgate-sdk` | [PyPI](https://pypi.org/project/satsgate-sdk/) 0.11.1 |
 | `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.21.0 and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
 | `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) 0.15.0 |

@@ -42,7 +42,9 @@ Save the returned `api_key` (it is shown once).
 
 ### Top up
 
-To add balance, `POST /v1/topup/lightning` with `{"sats": 1000}` (minimum 1,000) or `POST /v1/topup/usdc` with `{"usd": "1.00"}` (minimum US$1), with your account key in `X-Api-Key`.
+From the folder where you ran `satsgate init` or `satsgate try`, run `satsgate topup`. It finds the account in `.satsgate/account.env`, asks how much (minimum 1,000 sats), shows a QR and an invoice, and waits until the payment is confirmed. An unpaid invoice is saved, so running it again resumes the same invoice. Agents run `satsgate topup --sats 1000 --json` and then `satsgate topup --check --json`. For USDC, `satsgate topup --usd 1.00 --json` returns an offer that an agent or wallet that signs x402 payments must sign within about 60 seconds; then run `satsgate topup --usd 1.00 --payment-signature-file signed-payment.txt --json`. `satsgate status` warns when the balance is low.
+
+The API calls are the alternative: `POST /v1/topup/lightning` with `{"sats": 1000}` (minimum 1,000) or `POST /v1/topup/usdc` with `{"usd": "1.00"}` (minimum US$1), with your account key in `X-Api-Key`.
 
 If the hosted payee's provider advertises LUD-21 `verify` (Alby does), you can skip NWC: pay the 402 invoice from any wallet, then poll `GET /v1/topup/status/{payment_hash}` with `Authorization: L402 <macaroon>` until `settled` is true. The Python SDK method is `poll_topup`. Wallet of Satoshi still needs the preimage. The invoice is payable until its own expiry (often about a day). The macaroon stays valid through that time plus a short grace, not only for 10 minutes.
 

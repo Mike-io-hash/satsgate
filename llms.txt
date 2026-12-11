@@ -11,7 +11,7 @@ Agents setting up for an owner: use `satsgate init --json --lightning-address <o
 ## Start here
 
 - [README](https://github.com/Mike-io-hash/satsgate/blob/main/README.md): what Satsgate is, quickstart, pricing, the four ways to integrate.
-- [CLI guide](https://github.com/Mike-io-hash/satsgate/blob/main/cli/README.md): `satsgate init`, `try`, `price`, `status`, `referral`; human and agent modes; files written; exit codes.
+- [CLI guide](https://github.com/Mike-io-hash/satsgate/blob/main/cli/README.md): `satsgate init`, `try`, `price`, `status`, `topup`, `referral`; human and agent modes; files written; exit codes.
 - [Customer quickstart](https://github.com/Mike-io-hash/satsgate/blob/main/CUSTOMER_QUICKSTART.md): account, top-up and first paywall calls over the API.
 
 ## Seller integration
