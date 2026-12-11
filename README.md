@@ -6,17 +6,24 @@
 
 Satsgate is a paywall for an HTTP API or a remote MCP server. The buyer pays the seller's wallet directly, in Lightning or in USDC on Base, on the same 402. Satsgate keeps a prepaid service balance for the seller and debits a fee after the free quota.
 
-Fastest path: `satsgate init`
+Fastest path: run `init` in your project folder. Pick one option and stay with it.
+
+Option 1 (`uv`):
 
 ```bash
 uvx satsgate init
 ```
 
-Once you have a Lightning Address, `satsgate try` shows a real payment unlock a request in about five minutes, before you configure your own paywall. It pays a demo paywall in the same process, to your own address:
+Option 2 (`pip`):
 
 ```bash
-uvx satsgate try
+pip install satsgate
+python -m satsgate init
 ```
+
+`python -m satsgate ...` works the same on Windows, macOS and Linux and needs nothing on your `PATH`. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows). In the rest of this file, `satsgate ...` stands for `uvx satsgate ...` (Option 1) or `python -m satsgate ...` (Option 2): use the one you started with.
+
+Once you have a Lightning Address, `satsgate try` shows a real payment unlock a request in about five minutes, before you configure your own paywall. It needs no API of your own. It pays a demo paywall in the same process, to your own address. Option 1 (`uv`): `uvx satsgate try`. Option 2 (`pip`): `python -m satsgate try`.
 
 No Lightning Address yet? `satsgate try` and `satsgate init` list providers that advertised LUD-21 verify on a given date. The live check on your own address is what counts.
 
@@ -36,26 +43,19 @@ No Lightning Address yet? `satsgate try` and `satsgate init` list providers that
 
 ## Quickstart
 
-Published packages only. `pip install satsgate` is an alternative to `uvx`, not a second step.
-
-```bash
-uvx satsgate init
-```
-
-```bash
-pip install satsgate
-satsgate init
-```
+Published packages only. Option 2 (`pip`) is an alternative to Option 1 (`uv`), not a second step. Run `init` in your project folder, with Option 1 (`uv`) or Option 2 (`pip`) as shown at the top.
 
 `init` reads the route list your API publishes (`/openapi.json` and the other usual places) or the `tools/list` of your MCP server, and shows one price table: every path or tool costs 10 sats, and `/health`, `/docs`, `/openapi.json`, `/robots.txt`, and `/favicon.ico` are free. Type `/weather 15` or `/stats free` to change a row, and press Enter to confirm. Nothing in your code changes. Without a published list, the table starts with every path at 10 sats. An agent passes `--json` and `--lightning-address merchant@pay.example`, and sets prices with `--price /weather=15` or `--price /stats=free` (repeatable). For a remote MCP server, add `--kind mcp`; `--price deep_search=25` prices one tool and `--price ping=free` makes one free. `--paid-tool NAME=SATS` still works.
 
 `satsgate status` shows the account, the Lightning Address check, the free unlocks left, and whether the local proxy answers. Terms: `init` asks once after the account is created, and once more before the first charge or site if you said no; use `--accept-terms` in scripts and agents. `satsgate status --accept-terms` also works.
 
-Start the proxy:
+Start the proxy, run from the same folder.
 
-```bash
-uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
-```
+Option 1 (`uv`): `uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml`.
+
+Option 2 (`pip`): in `satsgate` 0.12.0 the proxy does not read `.env` by itself, so load it first. On macOS and Linux, run `set -a; . ./.env; set +a`, then `python -m satsgate_proxy --config satsgate-proxy.yaml`. On Windows PowerShell, load `.env` with the command in [cli/README.md](cli/README.md#start) or [proxy/README.md](proxy/README.md#install), then run `python -m satsgate_proxy --config satsgate-proxy.yaml`.
+
+In 0.12.0, the commands that `init` prints at the end may still start with `uvx` or with plain `satsgate`, whichever way you started it. If you chose Option 2, run them as `python -m satsgate ...` and `python -m satsgate_proxy ...`.
 
 Docker, after `init` writes the compose file:
 
@@ -95,7 +95,7 @@ routes:
 
 ## Charge from inside a Python app
 
-A FastAPI or Starlette app can charge without the proxy. Install the framework next to Satsgate (`pip install satsgate fastapi`), then add one decorator per priced route and one line per app.
+A FastAPI or Starlette app can charge without the proxy. Install the framework next to Satsgate (`pip install satsgate fastapi`, or `uv add satsgate fastapi` in a `uv` project), then add one decorator per priced route and one line per app.
 
 ```python
 from fastapi import FastAPI
@@ -125,7 +125,7 @@ def deep_search(q: str) -> str:
 app = protect(mcp.streamable_http_app())
 ```
 
-`protect` reads `SATSGATE_API_KEY`, the restricted key that `satsgate init` writes to `.env`, from the environment or from `./.env`, and stops the app at startup when it is missing, with an `ERROR` line that says what to do: start it from that folder with `uvicorn app:app`. To price every route from one file instead, run `satsgate init --mode protect` and use `protect(app, prices="satsgate-prices.json")`. Put `@paid` or `@paid_tool` directly above the function. Buyers get the same 402 as from the proxy, and a payment is charged only after the route returns 2xx or the tool succeeds. Routes and tools without a decorator are not touched. To offer USDC too: `protect(app, usdc="test", public_url="https://api.example.com")`. See [proxy/README.md](proxy/README.md#charge-from-inside-a-python-app).
+`protect` reads `SATSGATE_API_KEY`, the restricted key that `satsgate init` writes to `.env`, from the environment or from `./.env`, and stops the app at startup when it is missing, with an `ERROR` line that says what to do: start it from that folder with `uvicorn app:app` (or `python -m uvicorn app:app`). To price every route from one file instead, run `satsgate init --mode protect` and use `protect(app, prices="satsgate-prices.json")`. Put `@paid` or `@paid_tool` directly above the function. Buyers get the same 402 as from the proxy, and a payment is charged only after the route returns 2xx or the tool succeeds. Routes and tools without a decorator are not touched. To offer USDC too: `protect(app, usdc="test", public_url="https://api.example.com")`. See [proxy/README.md](proxy/README.md#charge-from-inside-a-python-app).
 
 ## How it works
 
@@ -178,11 +178,7 @@ USDC payments use Base only. Ethereum mainnet, Polygon, Solana, Arbitrum, and an
 
 ## Buyer side: `satsgate-mcp`
 
-```bash
-pip install satsgate-mcp
-```
-
-or `pip install "satsgate[mcp]"`.
+Option 1 (`uv`): no install; your agent client starts it with `uvx satsgate-mcp`. Option 2 (`pip`): `pip install satsgate-mcp`, or `pip install "satsgate[mcp]"`.
 
 ```json
 {
@@ -197,6 +193,8 @@ or `pip install "satsgate[mcp]"`.
   }
 }
 ```
+
+That form needs the `satsgate-mcp` command on your `PATH`. Without `PATH` setup (for example `pip` on Windows), use `"command": "python", "args": ["-m", "satsgate_mcp"]` (`py` on Windows if `python` is not found). With `uv`, use `"command": "uvx", "args": ["satsgate-mcp"]`. The `env` block is the same. The full configs are in [mcp/README.md](mcp/README.md#install).
 
 Paying also needs `SATSGATE_MCP_NWC_URI` or the USD caps in that env block. Wallet setup is in [mcp/README.md](mcp/README.md).
 

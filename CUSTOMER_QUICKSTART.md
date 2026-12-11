@@ -2,11 +2,22 @@
 
 ## Fastest path: `satsgate init`
 
+Run it in your project folder. Pick one option and stay with it.
+
+Option 1 (`uv`):
+
 ```bash
 uvx satsgate init
 ```
 
-or `pip install satsgate`, then `satsgate init`.
+Option 2 (`pip`):
+
+```bash
+pip install satsgate
+python -m satsgate init
+```
+
+`python -m satsgate ...` works the same on Windows, macOS and Linux and needs nothing on your `PATH`. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows). Below, `satsgate ...` stands for `uvx satsgate ...` (Option 1) or `python -m satsgate ...` (Option 2): use the one you started with.
 
 This is the path to integrate **Satsgate** as a *customer* (agent operator).
 
@@ -39,6 +50,15 @@ curl -fsS -X POST "$SATSGATE_BASE_URL/v1/accounts" -H 'content-type: application
 ```
 
 Save the returned `api_key` (it is shown once).
+
+Windows PowerShell. The `curl` examples in this file are for macOS and Linux (bash): in Windows PowerShell, `curl` is an alias of `Invoke-WebRequest` and the `\` line breaks do not work. Use `Invoke-RestMethod`:
+
+```powershell
+$env:SATSGATE_BASE_URL = "https://api.satsgate.org"
+Invoke-RestMethod -Method Post -Uri "$env:SATSGATE_BASE_URL/v1/accounts" -ContentType "application/json" -Body "{}"
+```
+
+For a call with your key, add `-Headers @{ "X-Api-Key" = "sg_...YOUR_ACCOUNT_KEY..." }`, and for a JSON body, `-ContentType "application/json" -Body '{"label":"shop-proxy"}'`.
 
 ### Top up
 
@@ -202,13 +222,26 @@ SATSGATE_TEST_PAYER_NWC='nostr+walletconnect://...' \
 node client_paywall_credit_demo.mjs demo/test 1
 ```
 
+Windows PowerShell:
+
+```powershell
+$env:SATSGATE_BASE_URL = 'https://api.satsgate.org'
+$env:SATSGATE_CLIENT_API_KEY = 'sg_...YOUR_API_KEY...'
+$env:SATSGATE_TEST_PAYER_NWC = 'nostr+walletconnect://...'
+node client_paywall_credit_demo.mjs demo/test 1
+```
+
 Expected:
 - your payee receives **1 sat**
 - your free unlocks left go down by 1 (or, after the 500 free unlocks, your prepaid service balance goes down by the unlock fee)
 
 ## 4) Integrate into your backend (Python)
 
-Install the published SDK:
+Install the published SDK (a `pip` install and a `uv` install are both fine; use the one you started with):
+
+Option 1 (`uv`), in a `uv` project: `uv add satsgate-sdk`. Without a project: `uv pip install satsgate-sdk`.
+
+Option 2 (`pip`):
 
 ```bash
 pip install satsgate-sdk
