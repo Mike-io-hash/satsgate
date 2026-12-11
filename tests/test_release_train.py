@@ -66,9 +66,11 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
     assert heading == "## [Package release] - 2026-12-10"
-    new_packages, after = after.split("## [0.21.1] - 2026-12-10\n", 1)
+    new_packages, after = after.split("## [Landing] - 2026-12-10\n", 1)
     assert "`satsgate-proxy` 0.21.0" in new_packages and "`satsgate` 0.11.0" in new_packages
     assert "## [" not in new_packages
+    landing, after = after.split("## [0.21.1] - 2026-12-10\n", 1)
+    assert "Why Satsgate exists" in landing and "## [" not in landing
     new_core, after = after.split("## [0.21.0] - 2026-12-10\n", 1)
     assert "referred_counts" in new_core and "## [" not in new_core
     core, after = after.split("## [Terms] - 2026-12-10\n", 1)

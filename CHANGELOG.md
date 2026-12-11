@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Upgrade with `pip install -U satsgate-proxy satsgate`, or pull `ghcr.io/mike-io-hash/satsgate-proxy:0.21.0`.
 
+## [Landing] - 2026-12-10
+
+### Changed
+- Landing page: a "Why Satsgate exists" section, a card layout with a dark mode, and a plain-text "In short" block. The Pricing text now lists the top-up minimums, the Lightning cap and the USDC floor, all taken from the plan values.
+
 ## [0.21.1] - 2026-12-10
 
 ### Added
