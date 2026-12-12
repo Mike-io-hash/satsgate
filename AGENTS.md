@@ -21,8 +21,6 @@ python -m satsgate init --json --lightning-address merchant@pay.example --accept
 
 In the rest of this file, `satsgate ...` stands for `uvx satsgate ...` (Option 1) or `python -m satsgate ...` (Option 2). Use the one you started with. The plain `satsgate ...` form works only when the `satsgate` command is on your `PATH`. `python -m satsgate ...` works the same on Windows, macOS and Linux. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows).
 
-Until the next release, some commands that `init` prints at the end start with `uvx` or with plain `satsgate`, whichever way you started it. If you chose Option 2, run them as `python -m satsgate ...` (and `python -m satsgate_proxy ...` for the proxy).
-
 - Default mode is `proxy`: a separate process in front of the API, no code changes. Other modes: `--mode protect` (inside a FastAPI, Starlette or MCP Python app), `--mode sdk` (your own code), `--mode gate --public-url https://api.example.com` (buyers pay at the hosted gate and get a receipt; HTTP APIs only).
 - For a remote MCP server sold through the proxy or `protect`, add `--kind mcp`.
 - Prices: `--price /weather=15`, `--price /stats=free`. Without them, every path or tool costs 10 sats, and `/health`, `/docs`, `/openapi.json`, `/robots.txt` and `/favicon.ico` are free.
