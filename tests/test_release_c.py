@@ -170,7 +170,7 @@ def test_t_c_1_6_installed_script_and_module_print_the_version(tmp_path: Path) -
     assert module.returncode == 0, module.stderr
     assert command.returncode == 0, command.stderr
     assert module.stdout == command.stdout
-    assert module.stdout.startswith("satsgate 0.12.0\n")
+    assert module.stdout.startswith("satsgate 0.13.0\n")
     assert "satsgate-sdk 0.11.2\n" in module.stdout
     assert "satsgate-proxy 0.21.1\n" in module.stdout
 
