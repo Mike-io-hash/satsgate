@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import sqlite3
 import time
 from dataclasses import dataclass, field
@@ -66,7 +67,7 @@ def check_slug(slug: str) -> str:
     if not _SLUG.fullmatch(text):
         raise GateError(
             "invalid_site",
-            f"{slug or 'The site name'} cannot be a site name. Use 3 to 40 lowercase letters, digits or dashes, "
+            f"{(slug or '').strip() or 'That'} cannot be a site name. Use 3 to 40 lowercase letters, digits or dashes, "
             "starting and ending with a letter or digit. Example: --site my-api.",
             exit_code=2,
             status="usage",
@@ -81,7 +82,7 @@ def check_origin(url: str) -> str:
     if parts.scheme != "https" or not parts.hostname or parts.query or parts.fragment or parts.username or parts.password:
         raise GateError(
             "invalid_origin",
-            f"{url or 'The public URL'} must be the https address where buyers reach your API, with no query. "
+            f"{(url or '').strip() or 'The public URL'} must be the https address where buyers reach your API, with no query. "
             "Example: --public-url https://api.example.com.",
             exit_code=2,
             status="usage",
@@ -505,7 +506,8 @@ def gate_receipts(app: Any, routes: str = GATE_FILE, *, store: Any = None, secre
     """Wrap an ASGI app: the paths sold on the hosted gate need a Satsgate-Receipt, everything else passes.
 
     Reads the site and its paths from satsgate-gate.json (again when the file changes, so a satsgate price that adds
-    a route needs no restart), and the secret from SATSGATE_ORIGIN_SECRET. Answers the origin check.
+    a route needs no restart), and the secret from SATSGATE_ORIGIN_SECRET (the environment, else ./.env). Answers the
+    origin check.
     """
     from satsgate_sdk.receipts import SatsgateReceiptMiddleware
 
@@ -515,10 +517,18 @@ def gate_receipts(app: Any, routes: str = GATE_FILE, *, store: Any = None, secre
     else:
         try:
             key = files.secret_from_mapping(dict(os.environ))
+            if not key:
+                # Not in the environment: ./.env of the folder the server starts from (local runs). The environment wins.
+                dotenv = Path(".env")
+                if dotenv.is_file() and not dotenv.is_symlink():
+                    key = files.secret_from_mapping(files.parse_env(files.read_text(dotenv)))
         except files.FileRefusal as exc:
             raise RuntimeError(f"{exc} error={exc.code}") from exc
     if not key:
-        raise RuntimeError(f"{files.ORIGIN_SECRET} is not set. Give your server the value from .env (satsgate init --mode gate wrote it).")
+        raise RuntimeError(
+            f"{files.ORIGIN_SECRET} is not set, and ./.env does not have it. Start your server from the folder where "
+            "satsgate init --mode gate wrote .env, or give it the value from .env in its environment."
+        )
     state: dict[str, Any] = {"mtime": None, "paths": [], "guard": None, "checked": 0.0}
     receipts_store = store if store is not None else _receipt_store()
 
@@ -610,7 +620,7 @@ def _table_plan(run: Any, options: Any, console: Any, transport: Any, current: d
                 plan.routes[path] = int(price)
         _keep_free_list(plan, recorded or {}, {str(r["path"]) for r in current["routes"]})
         console.step(
-            f"Prices: keeping the {len(plan.routes)} routes the hosted gate sells now. "
+            f"Prices: keeping the {len(plan.routes)} {'route' if len(plan.routes) == 1 else 'routes'} the hosted gate sells now. "
             "To read your API again, run satsgate init --mode gate --redetect."
         )
         return plan
@@ -620,8 +630,33 @@ def _table_plan(run: Any, options: Any, console: Any, transport: Any, current: d
     run.catalog = price_table.to_json(table)
     run.detection = dict(table.detection)
     plan = plan_routes(table)
+    if not plan.routes and console.human:
+        # A person adds a route here instead of a stop with exit 2 (agents get no_routes with the fix).
+        console.say(NO_ROUTES_REVIEW)
+        price_table.review(table, console.ask, console.say, can_toggle_usdc=False)
+        run.catalog = price_table.to_json(table)
+        plan = plan_routes(table)
     plan.free_found = [price_table.to_glob(t) for t in run.found_routes if price_table.to_glob(t) in plan.free]
     return plan
+
+
+NO_ROUTES_REVIEW = (
+    "The hosted gate sells only the routes you list, and none has a price yet. "
+    'Add at least one below, for example "/weather 15", then press Enter on an empty line.'
+)
+
+
+def keep_flags(fix: str, options: Any) -> str:
+    """A gate fix keeps the --site and --public-url of this run, so it is the command to run next, not an example."""
+    if not fix.startswith("satsgate init --mode gate") or "--site" in fix:
+        return fix  # a fix that names a site (another one, or SITE) must not move it to this URL
+    site = getattr(options, "site", None)
+    public = getattr(options, "public_url", None)
+    if site and "--site" not in fix:
+        fix += f" --site {site}"
+    if public and "--public-url" not in fix:
+        fix += f" --public-url {public}"
+    return fix
 
 
 def _keep_free_list(plan: Plan, recorded: dict, sold_now: set[str]) -> None:
@@ -632,6 +667,48 @@ def _keep_free_list(plan: Plan, recorded: dict, sold_now: set[str]) -> None:
     plan.free = [p for p in free if p not in plan.routes and p not in sold_now]
     found = recorded.get("free_found")
     plan.free_found = [str(p) for p in found if str(p) in plan.free] if isinstance(found, list) else []
+
+
+def new_site_command(options: Any, usdc_flag: str | None, *, human: bool) -> str:
+    """init again for a new site, with this run's site, URL and prices, and --accept-terms last."""
+    from satsgate import init as setup
+
+    command = setup._rerun(options, human=human, usdc=usdc_flag)
+    for target, price in setup._all_prices(options):
+        command += " --price " + shlex.quote(f"{target}={price}")
+    return command + " --accept-terms"
+
+
+def _current_terms_for_new_site(run: Any, options: Any, console: Any, current: str, usdc_flag: str | None) -> str | None:
+    """A new site needs the current terms (Decision 3, CLI only). The version to send, or None: stop, nothing created."""
+    from satsgate import init as setup
+    from satsgate import terms as terms_flow
+
+    accepted = run.terms.get("version")
+    url = run.terms_url or terms_flow.DEFAULT_URL
+    if options.accept_terms:
+        return current
+    if console.human:
+        console.say(f"Terms: this account accepted version {accepted}. A new site needs the current version, {current}.")
+        console.say(f"Terms: {terms_flow.DECLARATION}")
+        console.say(f"Read the terms: {url}")
+        answer = console.ask(f"Accept the Satsgate terms (version {current}) for this site? [y/N] ")
+        if answer.strip().lower() in {"y", "yes"}:
+            return current
+    command = new_site_command(options, usdc_flag, human=console.human)
+    run.status = "terms_required"
+    run.action_required.append(
+        {
+            "reason": "terms_not_accepted",
+            "detail": f"A new site on the hosted gate needs the current Satsgate terms (version {current}). This account "
+            f"accepted version {accepted}. No site was created. Read them first: {url}",
+            "command": command,
+        }
+    )
+    run.terms = {**run.terms, "next_step": f"No site was created. Accept the current terms (version {current}) to continue: {command}"}
+    run.next_steps = [] if console.human else [command]
+    setup._finish_success(run, console)
+    return None
 
 
 def finish(run: Any, options: Any, console: Any, root: Path, peeked: dict, sdk_transport: Any, transport: Any, raw_url: str) -> None:
@@ -655,8 +732,9 @@ def finish(run: Any, options: Any, console: Any, root: Path, peeked: dict, sdk_t
     except GateError as stop:
         setup._fail(run, code=stop.code, step="gate", message=stop.message, exit_code=stop.exit_code, status=stop.status)
         if stop.fix:
-            run.error["fix"] = stop.fix
-            run.next_steps = [stop.fix]
+            fix = keep_flags(stop.fix, options)
+            run.error["fix"] = fix
+            run.next_steps = [fix]
     finally:
         api.close()
 
@@ -734,9 +812,20 @@ def _finish(
         run.next_steps = [] if console.human else [command]
         setup._finish_success(run, console)
         return
+    new_terms: str | None = None
+    if site is None and run.terms is not None and run.terms.get("current_accepted") is False:
+        current = run.terms.get("current_version")
+        if isinstance(current, str) and current:
+            new_terms = _current_terms_for_new_site(run, options, console, current, usdc_flag)
+            if new_terms is None:
+                return
     if site is None:
         try:
-            created = api.create(slug=slug, name=slug, origin_url=origin, accept_terms=None)
+            if new_terms is None:
+                created = api.create(slug=slug, name=slug, origin_url=origin, accept_terms=None)
+            else:
+                # Only with the owner's yes (human) or --accept-terms (agent) for this exact version.
+                created = api.create(slug=slug, name=slug, origin_url=origin, accept_terms=new_terms)
         except GateError as exc:
             if exc.code == "slug_taken":
                 other = f"{slug[:35]}-{secrets.token_hex(2)}"
@@ -753,7 +842,10 @@ def _finish(
         setup._mark(run, root, root / ".env", state, restricted=True)
         site = created["site"]
         gate.update(created=True, secret="saved")
-        if site.get("terms_version"):
+        if new_terms is not None:
+            gate["terms_applied"] = {"version": new_terms, "site": slug, "new": True}
+            run.terms = {**run.terms, "version": new_terms, "accepted": True, "current_accepted": True}
+        elif site.get("terms_version"):
             # The core stamps the account's accepted version on the new site (app/main.py:1624-1627). Say so.
             gate["terms_applied"] = {"version": site["terms_version"], "site": slug}
     else:
@@ -840,6 +932,8 @@ def _finish(
     run.prices_file = GATE_FILE
     setup._remember_mode(run, root, "gate", "api", GATE_FILE)
     gate["usdc"] = {"status": run.usdc_status, "mode": run.usdc_mode}
+    if run.terms is not None and run.terms.get("current_accepted") is False:
+        gate["terms_current"] = run.terms.get("current_version")
     gate["usdc_rerun"] = setup._rerun(options, human=console.human, usdc=run.usdc_mode or "live")
     found_free = len(plan.free_found)
     run.next_steps = closing_lines(gate, human=console.human, found_free=found_free)
@@ -876,10 +970,16 @@ def closing_lines(gate: dict, *, human: bool, found_free: int = 0) -> list[str]:
         )
     if gate.get("terms_applied"):
         applied = gate["terms_applied"]
-        lines.append(
-            f"Terms: the version this account accepted ({applied['version']}) also covers site {applied['site']}. "
-            "Nothing new was accepted."
-        )
+        if applied.get("new"):
+            lines.append(f"Terms: accepted the current version ({applied['version']}) for this account and site {applied['site']}.")
+        else:
+            lines.append(
+                f"Terms: the version this account accepted ({applied['version']}) also covers site {applied['site']}. "
+                "Nothing new was accepted."
+            )
+    current = gate.get("terms_current")
+    if isinstance(current, str) and current and current != (gate.get("terms_applied") or {}).get("version"):
+        lines.append(f"Terms: the current version is {current}. To accept it, run satsgate status --accept-terms.")
     for item in gate.get("not_sold") or []:
         lines.append(f"Not sold: {item['detail']}")
     if gate.get("not_in_table"):
@@ -904,12 +1004,13 @@ def closing_lines(gate: dict, *, human: bool, found_free: int = 0) -> list[str]:
         if problem:
             return lines + problem
         lines += [
-            "Not live yet. Your server must check receipts. Add this to your app (FastAPI or Starlette), after you create app:",
+            "Not live yet. Your server must check receipts. Install satsgate where your server runs (pip install satsgate), "
+            "then add this to your app (FastAPI or Starlette), after you create app:",
             "",
             SNIPPET,
             "",
             "Deploy it with two things: satsgate-gate.json in the folder your server starts from, and SATSGATE_ORIGIN_SECRET "
-            "(the value in .env) in its environment. Your server makes its own .satsgate/ folder there for receipts. "
+            "(the value in .env) in its environment; started from this folder, gate_receipts also reads it from ./.env. Your server makes its own .satsgate/ folder there for receipts. "
             "Do not copy yours: it holds your account key. Then run satsgate init --mode gate again. "
             "It checks your server and turns the site on.",
         ]

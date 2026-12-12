@@ -649,6 +649,9 @@ def table_lines(catalog: Catalog, expanded: set[str] | None = None) -> list[str]
             lines.append(line(_label(catalog, row), effective(catalog, row)))
         if default is not None:
             lines.append(line(_label(catalog, default), effective(catalog, default)))
+    defaults = [row.target for row in catalog.rows if row.source == "free_default" and effective(catalog, row) == "free"]
+    if defaults:
+        lines.append("  Default free paths: " + ", ".join(defaults) + " (free unless you give them a price).")
     lines.append(f"  USDC on Base: {usdc}")
     return lines
 

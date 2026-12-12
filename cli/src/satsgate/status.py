@@ -18,6 +18,7 @@ import yaml
 from satsgate_proxy.config import key_fingerprint
 from satsgate_sdk import SatsgateError
 
+from satsgate import invocation
 from satsgate import files, guide, modes
 from satsgate import terms as terms_flow
 from satsgate.init import (
@@ -217,6 +218,7 @@ def run_status(
     stdin = stdin if stdin is not None else sys.stdin
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
+    stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdout) and not options.json_mode
     console = _Console(stdin, stdout, stderr, human=human)
     previous = _quiet_http()
@@ -375,7 +377,7 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
         body["warnings"].append("config_not_readable")
     body["proxy"] = _proxy_health(summary_yaml, health_transport)
     if body["proxy"] is not None and body["proxy"]["running"] is False:
-        body["next_steps"].append("The proxy is not answering. Start it: uvx --env-file .env satsgate-proxy --config " + options.config)
+        body["next_steps"].append("The proxy is not answering. Start it: uvx satsgate-proxy --config " + options.config)
     usdc_routes = [r["name"] for r in body["routes"] or [] if r.get("usdc")]
     body["usdc"] = {
         "payee_verified": bool(info.get("payee_evm_verified")),

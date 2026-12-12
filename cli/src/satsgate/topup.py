@@ -18,6 +18,7 @@ from typing import Any, Callable, NoReturn, TextIO
 import httpx
 from satsgate_proxy.config import key_fingerprint
 
+from satsgate import invocation
 from satsgate import files, modes
 from satsgate.init import (
     DEFAULT_API,
@@ -428,13 +429,7 @@ def _announce(console: _Console, result: _Outcome) -> None:
 def _about_expiry(expires_at: Any) -> str:
     if not isinstance(expires_at, int) or isinstance(expires_at, bool):
         return "about 24 hours"
-    minutes = max(1, int((int(expires_at) - time.time()) // 60))
-    if minutes >= 120:
-        hours = max(1, minutes // 60)
-        unit = "hour" if hours == 1 else "hours"
-        return f"about {hours} {unit}"
-    unit = "minute" if minutes == 1 else "minutes"
-    return f"about {minutes} {unit}"
+    return modes.about_expiry(int(expires_at))
 
 
 def _bonus_line(sats: int, msat_credit: Any) -> str | None:
@@ -1451,7 +1446,7 @@ def _resume(
     if console.human:
         console.say(
             f"You have an unpaid invoice of {int(record['sats']):,} sats "
-            f"(it expires in about {_minutes_left(record)} minutes). "
+            f"(it expires in {modes.about_minutes(_minutes_left(record))}). "
             "Resuming it. To start over, run satsgate topup --new."
         )
     if options.no_wait:
@@ -1604,6 +1599,7 @@ def run_topup(
     stdin = stdin if stdin is not None else sys.stdin
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
+    stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdin) and _tty(stdout) and not options.json_mode
     console = _Console(stdin, stdout, stderr, human=human)
     sdk_transport, _proxy = _split_transport(transport)

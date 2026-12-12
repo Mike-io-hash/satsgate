@@ -21,14 +21,13 @@ python -m satsgate init --json --lightning-address merchant@pay.example --accept
 
 In the rest of this file, `satsgate ...` stands for `uvx satsgate ...` (Option 1) or `python -m satsgate ...` (Option 2). Use the one you started with. The plain `satsgate ...` form works only when the `satsgate` command is on your `PATH`. `python -m satsgate ...` works the same on Windows, macOS and Linux. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows).
 
-Until the next release, some commands that `init` prints at the end start with `uvx` or with plain `satsgate`, whichever way you started it. If you chose Option 2, run them as `python -m satsgate ...` (and `python -m satsgate_proxy ...` for the proxy).
-
 - Default mode is `proxy`: a separate process in front of the API, no code changes. Other modes: `--mode protect` (inside a FastAPI, Starlette or MCP Python app), `--mode sdk` (your own code), `--mode gate --public-url https://api.example.com` (buyers pay at the hosted gate and get a receipt; HTTP APIs only).
 - For a remote MCP server sold through the proxy or `protect`, add `--kind mcp`.
 - Prices: `--price /weather=15`, `--price /stats=free`. Without them, every path or tool costs 10 sats, and `/health`, `/docs`, `/openapi.json`, `/robots.txt` and `/favicon.ico` are free.
 - USDC is optional: `--usdc` (real USDC on Base), `--usdc=test` (Base Sepolia), `--usdc=off`.
-- Start the proxy, Option 1 (`uv`): `uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml`.
-- Start the proxy, Option 2 (`pip`): `satsgate-proxy` does not read `.env` by itself in this release, so load `.env` first. macOS and Linux: `set -a; . ./.env; set +a`, then `python -m satsgate_proxy --config satsgate-proxy.yaml`. Windows PowerShell: `Get-Content .env | ForEach-Object { if ($_ -match '^(SATSGATE_[A-Z0-9_]+)=(.*)$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] } }`, then `python -m satsgate_proxy --config satsgate-proxy.yaml`.
+- Start the proxy, Option 1 (`uv`): `uvx satsgate-proxy --config satsgate-proxy.yaml`.
+- Start the proxy, Option 2 (`pip`): `python -m satsgate_proxy --config satsgate-proxy.yaml`. It reads `./.env` by itself (a variable already set in the environment wins).
+- The commands in `next_steps`, `action_required` and `error.fix` follow the way you started `init` (`uvx satsgate ...` or `python -m satsgate ...`).
 - Read the setup back with `uvx satsgate status --json` or `python -m satsgate status --json`. Change a price with `uvx satsgate price` or `python -m satsgate price`.
 - JSON fields include `status`, `files`, `catalog`, `test_402`, `terms`, `start_command`, `next_steps` and `action_required`. Do what `action_required` says; each item names the command.
 - Exit codes: 0 done, 1 the API or the network failed, 2 usage, 3 a human has to decide, 4 rate-limited.

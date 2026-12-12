@@ -238,7 +238,8 @@ def test_6c_10_group_readable_env_gets_a_fix_step(core, work: Path) -> None:
     again, again_body, _out, _err = invoke(work, core)
     assert again == 0, again_body
     assert "env_is_group_readable" in again_body["warnings"]
-    assert any(step.endswith("chmod 600 .env") for step in again_body["next_steps"])
+    # Once, in action_required (a person reads it as "Action needed: ... Then run: chmod 600 .env"), not twice.
+    assert not any(step.endswith("chmod 600 .env") for step in again_body["next_steps"])
     assert {"reason": "env_is_group_readable", "command": "chmod 600 .env"}.items() <= next(
         item for item in again_body["action_required"] if item["reason"] == "env_is_group_readable"
     ).items()

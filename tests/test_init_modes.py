@@ -31,8 +31,8 @@ PRICES = [("/weather", 15), ("/forecast/*", 12)]
 MCP_PRICES = [("search", 25), ("summarize", 40), ("ping", "free")]
 OLD_APP = "start the app with it loaded, for example uvicorn app:app --env-file .env."
 OLD_MCP = "start the app with it loaded, for example uvicorn server:app --env-file .env."
-NEW_APP = "protect reads SATSGATE_API_KEY from the environment or from ./.env: start the app from this folder, for example uvicorn app:app."
-NEW_MCP = "or from ./.env: start the app from this folder, for example uvicorn server:app."
+NEW_APP = "protect reads SATSGATE_API_KEY from the environment or from ./.env: start the app from this folder, for example python -m uvicorn app:app."
+NEW_MCP = "or from ./.env: start the app from this folder, for example python -m uvicorn server:app."
 NEEDS_MODE = "--prices-out needs --mode protect or --mode sdk"
 PROXY_ONLY = "--docker and --framework are for the proxy. With --mode protect or sdk there is no proxy to run."
 YAML_ONLY = "--yaml-out is for the proxy. With --mode protect or sdk, use --prices-out."
@@ -251,7 +251,7 @@ def test_human_closing_blocks_match_the_mode_text(core: Core, work: Path) -> Non
         loaded = PriceList.load(folder / name)
         summary = modes.prices_summary(loaded, name, "off")
         _closing(out, modes.closing_lines(mode, kind, summary, prices_file=name))
-        assert "\nReady.\n" not in "\n" + out  # the block already starts with Ready.
+        assert ("\n" + out).count("\nReady.\n") == 1 and out.rstrip().endswith("Ready.")  # Ready. is last, once
 
 
 def test_prices_out_and_an_existing_prices_file(core: Core, work: Path) -> None:

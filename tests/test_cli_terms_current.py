@@ -156,38 +156,32 @@ def test_init_and_try_do_not_upgrade_an_account_that_already_charges(tmp_path: P
         core.close()
 
 
-def test_gate_mode_does_not_record_the_current_terms(tmp_path: Path) -> None:
+def test_gate_new_site_needs_the_current_terms(tmp_path: Path) -> None:
+    """Decision 3 (CLI only): a new site on the hosted gate needs the current version, and only with --accept-terms."""
     core = _core(tmp_path)
     root = tmp_path / "shop"
     root.mkdir()
     try:
         _account(core, root)
-        for flag in (False, True):
-            core.transport.requests.clear()
-            code, _body, out, err = invoke(
-                root,
-                core.transport,
-                mode="gate",
-                public_url="https://shop.example.com",
-                site="my-shop",
-                accept_terms=flag,
-                framework="none",
-                prices=[("/weather", 15)],
-            )
-            assert NEW not in "".join(
-                request.content.decode("utf-8")
-                for request in core.transport.requests
-                if request.method == "POST" and request.url.path == "/v1/client/terms"
-            )
-            for request in core.transport.requests:
-                if "sites" in request.url.path and request.method in {"POST", "PATCH"}:
-                    assert NEW not in request.content.decode("utf-8")
-            assert code in {0, 2, 3}, out + err
-            for request in core.transport.requests:
-                raw = request.content.decode("utf-8")
-                assert NEW not in raw or request.url.path != "/v1/client/terms"
-                if request.method in {"POST", "PATCH"} and "sites" in request.url.path:
-                    assert NEW not in raw
+        args = dict(mode="gate", public_url="https://shop.example.com", site="my-shop", framework="none", prices=[("/weather", 15)])
+        code, body, out, err = invoke(root, core.transport, accept_terms=False, **args)
+        assert code == 0, out + err
+        assert body["status"] == "terms_required"
+        action = next(item for item in body["action_required"] if item["reason"] == "terms_not_accepted")
+        assert action["command"] == (
+            "satsgate init --json --mode gate --public-url https://shop.example.com --site my-shop --api-url http://127.0.0.1:9 "
+            "--lightning-address merchant@pay.example --price /weather=15 --accept-terms"
+        )
+        assert f"version {NEW}" in action["detail"] and f"version {OLD}" in action["detail"]
+        site_posts = [r for r in core.transport.requests if r.method == "POST" and r.url.path == "/v1/sites"]
+        assert site_posts == []
+        assert _posts(core) == []
+        core.transport.requests.clear()
+        code, body, out, err = invoke(root, core.transport, accept_terms=True, **args)
+        assert code in {0, 3}, out + err
+        site_posts = [r for r in core.transport.requests if r.method == "POST" and r.url.path == "/v1/sites"]
+        assert len(site_posts) == 1 and json.loads(site_posts[0].content)["accept_terms"] == NEW
+        assert _posts(core) == []  # recorded by the core with the site, never through /v1/client/terms
     finally:
         core.close()
 
@@ -249,4 +243,5 @@ def test_only_terms_record_and_the_guarded_gate_update_send_a_version() -> None:
     gate = (root / "gate.py").read_text(encoding="utf-8")
     assert "accept_terms=None" in gate
     assert "accept_terms=accepted" in gate
+    assert "accept_terms=new_terms" in gate  # a new site, only after a yes or --accept-terms
     assert "terms_current_version" not in gate

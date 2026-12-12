@@ -29,7 +29,7 @@ sequenceDiagram
 
 </details>
 
-This package is version **0.15.0**. It talks to whatever URL returned the 402. Works with core 0.20.3 or later and gate 0.15.2 or later. On a gate host (`SATSGATE_MCP_GATE_HOSTS`, default `gate.satsgate.org`) `pay_and_fetch` pays the gate, keeps the receipt, and repeats the request at `redeem_url` when that host is on the allowlist. The receipt is not logged. A stored receipt is returned by `challenge_status`. The body sent to a gate host is not forwarded. A 402 may offer Lightning, x402 (USDC on Base), or both. One 402 lists one USDC network. `list_sites` includes a public route priced only in USD, with `price_currency` and `price_usd_atomic`. This process cannot load a seller's prepaid service balance, and it does not hold a buyer private key. An account tops up on the core with `POST /v1/topup/lightning` or `POST /v1/topup/usdc`. On api.satsgate.org a USDC top-up is Base mainnet USDC (a self-hosted core needs `SATSGATE_X402_CDP=1`; see [self-hosting](https://github.com/Mike-io-hash/satsgate/blob/main/docs/self-hosting.md)). The USDC path is not an MCP tool.
+This package is version **0.15.1**. It talks to whatever URL returned the 402. Works with core 0.20.3 or later and gate 0.15.2 or later. On a gate host (`SATSGATE_MCP_GATE_HOSTS`, default `gate.satsgate.org`) `pay_and_fetch` pays the gate, keeps the receipt, and repeats the request at `redeem_url` when that host is on the allowlist. The receipt is not logged. A stored receipt is returned by `challenge_status`. The body sent to a gate host is not forwarded. A 402 may offer Lightning, x402 (USDC on Base), or both. One 402 lists one USDC network. `list_sites` includes a public route priced only in USD, with `price_currency` and `price_usd_atomic`. This process cannot load a seller's prepaid service balance, and it does not hold a buyer private key. An account tops up on the core with `POST /v1/topup/lightning` or `POST /v1/topup/usdc`. On api.satsgate.org a USDC top-up is Base mainnet USDC (a self-hosted core needs `SATSGATE_X402_CDP=1`; see [self-hosting](https://github.com/Mike-io-hash/satsgate/blob/main/docs/self-hosting.md)). The USDC path is not an MCP tool.
 
 ## Install
 
@@ -343,10 +343,10 @@ With `uv`: `uvx --from satsgate-mcp satsgate-mcp-pay 'https://YOUR-PROXY/blog/po
 
 The process prints the amount, the invoice, a text QR, and the path of a PNG under the data dir. Pay that invoice. It keeps polling until the invoice expires. The wait starts at 2 seconds and grows toward 15 seconds. `--polls N` and `--timeout SECONDS` are optional caps. Status lines start with a UTC timestamp. No NWC URI is required. The macaroon is not printed.
 
-If it stops before the origin body is printed, it prints a command you can paste. In `satsgate-mcp` 0.15.0 that command starts with `SATSGATE_MCP_DATA_DIR=... ` (macOS and Linux shell syntax). On Windows PowerShell, set `$env:SATSGATE_MCP_DATA_DIR` first and run `python -m satsgate_mcp.manual --resume PAYMENT_HASH` (or `satsgate-mcp-pay --resume PAYMENT_HASH`). That command resumes the same `payment_hash` from the data dir and does not mint a new invoice:
+If it stops before the origin body is printed, it prints a command you can paste in any shell (PowerShell, cmd, bash or zsh): `python -m satsgate_mcp.manual --data-dir PATH --resume PAYMENT_HASH` (or `satsgate-mcp-pay --data-dir PATH --resume PAYMENT_HASH`). That command resumes the same `payment_hash` from the data dir and does not mint a new invoice:
 
 ```bash
-SATSGATE_MCP_DATA_DIR="$HOME/.local/share/satsgate-mcp" satsgate-mcp-pay --resume PAYMENT_HASH
+python -m satsgate_mcp.manual --data-dir "$HOME/.local/share/satsgate-mcp" --resume PAYMENT_HASH
 ```
 
 If it stays on `payment_pending` until expiry, the invoice was unpaid or the payee has no LUD-21 `verify` URL. Wallet of Satoshi needs the NWC path below.

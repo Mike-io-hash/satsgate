@@ -119,7 +119,7 @@ a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 <li class="card fix"><h3>No node</h3><p>You give one Lightning Address and payments go to it.</p></li>
 <li class="card fix"><h3>No account for the buyer</h3><p>The agent gets a 402 with an invoice, pays it and retries. Satsgate asks the buyer for no account, no card and no KYC.</p></li>
 <li class="card fix"><h3>Both protocols on one 402</h3><p>Lightning, and USDC on Base if you turn it on.</p></li>
-<li class="card fix"><h3>Minutes to a first payment</h3><p>Once you have a Lightning Address, <code>uvx satsgate try</code> shows a real payment unlock a request in about five minutes.</p></li>
+<li class="card fix"><h3>Minutes to a first payment</h3><p>Once you have a Lightning Address, <code>uvx satsgate try</code> (or <code>python -m satsgate try</code>) shows a real payment unlock a request in about five minutes.</p></li>
 </ul>
 </section>
 
@@ -148,7 +148,7 @@ a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 <dt>What</dt><dd>Satsgate is a paywall for an HTTP API or a remote MCP server. Buyers, human or AI agent, pay per request in Lightning or USDC on Base, on the same 402.</dd>
 <dt>Why</dt><dd>So a developer can charge small per-request amounts without running a Lightning node or building accounts and billing.</dd>
 <dt>For</dt><dd>Developers and small teams with an API, an MCP server or a tool, especially when the buyers are AI agents.</dd>
-<dt>Start</dt><dd>Run <code>{{COMMAND}}</code>. An agent adds <code>--json</code>, which does not prompt.</dd>
+<dt>Start</dt><dd>Run <code>{{COMMAND}}</code>, or with pip: <code>pip install satsgate</code>, then <code>python -m satsgate init</code>. An agent adds <code>--json</code>, which does not prompt.</dd>
 </dl>
 </section>
 

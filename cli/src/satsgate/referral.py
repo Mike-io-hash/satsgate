@@ -16,6 +16,7 @@ from typing import Any, TextIO
 import httpx
 from satsgate_sdk import SatsgateError
 
+from satsgate import invocation
 from satsgate import modes
 from satsgate.init import (
     DEFAULT_API,
@@ -257,12 +258,15 @@ def json_block(block: object, referred_by: object, *, gave_ref: bool) -> dict[st
         value = block.get(name)  # type: ignore[union-attr]
         return value if isinstance(value, str) else None
 
-    return {
+    out = {
         "code": pick("code"),
         "link": pick("link"),
         "install": pick("install"),
-        "referred_by": referred_by if gave_ref else None,
     }
+    if pick("install_pip"):
+        out["install_pip"] = pick("install_pip")
+    out["referred_by"] = referred_by if gave_ref else None
+    return out
 
 
 def _counts(body: dict) -> dict[str, int]:
@@ -290,12 +294,21 @@ def _to_you(body: dict) -> int:
     return total
 
 
+def share_command(body: dict) -> str | None:
+    """The install command to share, the way this CLI was started: pip + python -m, or uvx (the default)."""
+    pip = body.get("install_pip")
+    if invocation.style() in {"module", "script"} and isinstance(pip, str) and pip:
+        return pip
+    install = body.get("install")
+    return install if isinstance(install, str) else None
+
+
 def human_lines(body: dict) -> list[str]:
     """c1–c5, then c6 or c7 when the account cannot receive a reward yet."""
     counts = _counts(body)
     lines = [
         f"Your referral link: {body.get('link')}",
-        f"Command to share:   {body.get('install')}",
+        f"Command to share:   {share_command(body)}",
         "",
         EXPLAINER,
         "",
@@ -366,6 +379,7 @@ def run_referral(
     stdin = stdin if stdin is not None else sys.stdin
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
+    stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdout) and not options.json_mode
     console = _Console(stdin, stdout, stderr, human=human)
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()

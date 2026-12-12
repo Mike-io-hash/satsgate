@@ -196,7 +196,7 @@ def test_person_output_has_the_new_lines_and_drops_the_local_start(core: Core, f
     assert "    fly deploy --ha=false" in out
     assert f"curl -i https://{APP}.fly.dev/weather   (expect 402 Payment Required with a Lightning invoice)" in out
     assert "redeploy with fly deploy --ha=false." in out
-    assert "To try it on this machine first: uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml" in out
+    assert "To try it on this machine first: uvx satsgate-proxy --config satsgate-proxy.yaml" in out
     assert "Start the proxy:" not in out
     assert "Behind Caddy" not in out
     assert out.rstrip().endswith("Ready.")

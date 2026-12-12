@@ -55,7 +55,7 @@ python -m satsgate init
 
 `python -m satsgate ...` works the same on Windows, macOS and Linux and needs nothing on your `PATH`. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows). The plain `satsgate ...` form works only when the `satsgate` command is on your `PATH`, which is not the case after `uvx` and may not be the case after `pip` (on Windows, the `Scripts` folder is often not on `PATH`). In the rest of this file, `satsgate ...` stands for `uvx satsgate ...` (Option 1) or `python -m satsgate ...` (Option 2): use the one you started with.
 
-In `satsgate` 0.12.0, some commands that `init` prints at the end (the start command, the next steps, the referral line) may still start with `uvx` or with plain `satsgate`, whichever way you started it. If you chose Option 2, run them as `python -m satsgate ...` and `python -m satsgate_proxy ...`. The `.env` loading step in [Start](#start) also applies.
+The commands that `init` prints (the start command, the next steps, `action_required`, `error.fix` and the referral line) follow the way you started it: `uvx satsgate ...`, `python -m satsgate ...`, or `satsgate ...` when that command is on your `PATH`.
 
 Six commands:
 
@@ -241,26 +241,16 @@ Run this from the folder where `init` wrote `satsgate-proxy.yaml` and `.env`.
 Option 1 (`uv`):
 
 ```bash
-uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
+uvx satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-Option 2 (`pip`). In `satsgate` 0.12.0 the proxy does not read `.env` by itself, so load it first.
-
-macOS and Linux:
+Option 2 (`pip`). The proxy reads `./.env` by itself (a variable already set in the environment wins):
 
 ```bash
-set -a; . ./.env; set +a
 python -m satsgate_proxy --config satsgate-proxy.yaml
 ```
 
-Windows PowerShell:
-
-```powershell
-Get-Content .env | ForEach-Object { if ($_ -match '^(SATSGATE_[A-Z0-9_]+)=(.*)$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] } }
-python -m satsgate_proxy --config satsgate-proxy.yaml
-```
-
-`satsgate` 0.12.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.21.0`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
+`satsgate` 0.13.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.21.1`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
 
 ## Inside a Python app
 
