@@ -132,6 +132,8 @@ if price is not None:
     # answer HTTP 402 with ch.headers(): WWW-Authenticate (Lightning) and PAYMENT-REQUIRED (USDC)
 ```
 
+Since 0.11.2, both arguments are optional. `SatsgateClient()` takes each value from the argument, else the environment (`SATSGATE_API_KEY`, `SATSGATE_API_URL`), else `./.env` in the current folder (the environment wins). `base_url` defaults to `https://api.satsgate.org`. With no key anywhere it raises `SatsgateError` with `error="missing_api_key"` and `fix="satsgate init"`.
+
 `x402_verify` moves no money; serve only when `ok`. `x402_settle` goes after your response was 2xx, never before. When `ok` is False, `error` says why: answer with a new 402. `PriceList` applies the same rules as the proxy and `protect`. Without `usdc`, `paywall_challenge` is unchanged.
 
 Since 0.11.1, when USDC is on and the account has no verified USDC wallet yet, `paywall_challenge` still returns a Lightning-only challenge: `ch.usdc_offered` is False, `ch.notice` says what to run, and the `satsgate_sdk` logger warns once with `error=payee_evm_not_verified fix="satsgate init --usdc"`. A flagged account, a region refusal, or terms not accepted still raise. Every `SatsgateError` has `.error` (the API error code) and `.fix` (the command that solves it, when there is one), for example `fix="satsgate init --replace-api-key"` for a key that does not work. `PriceList.lookup("HEAD", path)` returns the `GET` price.

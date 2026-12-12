@@ -253,6 +253,7 @@ def test_plans_discovery_and_detail_shape(tmp_path) -> None:
         assert body["eligible_reason"] == "needs_paid_live_unlock"
         assert body["referred"] == [] and body["referred_total"] == 0
         assert body["install"] == f"uvx satsgate init --ref {body['code']}"
+        assert body["install_pip"] == f"pip install satsgate && python -m satsgate init --ref {body['code']}"
         assert body["link"] == f"https://satsgate.org/?ref={body['code']}"
 
 
@@ -598,6 +599,10 @@ def test_powered_by_is_opt_in_and_last(tmp_path, monkeypatch) -> None:
         block = payload["powered_by"]
         assert block["name"] == "Satsgate"
         assert block["install"].startswith("uvx satsgate init --ref ref-")
+        code = block["install"].rsplit(" ", 1)[1]
+        assert block["install_pip"] == f"pip install satsgate && python -m satsgate init --ref {code}"
+        assert list(block) == ["name", "url", "install", "install_pip"]
+        assert len(block["install_pip"]) <= 200 and "\n" not in block["install_pip"]
         assert block["url"].startswith("https://satsgate.org/?ref=ref-")
         assert "WWW-Authenticate" not in payload or payload["www_authenticate"].startswith("L402 ")
         assert asked.headers.get("www-authenticate", "").startswith("L402 ") or "www-authenticate" not in {

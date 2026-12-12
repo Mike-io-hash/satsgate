@@ -89,7 +89,8 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help=(
             "Path to the YAML config. Defaults to SATSGATE_PROXY_CONFIG or ./satsgate-proxy.yaml. "
-            "Ignored when SATSGATE_PROXY_YAML is set."
+            "Ignored when SATSGATE_PROXY_YAML is set. With a file, secrets missing from the environment "
+            "are read from ./.env (the environment wins)."
         ),
     )
     args = parser.parse_args(argv)
@@ -106,7 +107,7 @@ def main(argv: list[str] | None = None) -> None:
                 if args.config is not None
                 else os.environ.get("SATSGATE_PROXY_CONFIG", "satsgate-proxy.yaml")
             )
-            settings = load_settings(config_path)
+            settings = load_settings(config_path, env_file=".env")
     except ConfigError as exc:
         print(f"satsgate-proxy: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
@@ -124,6 +125,8 @@ def main(argv: list[str] | None = None) -> None:
         names,
     )
     log.info("config from %s", PLATFORM_YAML_ENV if platform_mode else "file")
+    if settings.dotenv_names:
+        log.info("using %s from ./.env", ", ".join(settings.dotenv_names))
     if platform_mode and args.config is not None:
         log.warning("%s is set, so --config %s is ignored.", PLATFORM_YAML_ENV, args.config)
     log.info("%s", CLIENT_IP_LINES[settings.client_ip_source])

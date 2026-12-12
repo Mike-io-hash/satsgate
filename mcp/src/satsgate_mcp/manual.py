@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import logging
+import os
 import re
 import shlex
 import sys
@@ -53,11 +55,29 @@ def poll_wait_seconds(attempt: int, retry_after: object) -> int:
     return grown
 
 
+_BARE = re.compile(r"^[A-Za-z0-9_./:@+,=-]+$")
+_UNSAFE_IN_DOUBLE_QUOTES = set('"$' + chr(96) + "%!")
+
+
+def shell_arg(value: str) -> str:
+    """One argument that pastes the same in PowerShell, cmd, bash and zsh.
+
+    Plain paths stay bare. Others (spaces, backslashes) go in double quotes, which all four
+    shells read the same way. A value with a character that one of them would expand inside
+    double quotes falls back to the quoting of this machine's usual shell.
+    """
+    if _BARE.fullmatch(value):
+        return value
+    if not any(char in _UNSAFE_IN_DOUBLE_QUOTES for char in value):
+        return f'"{value}"'
+    if os.name == "nt":
+        return "'" + value.replace("'", "''") + "'"
+    return shlex.quote(value)
+
+
 def resume_command(data_dir: Path | str, payment_hash: str) -> str:
-    return (
-        f"SATSGATE_MCP_DATA_DIR={shlex.quote(str(data_dir))} "
-        f"python -m satsgate_mcp.manual --resume {shlex.quote(payment_hash)}"
-    )
+    """The command that keeps polling. No VAR=value prefix, so it runs on Windows too."""
+    return f"python -m satsgate_mcp.manual --data-dir {shell_arg(str(data_dir))} --resume {shell_arg(payment_hash)}"
 
 
 def format_log_line(message: str, *, now: Callable[[], float] | None = None) -> str:
@@ -89,7 +109,16 @@ def _parser() -> argparse.ArgumentParser:
         "--resume",
         default=None,
         metavar="PAYMENT_HASH",
-        help="Keep polling a payment_hash already stored in SATSGATE_MCP_DATA_DIR.",
+        help="Keep polling a payment_hash already stored in the data directory.",
+    )
+    parser.add_argument(
+        "--data-dir",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Where invoices and spend records are stored. "
+            "Default: SATSGATE_MCP_DATA_DIR, else ~/.local/share/satsgate-mcp."
+        ),
     )
     parser.add_argument(
         "--polls",
@@ -248,6 +277,9 @@ async def _run(
         if problem:
             print(problem, file=sys.stderr)
             return 2
+    if args.data_dir is not None and not args.data_dir.strip():
+        print("--data-dir must name a folder.", file=sys.stderr)
+        return 2
     if args.resume is not None and not _HASH.fullmatch(args.resume):
         print("payment_hash must be 64 hex characters.", file=sys.stderr)
         return 1
@@ -260,6 +292,8 @@ async def _run(
         except ConfigError as exc:
             print(exc, file=sys.stderr)
             return 2
+        if args.data_dir is not None:
+            settings = dataclasses.replace(settings, data_dir=Path(args.data_dir.strip()).expanduser())
         buyer = Buyer(settings, store=Store(settings.data_dir))
     pauser = sleep or _wall_sleep
 
@@ -268,7 +302,8 @@ async def _run(
         stored = _stored_resume(buyer.store, payment_hash)
         if not stored:
             print(
-                f"No stored invoice uses that payment_hash. SATSGATE_MCP_DATA_DIR is {buyer.settings.data_dir}.",
+                f"No stored invoice uses that payment_hash in {buyer.settings.data_dir}. "
+                "Pass --data-dir (or set SATSGATE_MCP_DATA_DIR) with the folder that stored it.",
                 file=sys.stderr,
             )
             return 1

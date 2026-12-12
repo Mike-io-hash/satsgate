@@ -134,7 +134,7 @@ def test_the_proxy_logs_where_the_buyer_address_comes_from(tmp_path, monkeypatch
     from satsgate_proxy import __main__ as entry
 
     settings = _settings(tmp_path, monkeypatch)
-    monkeypatch.setattr(entry, "load_settings", lambda _path: settings)
+    monkeypatch.setattr(entry, "load_settings", lambda _path, **_kwargs: settings)
     monkeypatch.setattr(entry.uvicorn, "run", lambda *a, **k: None)
     monkeypatch.setattr(entry, "self_check", lambda _s: "self-check ok")
     with caplog.at_level(logging.INFO, logger="satsgate_proxy"):

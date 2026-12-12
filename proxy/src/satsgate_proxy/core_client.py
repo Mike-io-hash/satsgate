@@ -275,9 +275,18 @@ def _powered_by_block(value: object) -> dict | None:
     install = value.get("install")
     if name != "Satsgate" or not isinstance(url, str) or not url.startswith("https://"):
         return None
-    if not isinstance(install, str) or not install or any(char in install for char in "\r\n") or len(install) > 200:
+    if not _install_ok(install):
         return None
-    return {"name": name, "url": url, "install": install}
+    block = {"name": name, "url": url, "install": install}
+    install_pip = value.get("install_pip")
+    if _install_ok(install_pip):
+        block["install_pip"] = install_pip
+    return block
+
+
+def _install_ok(value: object) -> bool:
+    """A one-line install command of at most 200 characters."""
+    return isinstance(value, str) and bool(value) and not any(char in value for char in "\r\n") and len(value) <= 200
 
 
 # The core refused the address of this server (seller side). The buyer gets the

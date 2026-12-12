@@ -29,7 +29,7 @@ The routes are not in the public OpenAPI document. When the token is unset they 
 
 ## What a request does
 
-`GET /` is service JSON: `ok`, `service`, `version` and `delivery` (`receipt`), plus `terms_url` and `abuse_contact` when the operator has set them. `GET /healthz` stays `{"ok": true, "component": "satsgate-gate", "version": "0.15.6"}`. A 402 adds `powered_by` last when the core sends it. Payment headers are unchanged. The gate does not read the request body. `HEAD` returns the same headers and no body. Responses set `Cache-Control: no-store`.
+`GET /` is service JSON: `ok`, `service`, `version` and `delivery` (`receipt`), plus `terms_url` and `abuse_contact` when the operator has set them. `GET /healthz` stays `{"ok": true, "component": "satsgate-gate", "version": "0.15.7"}`. A 402 adds `powered_by` last when the core sends it. Payment headers are unchanged. The gate does not read the request body. `HEAD` returns the same headers and no body. Responses set `Cache-Control: no-store`.
 
 1. `GET /internal/gate/sites/<slug>/status` on every request. This is not cached. Anything other than `approved` is HTTP 404. A registered site that is pending or disabled answers `site_not_active` with a short `hint`, and nothing is charged. Pending and disabled look the same. An unknown slug answers `not_found`.
 2. The site record (origin URL, routes, rails, `x402_mode`) is cached for `SATSGATE_GATE_CACHE_SECONDS` (default 5). A config that still contains `origin_secret` is rejected. A disable still takes effect on the next request because step 1 is uncached.
@@ -62,7 +62,7 @@ Compose builds this directory and does not publish a port. Caddy is the only pub
 | `SATSGATE_ABUSE_CONTACT` | empty | Bare email included on `GET /`. |
 | `SATSGATE_TERMS_URL` | empty | https URL included on the 402 when set. |
 
-`GET /healthz` returns `{"ok": true, "component": "satsgate-gate", "version": "0.15.6"}`.
+`GET /healthz` returns `{"ok": true, "component": "satsgate-gate", "version": "0.15.7"}`.
 
 ## Turn on x402
 

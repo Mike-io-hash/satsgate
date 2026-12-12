@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - 2026-12-11
+
+`satsgate-proxy` 0.21.1, `satsgate-sdk` 0.11.2 and `satsgate-mcp` 0.15.1. `satsgate` 0.12.0 is unchanged and picks them up through its pins (`satsgate-sdk>=0.11.1,<0.12`, `satsgate-proxy>=0.21.0,<0.22`, `satsgate-mcp>=0.15.0,<0.16`). No new dependency. Publish `satsgate-sdk`, then `satsgate-proxy` (PyPI, then the GHCR image once `verify-pypi` is green, as in `docs/publishing.md`), then `satsgate-mcp`.
+
+### Added
+- `satsgate-proxy` 0.21.1: with a config file (`--config`, `SATSGATE_PROXY_CONFIG` or `./satsgate-proxy.yaml`), the proxy reads `./.env` by itself, so `satsgate-proxy --config satsgate-proxy.yaml` works in the folder where `satsgate init` ran, with no `--env-file` and no `export`. Only the secrets the config names are read (`api_key_env`, `origin.secret_env`, `receipt.previous_secrets_env`, `inject_headers[].value_env`). A variable already set in the environment always wins, and the log names the variables taken from `./.env`, never their values. With `SATSGATE_PROXY_YAML` (platform mode), `./.env` is not read.
+- `satsgate-proxy` 0.21.1: a missing secret says where the proxy looked (the environment and `./.env` in the current folder) and what to do. The message still starts with `environment variable <NAME> is not set`.
+- `satsgate-proxy` 0.21.1: the `powered_by` block keeps `install_pip` when the API sends it.
+- `satsgate-sdk` 0.11.2: `SatsgateClient()` needs no arguments in the folder where `satsgate init` ran. Each value comes from the argument, else the environment (`SATSGATE_API_KEY`, `SATSGATE_API_URL`), else `./.env`; `base_url` defaults to `https://api.satsgate.org`, as in `protect()`. With no key anywhere it raises `SatsgateError` with `error="missing_api_key"` and `fix="satsgate init"`. Code that passes both values works as before.
+- `satsgate-mcp` 0.15.1: `python -m satsgate_mcp.manual --data-dir <path>` (before `SATSGATE_MCP_DATA_DIR` and the default). The resume command it prints uses `--data-dir`, so it runs as printed in Windows PowerShell, cmd, macOS and Linux.
+
+### Changed
+- `satsgate-mcp` 0.15.1: `--help` names the default data folder (`~/.local/share/satsgate-mcp`), says that `satsgate-mcp` does not load `./.env` (MCP clients start it from any folder), and that NWC payments are refused until both `SATSGATE_MCP_MAX_PAYMENT_SATS` and `SATSGATE_MCP_DAILY_MAX_SATS` are set.
+- `protect()` in `satsgate-proxy` 0.21.1 reads `./.env` with the same parser as the proxy: `#` comment lines and a UTF-8 byte order mark are now skipped.
+
+## [0.21.2] - 2026-12-11
+
+### Added
+- `powered_by` in the 402 adds `install_pip` (`pip install satsgate && python -m satsgate init --ref <code>`) after `install`, which is unchanged. The `referral` block of `GET /v1/client` and `GET /v1/balance`, and `GET /v1/client/referral`, add `install_pip` too. Clients that do not know the field ignore it; proxies before 0.21.1 drop it from their 402.
+- Hosted gate 0.15.7: keeps `install_pip` in the `powered_by` block of its 402.
+
 ## [Docs and landing] - 2026-12-11
 
 Docs and landing page only. No package changes: nothing to publish. `satsgate` 0.12.0 behaves as before; the docs now describe it as it is.

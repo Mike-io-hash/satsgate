@@ -24,7 +24,7 @@ Python client for the satsgate API under model B.
 from .client import Challenge, SatsgateClient, SatsgateError, X402Result, create_account
 from .prices import Price, PriceList, PricesError
 
-__version__ = "0.11.1"
+__version__ = "0.11.2"
 
 __all__ = [
     "Challenge",
