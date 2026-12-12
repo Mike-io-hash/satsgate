@@ -4,8 +4,10 @@ import base64
 import hashlib
 import json
 import logging
+import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -35,8 +37,35 @@ _usdc_paused: dict[str, float] = {}
 _usdc_warned = False
 
 
+DEFAULT_BASE_URL = "https://api.satsgate.org"
+API_KEY_ENV = "SATSGATE_API_KEY"
+API_URL_ENV = "SATSGATE_API_URL"
+
+
+def _dotenv(names: tuple[str, ...]) -> dict[str, str]:
+    """``names`` from ./.env. Same rules as satsgate-proxy. Never changes ``os.environ``."""
+    try:
+        text = (Path.cwd() / ".env").read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError):
+        return {}
+    found: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        name, sep, value = line.partition("=")
+        name = name.strip()
+        if line.startswith("#") or not sep or name not in names or name in found:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        found[name] = value
+    return found
+
+
 class SatsgateError(RuntimeError):
-    """Raised when satsgate returns a non-OK response.
+    """Raised when satsgate returns a non-OK response, or when the client has no API key.
 
     ``error`` is the error code the API sent and ``fix`` the command that solves it, when there is one.
     """
@@ -353,13 +382,40 @@ class SatsgateClient:
     def __init__(
         self,
         *,
-        base_url: str,
-        api_key: str,
+        base_url: str | None = None,
+        api_key: str | None = None,
         timeout_seconds: float = 10.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.api_key = api_key
+        """``SatsgateClient()`` with no arguments works in the folder where ``satsgate init`` ran.
+
+        Each value comes from the argument, else the environment (``SATSGATE_API_KEY``,
+        ``SATSGATE_API_URL``), else ``./.env``. The environment always wins over ``./.env``.
+        ``base_url`` defaults to ``https://api.satsgate.org``, as in ``protect()`` and the CLI.
+        No API key anywhere raises ``SatsgateError`` with ``error="missing_api_key"``.
+        """
+        key = (api_key or "").strip() or (os.environ.get(API_KEY_ENV) or "").strip()
+        url = (base_url or "").strip() or (os.environ.get(API_URL_ENV) or "").strip()
+        if not key or not url:
+            found = _dotenv((API_KEY_ENV, API_URL_ENV))
+            used = []
+            if not key and (found.get(API_KEY_ENV) or "").strip():
+                key = found[API_KEY_ENV].strip()
+                used.append(API_KEY_ENV)
+            if not url and (found.get(API_URL_ENV) or "").strip():
+                url = found[API_URL_ENV].strip()
+                used.append(API_URL_ENV)
+            if used:
+                log.info("satsgate-sdk: using %s from ./.env", ", ".join(used))
+        if not key:
+            raise SatsgateError(
+                f"{API_KEY_ENV} is not set, and ./.env does not have it. Pass api_key=..., set {API_KEY_ENV} "
+                "in the environment, or run satsgate init in this folder to write it to .env",
+                error="missing_api_key",
+                fix="satsgate init",
+            )
+        self.base_url = (url or DEFAULT_BASE_URL).rstrip("/")
+        self.api_key = key
         self._http = httpx.Client(timeout=timeout_seconds, transport=transport)
 
         # payment_hash -> cache_until (a cache hint, not a content-access grant)

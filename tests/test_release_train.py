@@ -34,10 +34,10 @@ def _check_tag():
 def test_rl_1_1_release_tags_match_the_tree() -> None:
     check_tag = _check_tag()
     expected = {
-        "proxy-v0.21.0": ("satsgate-proxy", "0.21.0"),
-        "mcp-v0.15.0": ("satsgate-mcp", "0.15.0"),
+        "proxy-v0.21.1": ("satsgate-proxy", "0.21.1"),
+        "mcp-v0.15.1": ("satsgate-mcp", "0.15.1"),
         "satsgate-v0.12.0": ("satsgate", "0.12.0"),
-        "sdk-v0.11.1": ("satsgate-sdk", "0.11.1"),
+        "sdk-v0.11.2": ("satsgate-sdk", "0.11.2"),
     }
     for tag, (dist, version) in expected.items():
         fields = check_tag.evaluate(tag, ROOT)
@@ -65,7 +65,13 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [Docs and landing] - 2026-12-11"
+    assert heading == "## [Package release] - 2026-12-11"
+    pr2a_packages, after = after.split("## [0.21.2] - 2026-12-11\n", 1)
+    assert "`satsgate-proxy` 0.21.1" in pr2a_packages and "`satsgate-sdk` 0.11.2" in pr2a_packages
+    assert "`satsgate-mcp` 0.15.1" in pr2a_packages and "`satsgate` 0.12.0 is unchanged" in pr2a_packages
+    assert "## [" not in pr2a_packages
+    pr2a_core, after = after.split("## [Docs and landing] - 2026-12-11\n", 1)
+    assert "install_pip" in pr2a_core and "Hosted gate 0.15.7" in pr2a_core and "## [" not in pr2a_core
     docs_and_landing, after = after.split("## [Package release] - 2026-12-11\n", 1)
     assert "No package changes" in docs_and_landing and "https://satsgate.org/llms.txt" in docs_and_landing
     assert "## [" not in docs_and_landing

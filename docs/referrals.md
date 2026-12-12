@@ -10,7 +10,7 @@ The terms that describe the program are version 2026-12-10: [https://satsgate.or
 
 Every account receives one public code, `ref-` plus 6 Crockford base32 characters (no I, L, O, or U). The code is created at signup, or on the first read of `GET /v1/client`, `GET /v1/balance`, `GET /v1/client/referral`, or a challenge that returns `powered_by`. It is never regenerated.
 
-The link is `SATSGATE_REFERRAL_LINK_BASE` plus `?ref=` and the code. The default base is `https://satsgate.org/`. The install command is `uvx satsgate init --ref <code>`.
+The link is `SATSGATE_REFERRAL_LINK_BASE` plus `?ref=` and the code. The default base is `https://satsgate.org/`. The install command is `uvx satsgate init --ref <code>` (`install`). Since core 0.21.2 there is also `install_pip`: `pip install satsgate && python -m satsgate init --ref <code>`.
 
 ## Who can be referred
 
@@ -63,7 +63,7 @@ A sweep runs in the core when the program is on. It does not use the email sende
 
 `GET /v1/client` and `GET /v1/balance` add `referral` only when the program is on:
 
-`code`, `link`, `install`, `referred_by_status` (`null`, or `attached` before the first paid top-up, then `pending`, `rewarded`, `expired`, or `denied`), `rewards_count`, `rewarded_msat`.
+`code`, `link`, `install`, `install_pip`, `referred_by_status` (`null`, or `attached` before the first paid top-up, then `pending`, `rewarded`, `expired`, or `denied`), `rewards_count`, `rewarded_msat`.
 
 `GET /v1/client/referral` (account key) returns the code, the link, the install command, `eligible_to_refer`, and `eligible_reason` when that is false (`needs_terms`, `needs_paid_live_unlock`, `needs_payout_address`, `account_restricted`, `limit_reached`). `referred` lists up to 100 accounts, newest first, plus `referred_total`. An entry never contains an id, an address, an email, or a name. Before the top-up the status is `waiting_first_topup`. After it, the status is the referring share: `pending`, `rewarded`, `expired`, or `denied`, with `reason` when it is not `rewarded`. `since` is the attach date. `at` and `rewarded_msat` are present when the share was rewarded. An account referred more than 180 days ago with no top-up is `expired` with `window_closed`. Also `rewards_last_365_days` and `terms_url`.
 
@@ -73,7 +73,7 @@ A sweep runs in the core when the program is on. It does not use the email sende
 
 ## `powered_by`
 
-A challenge includes `powered_by` last, and only once, when the program is on, the account is not suspended or flagged, and the caller asked for it. `POST /v1/paywall/challenge` asks with the header `X-Satsgate-Powered-By: 1`. The hosted gate always asks. Without the header the body is unchanged. The block is the name Satsgate, the seller's link, and the install command. It does not mention the credit. It does not change `WWW-Authenticate`, `PAYMENT-REQUIRED`, or any Lightning or USDC field.
+A challenge includes `powered_by` last, and only once, when the program is on, the account is not suspended or flagged, and the caller asked for it. `POST /v1/paywall/challenge` asks with the header `X-Satsgate-Powered-By: 1`. The hosted gate always asks. Without the header the body is unchanged. The block is the name Satsgate, the seller's link, and the install command: `install`, then `install_pip` (core 0.21.2 and later). It does not mention the credit. It does not change `WWW-Authenticate`, `PAYMENT-REQUIRED`, or any Lightning or USDC field.
 
 ## Notices
 

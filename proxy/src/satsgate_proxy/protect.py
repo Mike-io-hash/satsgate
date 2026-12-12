@@ -768,25 +768,9 @@ def _log_overrides(routes: Any, price_list: PriceList) -> None:
 
 def _dotenv() -> dict[str, str]:
     """``SATSGATE_*`` values from ``./.env``, when the process environment lacks them."""
-    path = Path.cwd() / ".env"
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return {}
-    found: dict[str, str] = {}
-    for line in text.splitlines():
-        line = line.strip()
-        if line.startswith("export "):
-            line = line[7:].lstrip()
-        name, sep, value = line.partition("=")
-        name = name.strip()
-        if not sep or name not in _DOTENV_NAMES or name in found:
-            continue
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-            value = value[1:-1]
-        found[name] = value
-    return found
+    from satsgate_proxy.dotenv import read_dotenv
+
+    return {name: value for name, value in read_dotenv(Path.cwd() / ".env").items() if name in _DOTENV_NAMES}
 
 
 def _base_settings(

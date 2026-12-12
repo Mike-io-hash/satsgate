@@ -64,6 +64,10 @@ def install_for(code: str) -> str:
     return f"uvx satsgate init --ref {code}"
 
 
+def install_pip_for(code: str) -> str:
+    return f"pip install satsgate && python -m satsgate init --ref {code}"
+
+
 def code_matches(value: object) -> bool:
     return isinstance(value, str) and _CODE.fullmatch(value) is not None
 
@@ -143,7 +147,7 @@ def powered_by_block(client_id: int, *, suspended: bool, flagged: bool) -> dict 
     code = code_for(int(client_id))
     if not code:
         return None
-    return {"name": "Satsgate", "url": link_for(code), "install": install_for(code)}
+    return {"name": "Satsgate", "url": link_for(code), "install": install_for(code), "install_pip": install_pip_for(code)}
 
 
 def has_paid_topup(conn: sqlite3.Connection, client_id: int) -> bool:
@@ -1158,6 +1162,7 @@ def summary(client_id: int) -> dict | None:
         "code": code,
         "link": link_for(code),
         "install": install_for(code),
+        "install_pip": install_pip_for(code),
         "referred_by_status": status,
         "rewards_count": count,
         "rewarded_msat": msat,
@@ -1266,6 +1271,7 @@ def detail(client_id: int) -> dict:
         "code": code,
         "link": link_for(code or ""),
         "install": install_for(code or ""),
+        "install_pip": install_pip_for(code or ""),
         "eligible_to_refer": eligible,
         "referred": [_list_entry(row, int(row["referred_created"])) for row in rows],
         "referred_total": int(total["n"]),

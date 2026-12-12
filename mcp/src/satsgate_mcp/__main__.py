@@ -14,7 +14,7 @@ _ENV_HELP = (
     "SATSGATE_MCP_MAX_PAYMENT_USD  Largest USDC payment, in USD.",
     "SATSGATE_MCP_DAILY_MAX_USD  USDC spend cap for the day, in USD.",
     "SATSGATE_MCP_AUTO_PAY  When set, a fresh invoice inside the budget can be paid.",
-    "SATSGATE_MCP_DATA_DIR  Where invoices and spend records are stored.",
+    "SATSGATE_MCP_DATA_DIR  Where invoices and spend records are stored. Default: ~/.local/share/satsgate-mcp.",
     "SATSGATE_MCP_CORE_URL  Core API used by the read-only tools.",
     "SATSGATE_MCP_API_KEY  Restricted sgr_ key for the read-only merchant tools.",
     "SATSGATE_MCP_URL_ALLOWLIST  Hosts the buyer may call, comma-separated.",
@@ -33,6 +33,10 @@ def usage_text() -> str:
         "",
         "Environment variables:",
         *_ENV_HELP,
+        "",
+        "satsgate-mcp does not load ./.env: MCP clients (Claude Desktop, Cursor) start it from any folder.",
+        "Set these variables in the MCP client's server config (its env block) or in your shell.",
+        "NWC payments are refused until both SATSGATE_MCP_MAX_PAYMENT_SATS and SATSGATE_MCP_DAILY_MAX_SATS are set.",
     ]
     return "\n".join(lines) + "\n"
 

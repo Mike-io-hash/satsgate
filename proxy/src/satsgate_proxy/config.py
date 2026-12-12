@@ -103,6 +103,14 @@ class ConfigError(ValueError):
     pass
 
 
+class MissingEnvError(ConfigError):
+    """An environment variable the config names is not set. ``name`` is the variable."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"environment variable {name} is not set")
+        self.name = name
+
+
 @dataclass(frozen=True)
 class Access:
     kind: str
@@ -202,6 +210,8 @@ class Settings:
     # Where the restricted key came from, so a log line can name the real source.
     api_key_env: str = "SATSGATE_API_KEY"
     key_from_dotenv: bool = False
+    # Names (never values) taken from ./.env because the environment did not have them.
+    dotenv_names: tuple[str, ...] = ()
     # server.platform and where the buyer address comes from ("fly", "trusted_proxies" or "peer").
     platform: str = "auto"
     client_ip_source: str = "peer"
@@ -266,7 +276,7 @@ def _env_name(value: object, label: str) -> str:
 def _env_value(name: str, environ: Mapping[str, str] | None = None) -> str:
     raw = (os.environ if environ is None else environ).get(name)
     if raw is None or not raw.strip():
-        raise ConfigError(f"environment variable {name} is not set")
+        raise MissingEnvError(name)
     return raw.strip()
 
 
@@ -741,7 +751,56 @@ class _Redact(logging.Filter):
         return True
 
 
-def load_settings(path: str | Path) -> Settings:
+def secret_env_names(data: Mapping[str, object]) -> tuple[str, ...]:
+    """Every environment variable name the config reads a secret from, in config order.
+
+    Best effort on a config that is not valid yet: ``settings_from_mapping`` reports the problem.
+    """
+    names: list[str] = []
+
+    def add(value: object) -> None:
+        if isinstance(value, str) and _ENV_NAME.fullmatch(value) and value not in names:
+            names.append(value)
+
+    core = data.get("core")
+    mode = str(data.get("mode") or "paywall").strip()
+    if mode != "receipt":
+        add(core.get("api_key_env", "SATSGATE_API_KEY") if isinstance(core, Mapping) else "SATSGATE_API_KEY")
+    origin = data.get("origin")
+    add(origin.get("secret_env", "SATSGATE_ORIGIN_SECRET") if isinstance(origin, Mapping) else "SATSGATE_ORIGIN_SECRET")
+    receipt = data.get("receipt")
+    if mode == "receipt" and isinstance(receipt, Mapping):
+        add(receipt.get("previous_secrets_env"))
+    upstream = data.get("upstream")
+    inject = upstream.get("inject_headers") if isinstance(upstream, Mapping) else None
+    if isinstance(inject, list):
+        for item in inject:
+            if isinstance(item, Mapping):
+                add(item.get("value_env"))
+    return tuple(names)
+
+
+def _missing_env_message(name: str, env_path: Path, api_key_env: str) -> str:
+    folder = env_path.resolve().parent
+    if env_path.is_file():
+        where = f"environment variable {name} is not set, and ./.env does not have it (folder {folder})."
+    else:
+        where = f"environment variable {name} is not set, and there is no .env file in {folder}."
+    if name == api_key_env:
+        return (
+            f"{where} Start satsgate-proxy from the folder where satsgate init wrote .env, "
+            f"run satsgate init in this folder to create the key, or set {name} in the proxy's environment."
+        )
+    return f"{where} Add {name} to .env in this folder, or set it in the proxy's environment."
+
+
+def load_settings(path: str | Path, *, env_file: str | Path | None = None) -> Settings:
+    """Settings from a YAML file. Secrets come from the process environment.
+
+    With ``env_file`` (the command line passes ``.env``), a secret the config names and the
+    environment lacks (unset or blank) is taken from that file. The environment always wins,
+    and ``os.environ`` is never changed.
+    """
     config_path = Path(path)
     try:
         raw_text = config_path.read_text(encoding="utf-8")
@@ -751,7 +810,28 @@ def load_settings(path: str | Path) -> Settings:
         loaded = yaml.safe_load(raw_text)
     except yaml.YAMLError as exc:
         raise ConfigError("config is not valid YAML") from exc
-    return settings_from_mapping(_mapping(loaded, "config"))
+    data = _mapping(loaded, "config")
+    if env_file is None:
+        return settings_from_mapping(data)
+    from satsgate_proxy.dotenv import read_dotenv
+
+    env_path = Path(env_file)
+    dotenv = read_dotenv(env_path)
+    environ = dict(os.environ)
+    used: list[str] = []
+    for name in secret_env_names(data):
+        if not (environ.get(name) or "").strip() and (dotenv.get(name) or "").strip():
+            environ[name] = dotenv[name]
+            used.append(name)
+    try:
+        settings = settings_from_mapping(data, environ=environ)
+    except MissingEnvError as exc:
+        core = data.get("core")
+        key_env = core.get("api_key_env", "SATSGATE_API_KEY") if isinstance(core, Mapping) else "SATSGATE_API_KEY"
+        raise ConfigError(_missing_env_message(exc.name, env_path, str(key_env))) from exc
+    if not used:
+        return settings
+    return replace(settings, dotenv_names=tuple(used), key_from_dotenv=settings.api_key_env in used)
 
 
 # Platform mode: a platform with no file to mount (Render, Railway, Cloud Run) gives the whole
