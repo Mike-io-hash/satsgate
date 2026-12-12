@@ -27,7 +27,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from satsgate import files, guide
+from satsgate import invocation
+from satsgate import files, guide, modes
 from satsgate import terms as terms_flow
 from satsgate.init import (
     DEFAULT_API,
@@ -308,8 +309,7 @@ def _show_invoice(console: _Console, options: TryOptions, state: _TryState, addr
     console.say(invoice)
     expires = challenge.get("invoice_expires_at")
     if isinstance(expires, int):
-        minutes = max(1, int((expires - time.time()) // 60))
-        console.say(f"The invoice expires in about {minutes} minutes.")
+        console.say(f"The invoice expires in {modes.about_expiry(expires)}.")
 
 
 def _paid(run: _Run, state: _TryState, console: _Console, started: float, body: Any, address: str) -> None:
@@ -964,6 +964,7 @@ def run_try(
     stdin = stdin if stdin is not None else sys.stdin
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
+    stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdin) and not options.json_mode and not options.no_wait
     console = _Console(stdin, stdout, stderr, human=human)
     run = _Run(status="ready")

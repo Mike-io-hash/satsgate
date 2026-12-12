@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-12
+
+`satsgate` 0.13.0 (CLI). Pins: `satsgate-sdk>=0.11.2,<0.12`, `satsgate-proxy>=0.21.1,<0.22`, extra `mcp`: `satsgate-mcp>=0.15.1,<0.16`. No new dependency.
+
+### Added
+- Every command the CLI prints (closing lines, `next_steps`, `action_required`, `error.fix`, prompts, the referral line, the JSON) is spelled the way you started it: `uvx satsgate ...`, `python -m satsgate ...`, or `satsgate ...` when that command is on your `PATH`. A `satsgate` script that is not on `PATH` (pip with Python from the Microsoft Store, for example) prints `python -m satsgate ...`. Proxy commands follow the same rule (`uvx satsgate-proxy`, `python -m satsgate_proxy`, `satsgate-proxy`).
+- `satsgate referral` shows `install_pip` as the command to share when you started with pip, and `init --json` adds `referral.install_pip` when the API sends it.
+- `--json` for protect, SDK and MCP: when no route or tool list is found, `action_required` has `catalog_not_detected` with the command to read it again (`--redetect`). A person reads, before the read, that the API or MCP server must be running.
+- The price table names the default free paths (`Default free paths: ...`).
+- Hosted gate, a person: when nothing has a price the gate can sell, init opens the price table to add a route instead of stopping with exit 2. Agents still get `no_routes`.
+- `gate_receipts` reads the site secret from `./.env` when neither `SATSGATE_ORIGIN_SECRET` nor `SATSGATE_SITE_SECRET` is in the environment (the environment wins; the same conflict rule applies).
+- Hosted gate, terms (CLI only): a new site needs the current terms version. A person is shown the declaration and asked; an agent needs `--accept-terms`. Without it no site is created: `status` is `terms_required` and `action_required` has the full command (`--site`, `--public-url`, `--price`, `--accept-terms`). With it, the site is created with that version. Existing sites are not asked again. The closing lines say when the accepted version is older than the current one.
+- MCP seller closing: the two ways to price tools with `protect()` (the prices file, or `@paid_tool` with `protect(mcp.streamable_http_app())`).
+- SDK closing: how to install `satsgate-sdk`, and the snippet uses `SatsgateClient()` with no arguments.
+
+### Changed
+- The proxy start command has no `--env-file .env` (`satsgate-proxy` 0.21.1 reads `./.env` by itself): `start_command`, `next_steps` and `satsgate status`.
+- protect, SDK and MCP: `Ready.` is the last line, and the last item of `next_steps` in `--json` (it was the first, as `Ready. Prices are in ...`; that line is now `Prices are in ...`). It is left out while the terms are not accepted. The hosted gate still ends with `Live: ...` or `Not live yet ...`.
+- `chmod 600 .env` is only in `action_required` (a person reads it once, as `Action needed`), no longer also in `next_steps`. On Windows, where a file cannot be locked to the owner, there is no question, no `env_is_group_readable` and no `chmod`.
+- Hosted gate fixes keep this run's `--site` and `--public-url` (not when the fix names another site). A stop before the account exists keeps `--ref`.
+- Start hints use `python -m uvicorn <file>:app` (also in `satsgate price`).
+- `satsgate try` and `satsgate topup` say how long an invoice lasts in minutes, hours or days (`about 30 days`, not `about 43199 minutes`).
+- The hosted gate does not ask `api/mcp` (it sells HTTP routes only), says `1 route` in the singular, and never prints an error without a subject for a blank URL or site name. The mode menu says when a choice is not one of the options.
+- Docs: the temporary 0.12.0 notes are gone. The READMEs, `AGENTS.md` and the landing page start the proxy without loading `.env` by hand, and the landing page shows `python -m satsgate try` and the pip start next to `uvx`.
+
 ## [Package release] - 2026-12-11
 
 `satsgate-proxy` 0.21.1, `satsgate-sdk` 0.11.2 and `satsgate-mcp` 0.15.1. `satsgate` 0.12.0 is unchanged and picks them up through its pins (`satsgate-sdk>=0.11.1,<0.12`, `satsgate-proxy>=0.21.0,<0.22`, `satsgate-mcp>=0.15.0,<0.16`). No new dependency. Publish `satsgate-sdk`, then `satsgate-proxy` (PyPI, then the GHCR image once `verify-pypi` is green, as in `docs/publishing.md`), then `satsgate-mcp`.

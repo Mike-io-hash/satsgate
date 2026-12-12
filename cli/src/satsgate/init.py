@@ -30,6 +30,7 @@ from satsgate_proxy.config import ConfigError, Settings, key_fingerprint, load_s
 from satsgate_proxy.match import match_request
 from satsgate_sdk import PriceList, PricesError, SatsgateClient, SatsgateError, create_account
 
+from satsgate import invocation
 from satsgate import catalog as price_table
 from satsgate import cloudflare_target as cf_deploy
 from satsgate import files, fly as fly_deploy, guide, modes
@@ -66,7 +67,7 @@ _NETWORKS = {"test": "eip155:84532", "live": "eip155:8453"}
 
 
 def start_command(config: str = "satsgate-proxy.yaml") -> str:
-    return f"uvx --env-file .env satsgate-proxy --config {config}"
+    return f"uvx satsgate-proxy --config {config}"
 
 
 START_COMMAND = start_command()
@@ -477,7 +478,23 @@ def _apply_referral(run: _Run, api_url: str, key: str, transport: Any) -> None:
     run.referral_lines = list(outcome.get("lines") or [])
 
 
+def _keep_ref(run: _Run) -> None:
+    """A stop before the account exists: the fix keeps --ref, so the referral is not lost. After it, a re-run needs none."""
+    ref = getattr(run.options, "ref", None) if run.options is not None else None
+    if not ref or run.account_key:
+        return
+    for holder, key in ((run.error, "fix"), (run, "fix")):
+        value = holder.get(key) if isinstance(holder, dict) else getattr(holder, key, None)
+        if isinstance(value, str) and value.startswith("satsgate init") and "--ref" not in value:
+            value = f"{value} --ref {ref}"
+            if isinstance(holder, dict):
+                holder[key] = value
+            else:
+                setattr(holder, key, value)
+
+
 def _emit(console: _Console, run: _Run) -> None:
+    _keep_ref(run)
     if console.human:
         # Proxy (and Fly in proxy mode): the referral lines, then Ready. or the terms line, so that is last.
         # Protect, sdk and gate print those lines inside the closing block instead, exactly once.
@@ -1015,7 +1032,8 @@ def _prepare_env(
     if path.exists():
         existing = files.read_text(path)
         previous_mode = files.mode_of(path)
-        if previous_mode & 0o077:
+        # Windows cannot lock a file to the owner (files.permissions_restricted), so it gets no question and no chmod.
+        if files.permissions_restricted() and previous_mode & 0o077:
             if "env_is_group_readable" not in run.warnings:
                 run.warnings.append("env_is_group_readable")
             if console.human:
@@ -2035,8 +2053,6 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
             add(_LISTEN_DOCKER if options.docker else _LISTEN_LOCAL, "start")
     if "env_not_gitignored" in run.warnings:
         add("Add .env to .gitignore so the keys are not committed: echo .env >> .gitignore", "start")
-    if "env_is_group_readable" in run.warnings:
-        add("Make .env readable only by you, since it holds the proxy key: chmod 600 .env", "start")
     if run.lud21 and run.lud21.get("supported") is False:
         add(guide.guide_step("init", replace=True), "start")
     if run.kept_edited:
@@ -2076,7 +2092,7 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
         add(
             f"Protect the origin: {copied} was copied next to the config. Use it in your server so requests that skip "
             "the proxy are refused, and give the server SATSGATE_ORIGIN_SECRET from .env "
-            "(for example uvicorn app:app --env-file .env, which needs pip install python-dotenv).",
+            "(for example python -m uvicorn app:app --env-file .env, which needs pip install python-dotenv).",
             "start",
         )
     if not run.on_fly:
@@ -2091,7 +2107,7 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
         add(
             "A FastAPI or Starlette app can skip the proxy: put @paid(sats=10) under the route decorator of "
             "each priced route and add app = protect(app). Both come from satsgate. protect reads "
-            "SATSGATE_API_KEY from the environment or from ./.env: start the app from this folder, for example uvicorn app:app.",
+            "SATSGATE_API_KEY from the environment or from ./.env: start the app from this folder, for example python -m uvicorn app:app.",
             "optional",
         )
     else:
@@ -2099,20 +2115,30 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
             "An MCP Python server (MCPServer in mcp 2.x, FastMCP in mcp 1.x) can charge a tool in process, with no proxy: "
             "put @paid_tool(sats=10) under @mcp.tool() and add app = protect(mcp.streamable_http_app()). "
             "Both come from satsgate. Unmarked tools stay free. protect reads SATSGATE_API_KEY from the environment "
-            "or from ./.env: start the app from this folder, for example uvicorn server:app.",
+            "or from ./.env: start the app from this folder, for example python -m uvicorn server:app.",
             "optional",
         )
     for step in _usdc_steps(run, options):
         add(step, "optional")
     if run.terms_url:
-        if run.terms and run.terms.get("accepted"):
-            add(f"Terms: accepted (version {run.terms['version']}). {run.terms_url}", "optional")
-        else:
-            add(f"Terms: {run.terms_url}", "optional")
+        add(_terms_line(run), "optional")
     if run.kind_detected_note:
         add(run.kind_detected_note, "info")
     run.next_steps = steps
     run.step_groups = groups
+
+
+def _terms_line(run: _Run) -> str:
+    """Terms: the accepted version, and the current one when it is newer and not accepted yet."""
+    if not (run.terms and run.terms.get("accepted")):
+        return f"Terms: {run.terms_url}"
+    current = run.terms.get("current_version")
+    if run.terms.get("current_accepted") is False and isinstance(current, str) and current and current != run.terms["version"]:
+        return (
+            f"Terms: accepted (version {run.terms['version']}). The current version is {current}; "
+            f"to accept it, run satsgate status --accept-terms. {run.terms_url}"
+        )
+    return f"Terms: accepted (version {run.terms['version']}). {run.terms_url}"
 
 
 def _address_fix(options: InitOptions, *, human: bool) -> str:
@@ -2216,6 +2242,23 @@ def _fill_actions(run: _Run, options: InitOptions, *, human: bool) -> None:
                 "reason": "env_is_group_readable",
                 "detail": f".env holds {holds}, and other users on this machine can read it.",
                 "command": "chmod 600 .env",
+            }
+        )
+    if (
+        not human
+        and "catalog_not_detected" in run.warnings
+        and (options.mode in {"protect", "sdk"} or options.kind == "mcp")
+    ):
+        what = "tools" if options.kind == "mcp" else "routes"
+        server = "MCP server" if options.kind == "mcp" else "API"
+        where = (run.detection or {}).get("url") or options.upstream or (_MCP_UPSTREAM if options.kind == "mcp" else _API_UPSTREAM)
+        actions.append(
+            {
+                "reason": "catalog_not_detected",
+                "detail": f"No {what} list was found at {where}, so every {'tool' if options.kind == 'mcp' else 'path'} costs "
+                f"{price_table.DEFAULT_SATS} sats except the free ones. Start your {server} (or pass --upstream URL), then run "
+                f"init again to read its {what}.",
+                "command": _rerun(options, human=False, usdc=options.usdc, accept_terms=options.accept_terms) + " --redetect",
             }
         )
     if run.on_fly and run.mode == "proxy" and (options.framework or "none") == "none" and fly_deploy.upstream_is_public(options.upstream):
@@ -2539,11 +2582,17 @@ def _build_table(
         upstream = options.upstream or (_MCP_UPSTREAM if kind == "mcp" else _API_UPSTREAM)
         if kind == "mcp":
             url = upstream.rstrip("/") + options.mcp_path
-            console.step(f"Tools: reading tools/list from {url}, so you review prices instead of typing them.")
+            console.step(
+                f"Tools: reading tools/list from {url}, so you review prices instead of typing them. "
+                "Your MCP server must be running for this (or pass --upstream URL)."
+            )
             found, detail = price_table.detect_tools(url, _upstream_transport(transport))
             what = "tools"
         else:
-            console.step(f"Routes: reading the route list your API publishes at {upstream}, so you review prices instead of typing them.")
+            console.step(
+                f"Routes: reading the route list your API publishes at {upstream}, so you review prices instead of typing them. "
+                "Your API must be running for this (or pass --upstream URL)."
+            )
             found, detail = price_table.detect_openapi(upstream, _upstream_transport(transport))
             what = "routes"
             if _switch_to_detected_mcp(run, options, console, existing, transport, detail):
@@ -2698,6 +2747,7 @@ def _ask_mode(console: _Console) -> str:
             return "sdk"
         if choice == "4":
             return "gate"
+        console.say(modes.MODE_INVALID.format(choice=raw.strip()))
 
 
 _UPSTREAM_CANDIDATES = (_API_UPSTREAM, _MCP_UPSTREAM)
@@ -2988,18 +3038,15 @@ def _fill_app_steps(run: _Run, options: InitOptions, price_list: PriceList, pric
     )
     if "env_not_gitignored" in run.warnings:
         steps.append("Add .env to .gitignore so the keys are not committed: echo .env >> .gitignore")
-    if "env_is_group_readable" in run.warnings:
-        steps.append("Make .env readable only by you, since it holds the restricted key: chmod 600 .env")
     if run.lud21 and run.lud21.get("supported") is False:
         steps.append(guide.guide_step("init", replace=True))
     steps.extend(_usdc_steps(run, options))
     if run.terms_url:
-        if run.terms and run.terms.get("accepted"):
-            steps.append(f"Terms: accepted (version {run.terms['version']}). {run.terms_url}")
-        else:
-            steps.append(f"Terms: {run.terms_url}")
+        steps.append(_terms_line(run))
     if run.kind_detected_note:
         steps.append(run.kind_detected_note)
+    if not (run.terms is not None and not run.terms.get("can_charge")):
+        steps.append(modes.READY)  # last, as in the proxy closing; terms_required ends with the terms line instead
     run.next_steps = steps
     run.prices_file = prices_name
     # On Cloudflare the app runs from src/, next to the prices file.
@@ -3643,7 +3690,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             run.kind_locked = True
         elif kind is None and seen_kind == "api" and console.human:
             kind = "api"
-    if kind is None and console.human:
+    if kind is None and console.human and options.mode != "gate":  # the hosted gate sells HTTP routes only
         typed = console.ask("What are you charging for? [api/mcp] (Enter for api): ")
         if typed == "":
             kind = "api"
@@ -4101,6 +4148,7 @@ def run_init(
     stdin = stdin if stdin is not None else sys.stdin
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
+    stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdin) and not options.json_mode
     console = _Console(stdin, stdout, stderr, human=human)
     run = _Run(human=human)

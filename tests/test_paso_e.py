@@ -312,7 +312,9 @@ def test_group_readable_env_step_names_the_restricted_key(core: Core, work: Path
     env.chmod(0o644)
     code, body, _o, _e = invoke(work, core.transport, mode=mode, kind="api", prices=PRICES, usdc="off")
     assert code == 0, body
-    assert "Make .env readable only by you, since it holds the restricted key: chmod 600 .env" in body["next_steps"]
+    assert not any("chmod 600" in step for step in body["next_steps"])
+    action = next(item for item in body["action_required"] if item["reason"] == "env_is_group_readable")
+    assert action["command"] == "chmod 600 .env" and "the restricted key" in action["detail"]
     assert not any("proxy key" in step for step in body["next_steps"])
 
 
@@ -369,7 +371,7 @@ def test_price_sets_frees_removes_and_resets_default(tmp_path: Path) -> None:
         {"target": "/weather", "before": 10, "after": 15},
         {"target": "/stats", "before": 10, "after": "free"},
     ]
-    assert body["restart_command"] == "Restart your app to apply it, for example: uvicorn main:app"
+    assert body["restart_command"] == "Restart your app to apply it, for example: python -m uvicorn main:app"
     document = json.loads(path.read_text(encoding="utf-8"))
     assert document["prices"] == {"/weather": 15} and "/stats" in document["free"]
     assert PriceList.load(path).lookup("GET", "/weather").sats == 15

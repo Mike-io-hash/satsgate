@@ -130,9 +130,9 @@ def test_protect_and_sdk_human_referral_comes_before_the_closing(tmp_path: Path)
     core = _core(tmp_path)
     try:
         runs = (
-            ("protect", "api", [("/weather", 15)], "Ready. Prices are in"),
-            ("protect", "mcp", [("deep_search", 25)], "Ready. Prices are in"),
-            ("sdk", "api", [("/weather", 15)], "Ready. Prices are in"),
+            ("protect", "api", [("/weather", 15)], "Prices are in"),
+            ("protect", "mcp", [("deep_search", 25)], "Prices are in"),
+            ("sdk", "api", [("/weather", 15)], "Prices are in"),
         )
         for mode, kind, prices, marker in runs:
             work = tmp_path / f"{mode}-{kind}"
@@ -169,7 +169,7 @@ def test_protect_and_sdk_human_referral_comes_before_the_closing(tmp_path: Path)
             assert out.count("Wrote:") == 1
             assert out.index("Wrote:") < out.index("Account ")
             assert out.index("Share Satsgate:") < out.index(marker)
-            assert _nonempty(out)[-1] != "Ready."
+            assert _nonempty(out)[-1] == "Ready."
             assert marker in out
     finally:
         core.close()

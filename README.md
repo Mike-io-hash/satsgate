@@ -51,11 +51,11 @@ Published packages only. Option 2 (`pip`) is an alternative to Option 1 (`uv`), 
 
 Start the proxy, run from the same folder.
 
-Option 1 (`uv`): `uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml`.
+Option 1 (`uv`): `uvx satsgate-proxy --config satsgate-proxy.yaml`.
 
-Option 2 (`pip`): in `satsgate` 0.12.0 the proxy does not read `.env` by itself, so load it first. On macOS and Linux, run `set -a; . ./.env; set +a`, then `python -m satsgate_proxy --config satsgate-proxy.yaml`. On Windows PowerShell, load `.env` with the command in [cli/README.md](cli/README.md#start) or [proxy/README.md](proxy/README.md#install), then run `python -m satsgate_proxy --config satsgate-proxy.yaml`.
+Option 2 (`pip`): `python -m satsgate_proxy --config satsgate-proxy.yaml`. The proxy reads `./.env` by itself (a variable already set in the environment wins).
 
-In 0.12.0, the commands that `init` prints at the end may still start with `uvx` or with plain `satsgate`, whichever way you started it. If you chose Option 2, run them as `python -m satsgate ...` and `python -m satsgate_proxy ...`.
+The commands that `init` prints at the end follow the way you started it: `uvx satsgate ...` or `python -m satsgate ...`.
 
 Docker, after `init` writes the compose file:
 
@@ -206,10 +206,10 @@ Paying also needs `SATSGATE_MCP_NWC_URI` or the USD caps in that env block. Wall
 
 | Package | Where |
 | --- | --- |
-| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.12.0 |
+| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.13.0 |
 | `satsgate-sdk` | [PyPI](https://pypi.org/project/satsgate-sdk/) 0.11.1 |
-| `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.21.0 and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
-| `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) 0.15.0 |
+| `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.21.1 and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
+| `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) 0.15.1 |
 
 OpenAPI: [https://api.satsgate.org/openapi.json](https://api.satsgate.org/openapi.json). Works with core 0.20.3 or later.
 

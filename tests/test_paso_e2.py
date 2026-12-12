@@ -210,7 +210,7 @@ def test_rerun_from_a_fresh_folder_finds_the_site_by_public_url(world, tmp_path)
     (other / ".satsgate" / "account.env").write_text((work / ".satsgate" / "account.env").read_text())
     code, body, _out, _err = _gate(other, core, origin, public_url=ORIGIN)
     assert code == 3 and body["error"]["code"] == "origin_secret_missing"
-    assert body["error"]["fix"] == "satsgate init --mode gate --rotate-secret"
+    assert body["error"]["fix"] == f"satsgate init --mode gate --rotate-secret --public-url {ORIGIN}"
     assert len(_sites(core, work)) == 1
     code, body, _out, _err = _gate(other, core, origin, public_url=ORIGIN, rotate_secret=True)
     assert code == 0 and body["gate"]["secret"] == "rotated"
@@ -471,7 +471,7 @@ def test_route_limit_with_groups_explains_the_count(world, monkeypatch):
     assert code == 3 and body["error"]["code"] == "route_limit"
     message = body["error"]["message"]
     assert "(1 group and 3 exact paths; a path inside a group that has a price of its own counts as one more route)" in message
-    assert body["error"]["fix"] == "satsgate init --mode gate --price '/reports/**=20'"
+    assert body["error"]["fix"] == f"satsgate init --mode gate --price '/reports/**=20' --site shop-api --public-url {ORIGIN}"
 
 
 def test_route_limit_without_groups_keeps_the_text(world, monkeypatch):

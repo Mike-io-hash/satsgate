@@ -405,7 +405,7 @@ def test_price_without_fly_is_unchanged(core: Core, tmp_path: Path) -> None:
             return False
 
     assert run_price(PriceOptions(changes=[("/hello", 15)], json_mode=True, cwd=work), stdout=_Buf()) == 0
-    assert json.loads("".join(captured))["restart_command"] == "Restart your app to apply it, for example: uvicorn main:app"
+    assert json.loads("".join(captured))["restart_command"] == "Restart your app to apply it, for example: python -m uvicorn main:app"
 
 
 # ---------------------------------------------------------------- docs

@@ -36,7 +36,7 @@ def test_rl_1_1_release_tags_match_the_tree() -> None:
     expected = {
         "proxy-v0.21.1": ("satsgate-proxy", "0.21.1"),
         "mcp-v0.15.1": ("satsgate-mcp", "0.15.1"),
-        "satsgate-v0.12.0": ("satsgate", "0.12.0"),
+        "satsgate-v0.13.0": ("satsgate", "0.13.0"),
         "sdk-v0.11.2": ("satsgate-sdk", "0.11.2"),
     }
     for tag, (dist, version) in expected.items():
@@ -49,8 +49,8 @@ def test_rl_1_2_satsgate_pins_the_new_minors() -> None:
     import tomllib
 
     project = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["dependencies"] == ["satsgate-sdk>=0.11.1,<0.12", "satsgate-proxy>=0.21.0,<0.22", "segno>=1.6.0"]
-    assert project["optional-dependencies"]["mcp"] == ["satsgate-mcp>=0.15.0,<0.16"]
+    assert project["dependencies"] == ["satsgate-sdk>=0.11.2,<0.12", "satsgate-proxy>=0.21.1,<0.22", "segno>=1.6.0"]
+    assert project["optional-dependencies"]["mcp"] == ["satsgate-mcp>=0.15.1,<0.16"]
 
 
 def test_rl_1_3_current_docs_do_not_call_released_features_unreleased() -> None:
@@ -65,7 +65,9 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [Package release] - 2026-12-11"
+    assert heading == "## [0.13.0] - 2026-12-12"
+    pr2b_cli, after = after.split("## [Package release] - 2026-12-11\n", 1)
+    assert "`satsgate` 0.13.0" in pr2b_cli and "`--env-file .env`" in pr2b_cli and "## [" not in pr2b_cli
     pr2a_packages, after = after.split("## [0.21.2] - 2026-12-11\n", 1)
     assert "`satsgate-proxy` 0.21.1" in pr2a_packages and "`satsgate-sdk` 0.11.2" in pr2a_packages
     assert "`satsgate-mcp` 0.15.1" in pr2a_packages and "`satsgate` 0.12.0 is unchanged" in pr2a_packages

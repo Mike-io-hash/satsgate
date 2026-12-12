@@ -45,7 +45,7 @@ Most people do not install the proxy by hand: `satsgate init` writes the config 
 Option 1 (`uv`). No install, run the proxy with a config that `satsgate init` wrote:
 
 ```bash
-uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
+uvx satsgate-proxy --config satsgate-proxy.yaml
 ```
 
 Option 2 (`pip`):
@@ -54,19 +54,9 @@ Option 2 (`pip`):
 pip install satsgate-proxy
 ```
 
-(`pip install satsgate` installs the proxy too.) Then run it from the folder where `init` wrote `satsgate-proxy.yaml` and `.env`. In `satsgate-proxy` 0.21.0 the proxy does not read `.env` by itself, so load it first. From 0.21.1 it reads `./.env` by itself (a variable already set in the environment wins), so `satsgate-proxy --config satsgate-proxy.yaml` is enough in that folder.
-
-macOS and Linux:
+(`pip install satsgate` installs the proxy too.) Then run it from the folder where `init` wrote `satsgate-proxy.yaml` and `.env`. Since 0.21.1 it reads `./.env` by itself (a variable already set in the environment wins):
 
 ```bash
-set -a; . ./.env; set +a
-python -m satsgate_proxy --config satsgate-proxy.yaml
-```
-
-Windows PowerShell:
-
-```powershell
-Get-Content .env | ForEach-Object { if ($_ -match '^(SATSGATE_[A-Z0-9_]+)=(.*)$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] } }
 python -m satsgate_proxy --config satsgate-proxy.yaml
 ```
 
@@ -105,16 +95,14 @@ Satsgate never custodies, receives, forwards, or refunds buyer funds. The USDC m
 Option 1 (`uv`):
 
 ```bash
-uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml
+uvx satsgate-proxy --config satsgate-proxy.yaml
 ```
 
-Option 2 (`pip`): load `.env` first, as shown in [Install](#install), then:
+Option 2 (`pip`), from the same folder (it reads `./.env` by itself):
 
 ```bash
 python -m satsgate_proxy --config satsgate-proxy.yaml
 ```
-
-In `satsgate` 0.12.0, some commands that `init` prints at the end may still start with `uvx` or with plain `satsgate`, whichever way you started it. If you chose Option 2, run them as `python -m satsgate ...` and `python -m satsgate_proxy ...`.
 
 **Manual path**, only if you already have an account key (`sg_...`) and want to do each step yourself:
 

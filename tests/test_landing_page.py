@@ -428,7 +428,7 @@ _APPROVED = (
     "Both protocols on one 402",
     "Lightning, and USDC on Base if you turn it on.",
     "Minutes to a first payment",
-    "Once you have a Lightning Address, <code>uvx satsgate try</code> shows a real payment unlock a request in about five minutes.",
+    "Once you have a Lightning Address, <code>uvx satsgate try</code> (or <code>python -m satsgate try</code>) shows a real payment unlock a request in about five minutes.",
     "How it works",
     "Run the command in your project. It asks for one Lightning Address and sets up the proxy, protect(app) or the hosted gate.",
     "Buyers and their agents get a 402 with a Lightning invoice and, if you turn it on, USDC on Base.",
@@ -471,7 +471,7 @@ _READING_ORDER = (
     "Both protocols on one 402",
     "Lightning, and USDC on Base if you turn it on.",
     "Minutes to a first payment",
-    "Once you have a Lightning Address, uvx satsgate try shows a real payment unlock a request in about five minutes.",
+    "Once you have a Lightning Address, uvx satsgate try (or python -m satsgate try) shows a real payment unlock a request in about five minutes.",
     "How it works",
     "Run the command in your project. It asks for one Lightning Address and sets up the proxy, protect(app) or the hosted gate.",
     "Buyers and their agents get a 402 with a Lightning invoice and, if you turn it on, USDC on Base.",
@@ -489,7 +489,7 @@ _READING_ORDER = (
     "For",
     "Developers and small teams with an API, an MCP server or a tool, especially when the buyers are AI agents.",
     "Start",
-    "Run uvx satsgate init. An agent adds --json, which does not prompt.",
+    "Run uvx satsgate init, or with pip: pip install satsgate, then python -m satsgate init. An agent adds --json, which does not prompt.",
     "Docs",
 )
 
@@ -647,7 +647,7 @@ def test_placeholders_stay_only_in_the_referral_commands() -> None:
     assert index.count("uvx satsgate init") == 2
     assert "<pre><code>uvx satsgate init</code></pre>" in index
     assert "<pre><code>pip install satsgate\npython -m satsgate init</code></pre>" in index
-    assert "<dd>Run <code>uvx satsgate init</code>. An agent adds <code>--json</code>, which does not prompt.</dd>" in index
+    assert "<dd>Run <code>uvx satsgate init</code>, or with pip: <code>pip install satsgate</code>, then <code>python -m satsgate init</code>. An agent adds <code>--json</code>, which does not prompt.</dd>" in index
     assert '<a href="/terms">Terms</a>' in index
     assert "/terms#referral-program" not in index
     pip_command = "python -m satsgate init --ref " + REF_PLACEHOLDER
@@ -658,7 +658,7 @@ def test_placeholders_stay_only_in_the_referral_commands() -> None:
     assert ref.count(pip_command) == 1
     assert f"<pre><code>pip install satsgate\n{pip_command}</code></pre>" in ref
     assert f"<pre><code>{command}</code></pre>" in ref
-    assert f"<dd>Run <code>{command}</code>. An agent adds <code>--json</code>, which does not prompt.</dd>" in ref
+    assert f"<dd>Run <code>{command}</code>, or with pip: <code>pip install satsgate</code>, then <code>python -m satsgate init</code>. An agent adds <code>--json</code>, which does not prompt.</dd>" in ref
     assert "Someone shared Satsgate with you." in ref
     assert 'href="/terms#referral-program"' in ref
 
@@ -712,7 +712,7 @@ def test_css_off_reading_order() -> None:
     ref_order[-2] = (
         "Run uvx satsgate init --ref "
         + REF_PLACEHOLDER
-        + ". An agent adds --json, which does not prompt."
+        + ", or with pip: pip install satsgate, then python -m satsgate init. An agent adds --json, which does not prompt."
     )
     for page, order in ((index, index_order), (ref, ref_order)):
         text = _visible_text(page)

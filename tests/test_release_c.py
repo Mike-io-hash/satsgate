@@ -92,8 +92,8 @@ def test_t_c_1_3_wheels_declare_apache_and_cli_license_matches(tmp_path: Path) -
 def test_t_c_1_4_versions_match() -> None:
     """Pinned versions. T-D.1.3 below reuses this instead of copying it."""
     projects = {path: project for path, project in _projects()}
-    assert projects[ROOT / "cli" / "pyproject.toml"]["version"] == "0.12.0"
-    assert '__version__ = "0.12.0"' in _text(ROOT / "cli" / "src" / "satsgate" / "__init__.py")
+    assert projects[ROOT / "cli" / "pyproject.toml"]["version"] == "0.13.0"
+    assert '__version__ = "0.13.0"' in _text(ROOT / "cli" / "src" / "satsgate" / "__init__.py")
     assert projects[ROOT / "sdk" / "python" / "pyproject.toml"]["version"] == "0.11.2"
     assert '__version__ = "0.11.2"' in _text(ROOT / "sdk" / "python" / "src" / "satsgate_sdk" / "__init__.py")
     assert projects[ROOT / "proxy" / "pyproject.toml"]["version"] == "0.21.1"
@@ -134,7 +134,7 @@ def test_t_c_1_6_installed_script_and_module_print_the_version(tmp_path: Path) -
     from satsgate_proxy import __version__ as proxy_version
     from satsgate_sdk import __version__ as sdk_version
 
-    assert satsgate.__version__ == "0.12.0"
+    assert satsgate.__version__ == "0.13.0"
     assert sdk_version == "0.11.2"
     assert proxy_version == "0.21.1"
     if shutil.which("python3") is None:

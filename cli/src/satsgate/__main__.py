@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from satsgate import __version__
+from satsgate import __version__, invocation
 from satsgate.catalog import CatalogError, parse_flag, parse_price
 from satsgate.init import InitOptions, parse_paid_tool, run_init
 from satsgate.referral import ReferralOptions, run_referral
@@ -399,6 +399,8 @@ def run(argv: list[str] | None = None) -> int:
 
 
 def main(argv: list[str] | None = None) -> None:
+    # Every command this run prints is spelled the way it was started (uvx, python -m, or satsgate on PATH).
+    invocation.set_style(invocation.detect())
     raise SystemExit(run(argv))
 
 

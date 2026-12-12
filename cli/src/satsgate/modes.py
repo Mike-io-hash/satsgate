@@ -6,6 +6,7 @@ Every text a seller reads about a mode lives here, so ``init``, ``status`` and t
 from __future__ import annotations
 
 import json
+import time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ MODE_QUESTION = (
     "  4) On the hosted gate: buyers pay at gate.satsgate.org, your app checks a receipt. Needs a public https URL. HTTP APIs only."
 )
 MODE_PROMPT = "Choose 1, 2, 3 or 4 [1]: "
+MODE_INVALID = "{choice} is not one of the options. Type 1, 2, 3 or 4, or press Enter for 1."
 GATE_MCP_PROTECT_PROMPT = (
     "The hosted gate sells HTTP routes, not MCP tools. Switch to option 2 (inside your Python app, protect())? [Y/n] "
 )
@@ -54,6 +56,22 @@ PRICES_EXISTS_ERROR = (
 
 def _unit(count: int, one: str, many: str) -> str:
     return f"{count} {one if count == 1 else many}"
+
+
+def about_minutes(minutes: int) -> str:
+    """A time left for a person: about 15 minutes, about 2 hours, about 1 day, about 30 days."""
+    minutes = max(1, int(minutes))
+    if minutes < 120:
+        return f"about {_unit(minutes, 'minute', 'minutes')}"
+    if minutes < 24 * 60:
+        return f"about {_unit(minutes // 60, 'hour', 'hours')}"
+    return f"about {_unit(max(1, round(minutes / (24 * 60))), 'day', 'days')}"
+
+
+def about_expiry(expires_at: int, now: float | None = None) -> str:
+    """about_minutes until a Unix time (never less than one minute)."""
+    now = time.time() if now is None else now
+    return about_minutes(max(1, int((int(expires_at) - now) // 60)))
 
 
 def format_sats(balance_msat: int) -> str:
@@ -172,17 +190,22 @@ def snippet_for(mode: str, kind: str, prices_file: str = PRICES_FILE) -> str:
     return _named(SNIPPET_MCP if kind == "mcp" else SNIPPET_PROTECT, prices_file)
 
 
-START_PROTECT = "uvicorn main:app"
-START_MCP = "uvicorn server:app"
+START_PROTECT = "python -m uvicorn main:app"
+START_MCP = "python -m uvicorn server:app"
+MCP_TWO_WAYS = [
+    "Two ways to price MCP tools with protect():",
+    '- protect(mcp, prices="satsgate-prices.json"): every price comes from the prices file init wrote. '
+    "Change one with satsgate price tool=SATS.",
+    "- @paid_tool(sats=25) under @mcp.tool(), then app = protect(mcp.streamable_http_app()): each price lives next to its "
+    "tool in your code. Both come from satsgate.",
+]
+SDK_INSTALL = "pip install satsgate-sdk (or, in a uv project: uv add satsgate-sdk)"
+READY = "Ready."
 
-SNIPPET_SDK = '''import os
-from satsgate_sdk import PriceList, SatsgateClient, SatsgateError
+SNIPPET_SDK = '''from satsgate_sdk import PriceList, SatsgateClient, SatsgateError
 
 prices = PriceList.load("satsgate-prices.json")
-sg = SatsgateClient(
-    base_url="https://api.satsgate.org",
-    api_key=os.environ["SATSGATE_API_KEY"],
-)
+sg = SatsgateClient()  # SATSGATE_API_KEY from the environment or ./.env
 
 
 def paywall(method, path, url, headers, buyer_ip):
@@ -237,7 +260,7 @@ def closing_lines(
     if mode == "protect" and cloudflare:
         what = "your MCP server object (mcp)" if kind == "mcp" else "your app"
         return [
-            f"Ready. Prices are in {prices_file}: {summary}",
+            f"Prices are in {prices_file}: {summary}",
             "",
             f"Add this to src/server.py, after you create {what}:",
             "",
@@ -258,7 +281,7 @@ def closing_lines(
         start = START_MCP if kind == "mcp" else START_PROTECT
         install = "pip install mcp" if kind == "mcp" else "pip install fastapi"
         lines = [
-            f"Ready. Prices are in {prices_file}: {summary}",
+            f"Prices are in {prices_file}: {summary}",
             "",
             f"Add this to your code, after you create {what}:",
             "",
@@ -269,6 +292,7 @@ def closing_lines(
             f"    {start}  (use your own file and app names)",
             "",
             f"Your app also needs its own packages, for example: {install}",
+            *(MCP_TWO_WAYS if kind == "mcp" else []),
             (
                 "No proxy to run. A call without payment to a priced tool gets a 402 that carries a Lightning invoice. "
                 "Free tools are untouched."
@@ -280,7 +304,10 @@ def closing_lines(
         ]
         return lines
     return [
-        f"Ready. Prices are in {prices_file}: {summary}",
+        f"Prices are in {prices_file}: {summary}",
+        "",
+        f"Install the SDK where your code runs: {SDK_INSTALL}",
+        "SatsgateClient() reads SATSGATE_API_KEY from the environment or from ./.env, so start your code from this folder.",
         "",
         "Paste this into your code. It is the whole flow: free paths, Lightning and USDC.",
         "Call paywall() before you answer a request, and answer with its 402 when it returns one:",

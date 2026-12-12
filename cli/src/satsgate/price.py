@@ -14,6 +14,7 @@ from typing import Any, TextIO
 
 import yaml
 
+from satsgate import invocation
 from satsgate import catalog as price_table
 from satsgate import cloudflare_target as cf_deploy
 from satsgate import files, fly as fly_deploy, modes
@@ -249,6 +250,7 @@ def run_price(
 ) -> int:
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
+    stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdout) and not options.json_mode
     console = _Console(sys.stdin, stdout, stderr, human=human)
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()

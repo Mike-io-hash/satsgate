@@ -80,14 +80,14 @@
     ],
     "note": "Lightning Address providers that advertised LUD-21 verify on the date above. Alphabetical. Not an endorsement. The live check on your own address is what counts."
   },
-  "start_command": "uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml",
+  "start_command": "uvx satsgate-proxy --config satsgate-proxy.yaml",
   "next_steps": [
-    "Start the proxy: uvx --env-file .env satsgate-proxy --config satsgate-proxy.yaml",
+    "Start the proxy: uvx satsgate-proxy --config satsgate-proxy.yaml",
     "The proxy listens on 127.0.0.1:8080. Buyers reach it through your public URL: https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md",
     "Get a Lightning Address that advertises LUD-21 verify, then run satsgate init --lightning-address NEW --replace-lightning-address. Providers that advertised it on 2026-11-27: Alby, Blink, Blitz, Coinos, npub.cash, Speed, Stacker News. The live check is what counts.",
     "Protect the origin: requests that skip the proxy are not charged. Run satsgate init --framework fastapi (or express, nginx) to copy a check that refuses them, and give your server SATSGATE_ORIGIN_SECRET from .env.",
     "Behind Caddy: the packaged Caddy snippet forwards requests but does not check the proxy signature. Pair it with one of the checks above.",
-    "A FastAPI or Starlette app can skip the proxy: put @paid(sats=10) under the route decorator of each priced route and add app = protect(app). Both come from satsgate. protect reads SATSGATE_API_KEY from the environment or from ./.env: start the app from this folder, for example uvicorn app:app.",
+    "A FastAPI or Starlette app can skip the proxy: put @paid(sats=10) under the route decorator of each priced route and add app = protect(app). Both come from satsgate. protect reads SATSGATE_API_KEY from the environment or from ./.env: start the app from this folder, for example python -m uvicorn app:app.",
     "To also accept USDC on Base, run satsgate init --usdc. It gives you a link to connect a wallet."
   ],
   "action_required": [],
