@@ -257,7 +257,7 @@ def apply_change(
     """Set a price (`None` with source `remove` drops or resets the row). Raises with the fix.
 
     `drop` is the `satsgate price` command: removal deletes the row whatever its source.
-    The init price editor leaves `drop` false, so a detected or kept row only loses its explicit price.
+    `satsgate price` and the interactive editor pass `drop=True`.
     """
     if catalog.kind == "api":
         if not target.startswith("/"):
@@ -756,22 +756,24 @@ def _numbered_table_lines(catalog: Catalog, expanded: set[str]) -> list[str]:
     return lines
 
 
-def _listed_example(catalog: Catalog) -> tuple[str, int] | None:
-    """The first route or tool that is not a default free path and not the catch-all, with its full-list number."""
-    for number, row in enumerate(_display_rows(catalog), start=1):
+def _listed_example(catalog: Catalog, expanded: set[str]) -> tuple[str, int] | None:
+    """The first listed row shown in this view, and its number in that view."""
+    for number, row in enumerate(_shown_rows(catalog, expanded), start=1):
         if row.target == catalog.default_target or row.source == "free_default":
             continue
         return row.target, number
     return None
 
 
-def editor_help(catalog: Catalog) -> str:
-    """Help for the table on screen. The examples are rows from this table."""
+def editor_help(catalog: Catalog, expanded: set[str] | None = None) -> str:
+    """Help for the table on screen. The examples are rows from the view on screen."""
+    expanded = expanded if expanded is not None else set()
     tail = " Separate several changes with commas. `u` turns USDC on or off. Press Enter on an empty line to confirm."
-    listed = _listed_example(catalog)
+    shown = _shown_rows(catalog, expanded)
+    listed = _listed_example(catalog, expanded)
     if catalog.kind == "mcp":
         if listed is None:
-            number = next(index for index, row in enumerate(_display_rows(catalog), start=1) if row.target == MCP_DEFAULT)
+            number = next(index for index, row in enumerate(shown, start=1) if row.target == MCP_DEFAULT)
             return (
                 "Type a change and press Enter. Examples: "
                 f'"{number}=15" or "default=15" sets the price of every other tool.' + tail
@@ -783,7 +785,7 @@ def editor_help(catalog: Catalog) -> str:
             f'"{tool}=remove" drops a row, "default=15" changes the price of every other tool.' + tail
         )
     if listed is None:
-        number = next(index for index, row in enumerate(_display_rows(catalog), start=1) if row.target == CATCH_ALL)
+        number = next(index for index, row in enumerate(shown, start=1) if row.target == CATCH_ALL)
         return (
             "Type a change and press Enter. Examples: "
             f'"{number}=15" or "default=15" sets the price of every other path, "/health=5" gives /health a price.'
@@ -808,10 +810,10 @@ def _no_row(catalog: Catalog, typed: str, count: int) -> str:
 
 
 def _split_item(item: str) -> tuple[str, str | None]:
-    """Target and value. `=` wins when the text after the last one has no spaces; otherwise the last space."""
+    """Target and value. `=` wins when the text after the last one, stripped, has no spaces."""
     if "=" in item:
         left, _, right = item.rpartition("=")
-        if " " not in right:
+        if " " not in right.strip():
             return left.strip(), right.strip() or None
     left, sep, right = item.rpartition(" ")
     if not sep or not left.strip():
@@ -830,20 +832,17 @@ def _apply_one(catalog: Catalog, item: str, expanded: set[str], *, in_batch: boo
         return _missing_price(item)
     target, value = _split_item(item)
     if target.isdigit() and not _named_tool(catalog, target):
-        if grouped:
-            keys = _multi_group_keys(catalog)
-            if value is not None and 1 <= int(target) <= len(keys):
-                return (
-                    f'{target} is a group here. Type {target} to open it, or "all" to list every route; '
-                    "then use row numbers, or the route itself."
-                )
-            if value is not None:
-                return f'There is no group {target}. Type a number from the list, or "all".'
-        rows = _display_rows(catalog) if not grouped else _shown_rows(catalog, expanded)
+        rows = _shown_rows(catalog, expanded)
         index = int(target) - 1
-        if index < 0 or index >= len(rows):
+        if 0 <= index < len(rows):
+            target = rows[index].target
+        elif grouped and value is not None and 1 <= int(target) <= len(_multi_group_keys(catalog)):
+            return (
+                f'{target} is a group here. Type {target} to open it, or "all" to list every route; '
+                "then use row numbers, or the route itself."
+            )
+        else:
             return _no_row(catalog, target, len(rows))
-        target = rows[index].target
     elif not _named_tool(catalog, target) and target.lower() == "default":
         target = catalog.default_target
     if value is None:
@@ -877,7 +876,7 @@ def review(
         say("\n".join(table_lines(catalog, expanded, numbered=True)))
 
     draw()
-    say(editor_help(catalog))
+    say(editor_help(catalog, expanded))
     while True:
         answer = ask("> ").strip()
         if not answer:
@@ -889,7 +888,7 @@ def review(
             return
         lowered = answer.lower()
         if lowered in {"?", "help"}:
-            say(editor_help(catalog))
+            say(editor_help(catalog, expanded))
             continue
         if lowered in {"u", "usdc", "usdc on", "usdc off"}:
             if not can_toggle_usdc:

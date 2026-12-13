@@ -212,16 +212,46 @@ def test_column_grows_up_to_64_and_a_longer_route_is_not_cut() -> None:
 
 def test_grouped_numbers_start_at_1_and_all_lists_rows() -> None:
     table = price_table.new_catalog("api")
-    routes = [f"/g{group}/r{item}" for group in range(1, 7) for item in range(5)]
+    routes = [f"/g{group}/r{item}" for group in range(1, 8) for item in range(5)]
     price_table.add_detected(table, routes)
-    said = _drive(table, ["6=15\n", "all\n", "\n"])
+    said = _drive(table, ["7=15\n", "all\n", "\n"])
     text = _joined(said)
     assert "[1] /g1/**" in text
-    assert "[6] /g6/**" in text
-    assert '6 is a group here. Type 6 to open it, or "all" to list every route; then use row numbers, or the route itself.' in text
+    assert "[7] /g7/**" in text
+    assert '7 is a group here. Type 7 to open it, or "all" to list every route; then use row numbers, or the route itself.' in text
     assert "   1  /health" in text
     assert "/g1/r0" in text
-    assert table.find("/g6/r0") is not None and table.find("/g6/r0").price is None
+    assert table.find("/g7/r0") is not None and table.find("/g7/r0").price is None
+
+
+def test_grouped_row_numbers_edit_the_row_on_screen() -> None:
+    table = price_table.new_catalog("api")
+    routes = [f"/g{group}/r{item}" for group in range(4) for item in range(8)]
+    routes.append("/solo")
+    price_table.add_detected(table, routes)
+    assert '"/solo=15" or "6=15"' in price_table.editor_help(table)
+    _drive(table, ["6=15\n", "1\n", "7=15\n", "all\n", "6=15\n", "\n"])
+    solo = table.find("/solo")
+    first = table.find("/g0/r0")
+    second = table.find("/g0/r1")
+    assert solo is not None and solo.price == 15
+    assert second is not None and second.price == 15
+    assert first is not None and first.price == 15
+
+
+def test_spaces_around_equals_are_ignored() -> None:
+    by_number = _api_table(_ROUTES)
+    _drive(by_number, ["6 = 15\n", "\n"])
+    numbered = by_number.find("/v1/ports")
+    assert numbered is not None and numbered.price == 15
+    by_route = _api_table(_ROUTES)
+    _drive(by_route, ["/v1/ports = 15\n", "\n"])
+    routed = by_route.find("/v1/ports")
+    assert routed is not None and routed.price == 15
+    spaced = price_table.new_catalog("api")
+    said = _drive(spaced, ["/a b\n", "\n"])
+    assert "b is not a price" in _joined(said)
+    assert spaced.find("/a") is None
 
 
 def test_help_examples_use_a_real_route_and_the_catch_all_number() -> None:
