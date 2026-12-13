@@ -34,6 +34,7 @@ from satsgate import files, guide, modes
 from satsgate import terms as terms_flow
 from satsgate.init import (
     DEFAULT_API,
+    _MAX_ADDRESS_RETRIES,
     _account_path,
     _client,
     _Console,
@@ -52,6 +53,7 @@ from satsgate.init import (
     _validate_yaml,
     key_preview,
     looks_like_lightning_address,
+    normalize_address,
     save_last_check,
     validate_api_url,
 )
@@ -71,6 +73,24 @@ _DIFFERENT_WALLET = (
     "Pay from a different wallet than the one behind {address}. Some wallets cannot pay their own invoice."
 )
 _REAL_MONEY = "This is a real Lightning payment of {sats} sats. It goes to {address}, your own address."
+_ADDRESS_PROMPT = "Lightning Address that receives the test payment (Enter if you don't have one): "
+_ADDRESS_RETRY = (
+    "That is not a Lightning Address. It looks like name@domain, with one @ and no spaces. Type it again."
+)
+
+
+def _ask_try_address(console: _Console) -> str:
+    """Ask for the address. A typo is asked again, up to 3 times. Enter alone stops at once."""
+    typed = ""
+    for attempt in range(_MAX_ADDRESS_RETRIES):
+        typed = normalize_address(console.ask(_ADDRESS_PROMPT))
+        if not typed:
+            return ""
+        if looks_like_lightning_address(typed):
+            return typed
+        if attempt < _MAX_ADDRESS_RETRIES - 1:
+            console.say(_ADDRESS_RETRY)
+    return typed
 
 
 @dataclass
@@ -189,7 +209,13 @@ def _payload(run: _Run, state: _TryState) -> dict[str, Any]:
     return finish(body)
 
 
-def _emit(console: _Console, run: _Run, state: _TryState) -> None:
+def _emit(console: _Console, run: _Run, state: _TryState, *, interrupt_command: str | None = None) -> None:
+    if console.human and run.error and run.error.get("code") == "interrupted":
+        command = interrupt_command or "satsgate try"
+        console.say(
+            "Stopped. If you already paid, the sats are in your wallet. To try again, run: " + command
+        )
+        return
     if console.human:
         if run.exit_code != 0 and run.error:
             console.show_error(run.error["message"])
@@ -335,11 +361,11 @@ def _show_invoice(console: _Console, options: TryOptions, state: _TryState, addr
         return
     console.say(_REAL_MONEY.format(sats=state.amount_sats, address=address))
     console.say(_DIFFERENT_WALLET.format(address=address))
+    console.say(invoice)
     if not options.no_qr:
         blocks = invoice_blocks(invoice)
         if blocks:
             console.stdout.write(blocks)
-    console.say(invoice)
     expires = challenge.get("invoice_expires_at")
     if isinstance(expires, int):
         console.say(f"The invoice expires in {modes.about_expiry(expires)}.")
@@ -624,7 +650,7 @@ def _execute(
         stored_payee = str((body or {}).get("payee_lightning_address") or "").strip()
     address = (options.lightning_address or "").strip() or stored_payee
     if console.human and not address:
-        address = console.ask("Lightning Address that receives the test payment (Enter if you don't have one): ").strip()
+        address = _ask_try_address(console)
     if not address:
         _fail(
             run,
@@ -1035,5 +1061,6 @@ def run_try(
         _restore_http(previous)
     if state.terms_notice:
         run.next_steps.append(state.terms_notice)
-    _emit(console, run, state)
+    again = _rerun(options, human=True) if run.error and run.error.get("code") == "interrupted" else None
+    _emit(console, run, state, interrupt_command=again)
     return run.exit_code

@@ -663,14 +663,22 @@ def test_placeholders_stay_only_in_the_referral_commands() -> None:
     assert 'href="/terms#referral-program"' in ref
 
 
+_TRY_BLOCK = (
+    '<p class="sub try-first"><strong>Try it first: no API needed, one real 10-sat payment to your own Lightning Address.</strong></p>\n'
+    '<p class="label">Try it with uv</p>\n'
+    "<pre><code>uvx satsgate try</code></pre>\n"
+    '<p class="label">Try it with pip</p>\n'
+    "<pre><code>pip install satsgate\npython -m satsgate try</code></pre>"
+)
 _INSTALL_COPY = (
     '<p class="sub">Run in your project folder.</p>',
     '<p class="label">Option 1 (uv)</p>',
     '<p class="label">Option 2 (pip)</p>',
-    (
-        '<p class="sub">Try it first (no API needed \u2014 one real 10-sat payment to your own Lightning Address): '
-        "<code>uvx satsgate try</code> or <code>python -m satsgate try</code></p>"
-    ),
+    '<p class="sub try-first"><strong>Try it first: no API needed, one real 10-sat payment to your own Lightning Address.</strong></p>',
+    '<p class="label">Try it with uv</p>',
+    "<pre><code>uvx satsgate try</code></pre>",
+    '<p class="label">Try it with pip</p>',
+    "<pre><code>pip install satsgate\npython -m satsgate try</code></pre>",
 )
 
 
@@ -693,15 +701,26 @@ def test_install_block_reads_in_order_and_try_needs_no_api() -> None:
             "Option 2 (pip)",
             "pip install satsgate",
             "python -m satsgate init",
-            "Try it first (no API needed",
-            "one real 10-sat payment to your own Lightning Address",
+            "Try it first: no API needed, one real 10-sat payment to your own Lightning Address.",
+            "Try it with uv",
             "uvx satsgate try",
+            "Try it with pip",
+            "pip install satsgate",
             "python -m satsgate try",
             "Open source on GitHub.",
         ):
             found = text.find(needle, position)
             assert found >= position, needle
             position = found + len(needle)
+        assert "<script" not in page.lower()
+
+
+def test_try_blocks_are_copyable_and_bold() -> None:
+    index, ref = _both()
+    for page in (index, ref):
+        assert _TRY_BLOCK in page
+        assert "<strong>Try it first: no API needed, one real 10-sat payment to your own Lightning Address.</strong>" in page
+        assert ".try-first { color: var(--fg); margin: 1.8rem 0 0.3rem; }" in page
         assert "<script" not in page.lower()
 
 

@@ -102,7 +102,7 @@ def test_try_1_3_qr_text_rebuilds_the_segno_matrix() -> None:
     text = invoice_blocks(invoice)
     assert text is not None
     assert set(text) <= _BLOCKS
-    matrix = segno.make(invoice, error="m").matrix
+    matrix = segno.make(invoice.upper(), error="l").matrix
     size = len(matrix) + 4
     light = [[True] * size for _ in range(size)]
     for y, row in enumerate(matrix):
@@ -116,6 +116,19 @@ def test_try_1_3_qr_text_rebuilds_the_segno_matrix() -> None:
     assert rebuilt[:size] == light
     assert invoice_blocks("") is None
     assert invoice_blocks("x" * 4097) is None
+    other = "not-a-bolt11-invoice"
+    other_text = invoice_blocks(other)
+    assert other_text is not None
+    other_matrix = segno.make(other, error="m").matrix
+    other_size = len(other_matrix) + 4
+    other_light = [[True] * other_size for _ in range(other_size)]
+    for y, row in enumerate(other_matrix):
+        for x, dark in enumerate(row):
+            other_light[y + 2][x + 2] = not dark
+    other_rebuilt: list[list[bool]] = []
+    for line in other_text.splitlines():
+        other_rebuilt.extend([[char in "█▀" for char in line], [char in "█▄" for char in line]])
+    assert other_rebuilt[:other_size] == other_light
 
 
 def test_try_1_4_human_without_lud21_takes_the_preimage(core: Core, work: Path) -> None:

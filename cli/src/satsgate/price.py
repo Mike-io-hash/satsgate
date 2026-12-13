@@ -6,6 +6,7 @@ validates it with the rules `init` uses, and says exactly how to apply it. It ne
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 from dataclasses import dataclass, field
@@ -260,18 +261,111 @@ def _text(value: int | str | None) -> str:
     return "free" if value == "free" else f"{value} sats"
 
 
+def _editor_lines(before: price_table.Catalog, after: price_table.Catalog) -> list[dict[str, Any]]:
+    """One item per row whose price changed, in the same shape `satsgate price` prints."""
+    after_rows = {row.target: row for row in after.rows}
+    before_price = _effective_map(before)
+    after_price = _effective_map(after)
+    inherited = after_price.get(after.default_target, before_price.get(before.default_target))
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in before.rows:
+        seen.add(row.target)
+        was = before_price.get(row.target)
+        if row.target not in after_rows:
+            now = inherited
+            items.append({"target": row.target, "before": was, "after": now, "removed": True})
+            continue
+        if after_rows[row.target].price != row.price and was != after_price.get(row.target):
+            items.append({"target": row.target, "before": was, "after": after_price.get(row.target)})
+    for row in after.rows:
+        if row.target in seen:
+            continue
+        was = before_price.get(row.target, before_price.get(before.default_target))
+        now = after_price.get(row.target)
+        if was != now:
+            items.append({"target": row.target, "before": was, "after": now})
+    return items
+
+
+def _say_change(console: _Console, item: dict[str, Any]) -> None:
+    label = item["target"]
+    if item.get("removed") and item["before"] == item["after"]:
+        return
+    if item["before"] != item["after"]:
+        console.say(f"{label}: {_text(item['before'])} -> {_text(item['after'])}")
+    else:
+        console.say(f"{label}: already {_text(item['after'])}, nothing to change.")
+
+
+def _wants_editor(options: PriceOptions, stdout: TextIO, stdin: TextIO) -> bool:
+    return (
+        not options.changes
+        and options.default is None
+        and not options.dry_run
+        and not options.json_mode
+        and _tty(stdout)
+        and _tty(stdin)
+    )
+
+
+def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name: str) -> int:
+    """Bare `satsgate price` on a terminal: the same editor as init, then save on Enter."""
+    console.say(
+        f"Prices in {file_name} ({target.mode}, {'MCP tools' if target.kind == 'mcp' else 'HTTP routes'}):"
+    )
+    before = copy.deepcopy(target.table)
+    can_toggle = target.table.usdc in {"live", "test"}
+
+    def ask(prompt: str) -> str:
+        line = console.ask(prompt)
+        if line == "":
+            raise EOFError
+        return line
+
+    try:
+        price_table.review(
+            target.table,
+            ask,
+            console.say,
+            can_toggle_usdc=can_toggle,
+            usdc_on_mode=target.table.usdc if can_toggle else "live",
+        )
+    except (KeyboardInterrupt, EOFError):
+        console.say("Stopped. Nothing was changed.")
+        return 130
+    if target.write(before) == target.write(target.table):
+        console.say(f"No changes. {file_name} was not changed.")
+        return 0
+    try:
+        files.atomic_write(target.path, target.write(target.table), mode=0o644)
+    except files.FileRefusal as exc:
+        console.show_error(str(exc))
+        return 3
+    for item in _editor_lines(before, target.table):
+        _say_change(console, item)
+    console.say(f"Saved in {file_name}.")
+    command = target.restart
+    console.say(
+        f"Redeploy to apply it: {command}" if command.startswith(("fly deploy ", cf_deploy.DEPLOY)) else command
+    )
+    return 0
+
+
 def run_price(
     options: PriceOptions,
     *,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
+    stdin: TextIO | None = None,
     transport: Any = None,
 ) -> int:
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
+    stdin = stdin if stdin is not None else sys.stdin
     stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdout) and not options.json_mode
-    console = _Console(sys.stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
+    console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     pinned: list[str] = []
     if options.prices is None and (modes.read_mode(root, options.config) or {}).get("mode") == "gate":
@@ -341,14 +435,10 @@ def run_price(
     if body["error"]:
         console.show_error(body["error"]["message"] + (f" Run: {body['error']['fix']}" if body["error"].get("fix") else ""))
         return int(body["exit_code"])
+    if body["status"] == "shown" and _wants_editor(options, stdout, stdin):
+        return _review_prices(target, console, stdin, str(body["file"]))
     for item in body["changes"]:
-        label = item["target"]
-        if item.get("removed") and item["before"] == item["after"]:
-            continue
-        if item["before"] != item["after"]:
-            console.say(f"{label}: {_text(item['before'])} -> {_text(item['after'])}")
-        else:
-            console.say(f"{label}: already {_text(item['after'])}, nothing to change.")
+        _say_change(console, item)
     if body["status"] == "updated":
         console.say(f"Saved in {body['file']}.")
     elif body["status"] == "dry_run":

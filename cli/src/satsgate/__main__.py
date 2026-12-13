@@ -388,6 +388,9 @@ def price_options_from(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 
 def run(argv: list[str] | None = None) -> int:
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    if tokens in ([], ["--json"]):
+        return run_help(json_mode=False)
     parser = build_parser(argv)
     args = parser.parse_args(argv)
     if args.version:
@@ -405,6 +408,8 @@ def run(argv: list[str] | None = None) -> int:
         return run_referral(ReferralOptions(api_url=args.api_url, json_mode=bool(args.json), use=args.use))
     if args.command == "help":
         return run_help(json_mode=bool(args.json))
+    if args.command is None:
+        return run_help(json_mode=False)
     if args.command != "init":
         parser.print_help(sys.stderr)
         return 2
