@@ -531,7 +531,7 @@ An optional `sgr_` key enables read-only `challenge_status` and `credits_balance
 `GET /health` on core returns the core version. The MCP package is 0.15.1. Works with core 0.20.3 or later and gate 0.15.2 or later. It still cannot top up. Buying prepaid balance with USDC is `POST /v1/topup/usdc` on the core with the account key, not an MCP tool. While `SATSGATE_X402_CDP` is on, that top-up is Base mainnet USDC only. While it is off, it stays on Base Sepolia.
 
 ```bash
-pip install satsgate-mcp
+pip install -U satsgate-mcp
 satsgate-mcp-pay https://your-proxy.example/blog/post
 ```
 
@@ -574,7 +574,7 @@ Tokens issued before 0.4.0 were signed JSON in url-safe base64. This server stil
 ## SDK (Python)
 
 - `sdk/python` (package `satsgate-sdk`)
-  - install locally: `pip install satsgate-sdk`
+  - install locally: `pip install -U satsgate-sdk`
   - FastAPI examples:
     - Minimal: `sdk/python/examples/fastapi_demo/main.py`
     - Reference integration: `sdk/python/examples/fastapi_reference/`

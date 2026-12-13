@@ -13,7 +13,7 @@ uvx satsgate init
 Option 2 (`pip`):
 
 ```bash
-pip install satsgate
+pip install -U satsgate
 python -m satsgate init
 ```
 
@@ -239,12 +239,12 @@ Expected:
 
 Install the published SDK (a `pip` install and a `uv` install are both fine; use the one you started with):
 
-Option 1 (`uv`), in a `uv` project: `uv add satsgate-sdk`. Without a project: `uv pip install satsgate-sdk`.
+Option 1 (`uv`), in a `uv` project: `uv add satsgate-sdk`. Without a project: `uv pip install -U satsgate-sdk`.
 
 Option 2 (`pip`):
 
 ```bash
-pip install satsgate-sdk
+pip install -U satsgate-sdk
 ```
 
 If you want to run the included FastAPI examples locally:

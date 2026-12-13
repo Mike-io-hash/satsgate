@@ -15,7 +15,7 @@ uvx satsgate init --json --lightning-address merchant@pay.example --accept-terms
 Option 2 (`pip`):
 
 ```bash
-pip install satsgate
+pip install -U satsgate
 python -m satsgate init --json --lightning-address merchant@pay.example --accept-terms
 ```
 
@@ -34,6 +34,23 @@ In the rest of this file, `satsgate ...` stands for `uvx satsgate ...` (Option 1
 - JSON fields include `status`, `files`, `catalog`, `test_402`, `terms`, `start_command`, `next_steps` and `action_required`. Do what `action_required` says; each item names the command.
 - Exit codes: 0 done, 1 the API or the network failed, 2 usage, 3 a human has to decide, 4 rate-limited.
 - To list every command with the prefix you started with, run `uvx satsgate help --json` (Option 1) or `python -m satsgate help --json` (Option 2). It prints one JSON object and needs no account or network.
+
+## Update
+
+Update before you set up a seller if Satsgate was installed earlier. Running these again when you are up to date changes nothing.
+
+Option 1 (`uv`): `uvx` reuses the copy it cached the first time. Run `uvx satsgate@latest --version` once, then use `uvx satsgate ...` as before. The proxy and the MCP server are separate tools: `uvx satsgate-proxy@latest --help`, `uvx satsgate-mcp@latest --version`.
+
+Option 2 (`pip`): without `-U`, pip keeps the version that is installed.
+
+```bash
+pip install -U satsgate satsgate-sdk satsgate-proxy
+python -m satsgate --version
+```
+
+Add `satsgate-mcp` if it is installed. With `uv pip`, run `uv pip install -U ...`. For `uv tool install` use `uv tool upgrade satsgate`; for pipx use `pipx upgrade satsgate`.
+
+Files that `init` wrote keep the version they came with: the proxy image tag in `docker-compose.satsgate.yml` and `fly.toml`, and the `satsgate==` line in a Cloudflare `pyproject.toml`. Ask the owner before you edit them or restart or redeploy anything that serves buyers. Do not touch `.env` or `.satsgate/account.env`. The steps are in the [CLI guide](https://github.com/Mike-io-hash/satsgate/blob/main/cli/README.md#update).
 
 ## Secrets
 

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Docs and landing] - 2026-12-13
+
+Docs and landing page only. No package changes: nothing to publish. `satsgate` 0.15.1, `satsgate-proxy` 0.21.1, `satsgate-sdk` 0.11.2 and `satsgate-mcp` 0.15.1 behave as before.
+
+### Changed
+- Every install command for a Satsgate package now has `-U`: `pip install -U satsgate`, `pip install -U satsgate-proxy`, `pip install -U satsgate-sdk`, `pip install -U satsgate-mcp` and `uv pip install -U satsgate-sdk` (landing page, README, the `cli`, `proxy`, `sdk`, `gate` and `mcp` READMEs, `CUSTOMER_QUICKSTART.md`, `docs/deploy-anywhere.md`, `docs/api.md`, `llms.txt` and `AGENTS.md`). Without `-U`, pip keeps a version that is already installed, so a returning user stayed on the old release.
+
+### Added
+- An "Update" section in `cli/README.md` and `AGENTS.md`, and a short update line in `README.md`, `llms.txt` and the landing page: how to update with `pip`, `uv pip`, `uvx` (`@latest`), `uv tool` and `pipx`, and how to move the Docker, Fly and Cloudflare files that `init` wrote to the new version.
+
 ## [0.15.1] - 2026-12-13
 
 `satsgate` 0.15.1 (CLI). Pins unchanged: `satsgate-sdk>=0.11.2,<0.12`, `satsgate-proxy>=0.21.1,<0.22`, extra `mcp`: `satsgate-mcp>=0.15.1,<0.16`. No new dependency.

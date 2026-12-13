@@ -51,10 +51,10 @@ uvx satsgate-proxy --config satsgate-proxy.yaml
 Option 2 (`pip`):
 
 ```bash
-pip install satsgate-proxy
+pip install -U satsgate-proxy
 ```
 
-(`pip install satsgate` installs the proxy too.) Then run it from the folder where `init` wrote `satsgate-proxy.yaml` and `.env`. Since 0.21.1 it reads `./.env` by itself (a variable already set in the environment wins):
+(`pip install -U satsgate` installs the proxy too.) Then run it from the folder where `init` wrote `satsgate-proxy.yaml` and `.env`. Since 0.21.1 it reads `./.env` by itself (a variable already set in the environment wins):
 
 ```bash
 python -m satsgate_proxy --config satsgate-proxy.yaml
@@ -90,7 +90,7 @@ Satsgate never custodies, receives, forwards, or refunds buyer funds. The USDC m
 
 ## Run it
 
-**Fastest path.** In your project folder run `uvx satsgate init` (Option 1, `uv`) or `pip install satsgate` and then `python -m satsgate init` (Option 2, `pip`). It opens a free account, asks for your Lightning Address, creates the restricted `sgr_` key and the origin secret, writes `satsgate-proxy.yaml` and `.env`, and checks that an unpaid request gets a 402. Nothing is paid. Then start the proxy, from the same folder.
+**Fastest path.** In your project folder run `uvx satsgate init` (Option 1, `uv`) or `pip install -U satsgate` and then `python -m satsgate init` (Option 2, `pip`). It opens a free account, asks for your Lightning Address, creates the restricted `sgr_` key and the origin secret, writes `satsgate-proxy.yaml` and `.env`, and checks that an unpaid request gets a 402. Nothing is paid. Then start the proxy, from the same folder.
 
 Option 1 (`uv`):
 

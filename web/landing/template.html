@@ -101,13 +101,13 @@ a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 <p class="label">Option 1 (uv)</p>
 <pre><code>{{COMMAND}}</code></pre>
 <p class="label">Option 2 (pip)</p>
-<pre><code>pip install satsgate
+<pre><code>pip install -U satsgate
 {{COMMAND_PIP}}</code></pre>
 <p class="sub try-first"><strong>Try it first: no API needed, one real 10-sat payment to your own Lightning Address.</strong></p>
 <p class="label">Try it with uv</p>
 <pre><code>uvx satsgate try</code></pre>
 <p class="label">Try it with pip</p>
-<pre><code>pip install satsgate
+<pre><code>pip install -U satsgate
 python -m satsgate try</code></pre>
 <p class="proof">Open source on GitHub. Built on open standards: L402 and x402.</p>
 
@@ -154,7 +154,8 @@ python -m satsgate try</code></pre>
 <dt>What</dt><dd>Satsgate is a paywall for an HTTP API or a remote MCP server. Buyers, human or AI agent, pay per request in Lightning or USDC on Base, on the same 402.</dd>
 <dt>Why</dt><dd>So a developer can charge small per-request amounts without running a Lightning node or building accounts and billing.</dd>
 <dt>For</dt><dd>Developers and small teams with an API, an MCP server or a tool, especially when the buyers are AI agents.</dd>
-<dt>Start</dt><dd>Run <code>{{COMMAND}}</code>, or with pip: <code>pip install satsgate</code>, then <code>python -m satsgate init</code>. An agent adds <code>--json</code>, which does not prompt.</dd>
+<dt>Start</dt><dd>Run <code>{{COMMAND}}</code>, or with pip: <code>pip install -U satsgate</code>, then <code>python -m satsgate init</code>. An agent adds <code>--json</code>, which does not prompt.</dd>
+<dt>Update</dt><dd>With pip: <code>pip install -U satsgate</code>. With uv: <code>uvx satsgate@latest --version</code>, then <code>uvx satsgate</code> as before.</dd>
 </dl>
 </section>
 
