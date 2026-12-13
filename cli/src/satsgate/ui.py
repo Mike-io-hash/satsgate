@@ -159,7 +159,13 @@ class Ui:
 
     def wrap(self, text: str, width: int, hang: str = "  ") -> list[str]:
         rows = textwrap.wrap(
-            self._protect(text), width, subsequent_indent=hang, break_long_words=False, break_on_hyphens=False, replace_whitespace=False
+            self._protect(text),
+            width,
+            subsequent_indent=hang,
+            break_long_words=False,
+            break_on_hyphens=False,
+            replace_whitespace=False,
+            drop_whitespace=False,
         )
         return [row.replace("\u00a0", " ") for row in rows] or [""]
 

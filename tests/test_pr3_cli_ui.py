@@ -155,6 +155,22 @@ def _volatile(text: str) -> str:
     return text
 
 
+def test_interactive_account_line_is_under_account_and_payout() -> None:
+    from io import StringIO
+
+    from satsgate.init import _Console
+
+    ui = Ui(color=True)
+    console = _Console(StringIO(), StringIO(), StringIO(), human=True, ui=ui)
+    console.rich_init = True
+    console._intro_done = True
+    mode = strip_ansi("\n".join(console._stage_rows("How will you charge?\n  1) A proxy")))
+    assert "Mode" in mode and "Account & payout" not in mode
+    account = strip_ansi("\n".join(console._stage_rows("Account: a free Satsgate account (500 free unlocks a month).")))
+    assert "Account & payout" in account
+    assert "Mode" not in account
+
+
 def test_rich_tty_init_has_stages_cards_and_sentence_parity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _enable_color(monkeypatch)
     core = _core(tmp_path)
@@ -174,10 +190,16 @@ def test_rich_tty_init_has_stages_cards_and_sentence_parity(tmp_path: Path, monk
         core.close()
     assert "\x1b[" in rendered
     visible = strip_ansi(rendered)
-    for label in ("Satsgate", "Terms", "Prices", "To start charging", "Optional", "Share Satsgate", "Manage Satsgate"):
+    for label in ("Satsgate", "Terms", "Prices", "To start charging", "Optional", "Share Satsgate", "Manage Satsgate", "Account & payout"):
         assert label in visible
-    assert re.search(r"\d+\s+Mode", visible)
+    # --mode was a flag, so there is no Mode stage, and the account line is under Account & payout.
+    assert not re.search(r"\d+\s+Mode\b", visible)
+    assert visible.index("Account & payout") < visible.index("Account:")
     assert re.search(r"\d+\s+Ready", visible)
+    lines = visible.splitlines()
+    bottom = next(index for index, line in enumerate(lines) if line.startswith("╰"))
+    assert lines[bottom + 1] == ""
+    assert lines[bottom + 2] != ""
     assert "Run satsgate help anytime to list all management commands:" in visible
     blob = _rich_blob(_volatile(rendered))
     missing = [line for line in _plain_sentences(_volatile(plain)) if line not in blob]

@@ -140,10 +140,14 @@ def rich_rows(ui: Ui) -> list[str]:
     intro = f"Satsgate CLI {__version__}: manage and configure your Lightning + USDC paywall."
 
     def entries(rows: tuple[tuple[str, str], ...]) -> list[str]:
+        # The card's inner width is width - 4. Four spaces mark the description column, so the
+        # words wrap inside what is left and a continuation line starts in that same column.
+        words = max(ui.width - 8, 20)
         lines: list[str] = []
         for name, summary in rows:
             lines.append(_command(prefix, name))
-            lines.append(f"    {summary}")
+            wrapped = ui.wrap(summary, words, "")
+            lines.extend(f"    {piece}" for piece in wrapped)
         return lines
 
     more = entries(_MORE)

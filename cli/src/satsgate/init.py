@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import secrets
+import ssl
 import sys
 import threading
 import time
@@ -199,7 +200,6 @@ class _Console:
         self.human = human
         self.ui = ui if ui is not None else Ui()
         self.rich_init = False
-        self.mode_known = False
         self.address_from_flag = False
         self._intro_done = False
         self._opened: set[str] = set()
@@ -301,12 +301,15 @@ class _Console:
             self._opened.add(name)
             rows.extend(self.ui.stage(name, tone=tone))
 
-        if "Mode" not in self._opened and (first.startswith("How will you charge?") or self.mode_known):
+        if first.startswith("How will you charge?"):
             open_stage("Mode")
         if "Account & payout" not in self._opened:
-            if first.startswith("Lightning Address: where buyers pay.") or first.startswith("Lightning Address: buyers pay "):
-                open_stage("Account & payout")
-            elif self.address_from_flag and first.startswith("Terms:"):
+            if (
+                first.startswith("Account:")
+                or first.startswith("Lightning Address: where buyers pay.")
+                or first.startswith("Lightning Address: buyers pay ")
+                or (self.address_from_flag and first.startswith("Terms:"))
+            ):
                 open_stage("Account & payout")
         if "Routes" not in self._opened and (
             first.startswith("Routes: reading the route list") or first.startswith("Prices: keeping the table")
@@ -329,9 +332,7 @@ class _Console:
         """Color, and the init cards. The words stay the words; a heading that became a title is not repeated."""
         if text.startswith("Satsgate puts a paywall in front of your API or MCP server."):
             self._intro_done = True
-            rows = self.ui.card("Satsgate", [text])
-            rows.append("")
-            return rows
+            return self.ui.card("Satsgate", [text])
         rows = self._stage_rows(text)
         if text.startswith("Terms: ") and terms_flow.DECLARATION in text:
             rows.extend(self.ui.card("Terms", [text[len("Terms: ") :]]))
@@ -479,12 +480,22 @@ def _rel(root: Path, path: Path) -> str:
         return path.as_posix()
 
 
+def _network_failure(exc: BaseException) -> bool:
+    """A failure of the connection itself. A local bug (PermissionError, KeyError, ...) is not one."""
+    return isinstance(exc, (httpx.HTTPError, ConnectionError, TimeoutError, ssl.SSLError))
+
+
 def network_message(url: str, exc: BaseException) -> str:
-    """What a person reads when Satsgate cannot be reached. The exception name stays in parentheses."""
-    name = exc.__class__.__name__
-    if isinstance(exc, httpx.TimeoutException):
+    """What a person reads when a command stops on an exception. The class name stays in parentheses."""
+    name = type(exc).__name__
+    if _network_failure(exc) and isinstance(exc, (httpx.TimeoutException, TimeoutError)):
         return f"Satsgate at {url} took too long to answer ({name}). Wait a minute, then run the same command again."
-    return f"Satsgate at {url} did not answer ({name}). Check your internet connection, then run the same command again."
+    if _network_failure(exc):
+        return f"Satsgate at {url} did not answer ({name}). Check your internet connection, then run the same command again."
+    return (
+        f"Unexpected error ({name}). Run the same command again; if it keeps failing, "
+        "see https://github.com/Mike-io-hash/satsgate/issues"
+    )
 
 
 def _fail(run: _Run, *, code: str, step: str, message: str, exit_code: int, status: str | None = None) -> None:
@@ -709,7 +720,7 @@ def _flush_closing(console: _Console, run: _Run) -> None:
             if index == 0 and loc.startswith("Share Satsgate:"):
                 body.append(loc.split(": ", 1)[1].strip())
             else:
-                body.append(loc)
+                body.append(loc.removeprefix("  "))
         emit_card("Share Satsgate", body)
     emit_card("Manage Satsgate", buckets.get("manage") or [], tone="cyan")
     emit_lines(buckets.get("ready") or [])
@@ -3911,7 +3922,6 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             fix=fly_deploy.FIX_UPSTREAM,
         )
         return
-    console.mode_known = options.mode is not None
     console.address_from_flag = bool(normalize_address(options.lightning_address))
     console.step(
         "Satsgate puts a paywall in front of your API or MCP server. Buyers pay your Lightning Address directly. "

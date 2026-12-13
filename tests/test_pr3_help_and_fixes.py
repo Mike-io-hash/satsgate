@@ -19,7 +19,7 @@ from satsgate import invocation
 from satsgate.__main__ import run
 from satsgate.helpcmd import payload, plain_text, run_help
 from satsgate.init import network_message
-from satsgate.ui import strip_ansi
+from satsgate.ui import Ui, strip_ansi
 from test_cli_referral import _folder, _run as referral_run
 from test_paso_e2 import ORIGIN, Origin
 from try_harness import Buf, Core
@@ -364,6 +364,113 @@ def test_network_sentences_for_init_status_try_and_referral(tmp_path: Path) -> N
     assert code == 1
     assert network_message("http://127.0.0.1:9", connect) in human_out.text()
     assert "Traceback" not in human_out.text()
+
+
+_UNEXPECTED = (
+    "Unexpected error (PermissionError). Run the same command again; if it keeps failing, "
+    "see https://github.com/Mike-io-hash/satsgate/issues"
+)
+
+
+def _no_internet(message: str) -> None:
+    assert message == _UNEXPECTED
+    lowered = message.lower()
+    assert "internet" not in lowered
+    assert "did not answer" not in lowered
+    assert "network" not in lowered
+
+
+def test_init_non_network_error_does_not_blame_the_connection(tmp_path: Path) -> None:
+    from satsgate.init import InitOptions, run_init
+
+    root = tmp_path / "init"
+    root.mkdir()
+    out = Buf()
+    code = run_init(
+        InitOptions(api_url="http://127.0.0.1:9", lightning_address="merchant@pay.example", json_mode=True, cwd=root, framework="none"),
+        transport=_Boom(PermissionError("denied")),
+        stdout=out,
+        stderr=Buf(),
+        stdin=Buf(),
+    )
+    body = json.loads(out.text())
+    assert code == 1 and body["exit_code"] == 1 and body["error"]["code"] == "network"
+    _no_internet(body["error"]["message"])
+
+
+def test_try_non_network_error_does_not_blame_the_connection(tmp_path: Path) -> None:
+    from satsgate.trial import TryOptions, run_try
+
+    root = tmp_path / "try"
+    root.mkdir()
+    out = Buf()
+    code = run_try(
+        TryOptions(api_url="http://127.0.0.1:9", lightning_address="merchant@pay.example", json_mode=True, cwd=root),
+        transport=_Boom(PermissionError("denied")),
+        stdout=out,
+        stderr=Buf(),
+        stdin=Buf(),
+    )
+    body = json.loads(out.text())
+    assert code == 1 and body["exit_code"] == 1 and body["error"]["code"] == "network"
+    _no_internet(body["error"]["message"])
+
+
+def test_topup_non_network_error_does_not_blame_the_connection(tmp_path: Path) -> None:
+    from satsgate.topup import TopupOptions, run_topup
+
+    root = tmp_path / "topup"
+    folder = root / ".satsgate"
+    folder.mkdir(parents=True)
+    (folder / "account.env").write_text("SATSGATE_ACCOUNT_KEY=sg_topupkey\n", encoding="utf-8")
+    out = Buf()
+    code = run_topup(
+        TopupOptions(api_url="http://127.0.0.1:9", sats="1000", json_mode=True, cwd=root),
+        transport=_Boom(PermissionError("denied")),
+        stdout=out,
+        stderr=Buf(),
+        stdin=Buf(),
+    )
+    body = json.loads(out.text())
+    assert code == 1 and body["exit_code"] == 1 and body["error"]["code"] == "failed"
+    _no_internet(body["error"]["message"])
+
+
+def test_status_non_network_error_does_not_blame_the_connection(tmp_path: Path) -> None:
+    from satsgate.status import StatusOptions, run_status
+
+    root = tmp_path / "status"
+    folder = root / ".satsgate"
+    folder.mkdir(parents=True)
+    (folder / "account.env").write_text("SATSGATE_ACCOUNT_KEY=sg_statuskey\n", encoding="utf-8")
+    out = Buf()
+    code = run_status(
+        StatusOptions(api_url="http://127.0.0.1:9", json_mode=True, cwd=root),
+        transport=_Boom(PermissionError("denied")),
+        stdout=out,
+        stderr=Buf(),
+        stdin=Buf(),
+    )
+    body = json.loads(out.text())
+    assert code == 1 and body["exit_code"] == 1 and body["error"]["code"] == "network"
+    _no_internet(body["error"]["message"])
+
+
+def test_help_wrapped_description_stays_in_its_column() -> None:
+    from satsgate.helpcmd import rich_rows
+
+    ui = Ui(color=True, unicode=True, width=60)
+    visible = strip_ansi("\n".join(rich_rows(ui))).splitlines()
+    assert visible and all(len(line) <= 80 for line in visible)
+    bodies = [line[2:-2] for line in visible if line.startswith("│") and line.endswith("│")]
+
+    def indent(body: str) -> int:
+        return len(body) - len(body.lstrip(" "))
+
+    first = next(body for body in bodies if body.lstrip().startswith("Check balance"))
+    follow = next(body for body in bodies if body.lstrip().startswith("Address, terms"))
+    assert indent(first) == indent(follow) == 4
+    assert not follow.lstrip().startswith("Check balance")
 
 
 def test_paid_topup_balance_matches_and_gitignore_is_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
