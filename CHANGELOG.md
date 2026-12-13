@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-12
+
+`satsgate` 0.14.0 (CLI). Pins unchanged: `satsgate-sdk>=0.11.2,<0.12`, `satsgate-proxy>=0.21.1,<0.22`, extra `mcp`: `satsgate-mcp>=0.15.1,<0.16`. No new dependency.
+
+### Added
+- Human terminal output has one visual style on a real terminal: numbered stage bars, soft cards, a green check on results, amber warnings, red errors, and commands and URLs in cyan. It works on Windows, macOS and Linux. With `NO_COLOR`, `TERM=dumb`, a pipe or a redirect, the output is the plain text of 0.13.0. `--json` never has color codes. A console that is not UTF-8 gets ASCII borders.
+- `satsgate help` lists every command with a short description, spelled the way you started the CLI. `satsgate help --json` prints the same list as one JSON object.
+- `satsgate init` ends, for a person, with a `Manage Satsgate` card that points to `satsgate help`. `init --json` adds `help_command`, the command that prints the list as JSON.
+
+### Changed
+- When Satsgate cannot be reached, the error message says what happened and what to do, instead of only the exception name. The JSON keeps the exception name in `detail` where it had it.
+- `satsgate topup --json`: when the top-up is paid, the top-level `balance` shows the balance after the payment, the same as `paid.balance_sats`.
+- `satsgate status`: when `.satsgate/account.env` is a symlink, it stops with a clear error (`symlink_refused`, exit 3) instead of a traceback.
+- `satsgate topup --account-env`: when it creates `.satsgate/` for the pending top-up, it also writes `.satsgate/.gitignore`, so the folder is not committed.
+
+### Docs
+- Current versions in `docs/deploy-anywhere.md` (proxy 0.21.1), `docs/api.md` and `CUSTOMER_QUICKSTART.md` (satsgate-mcp 0.15.1, gate 0.15.7). The proxy start command in `docs/diagrams/cli.svg` and `cli/README.md` has no `--env-file .env`. `AGENTS.md`, `llms.txt` and `cli/README.md` mention `satsgate help`.
+
 ## [0.13.0] - 2026-12-12
 
 `satsgate` 0.13.0 (CLI). Pins: `satsgate-sdk>=0.11.2,<0.12`, `satsgate-proxy>=0.21.1,<0.22`, extra `mcp`: `satsgate-mcp>=0.15.1,<0.16`. No new dependency.

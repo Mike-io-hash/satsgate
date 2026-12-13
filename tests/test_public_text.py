@@ -790,7 +790,7 @@ def test_deploy_anywhere_covers_render_railway_and_cloud_run() -> None:
     for phrase in (
         "SATSGATE_PROXY_YAML",
         "/healthz",
-        "ghcr.io/mike-io-hash/satsgate-proxy:0.21.0",
+        "ghcr.io/mike-io-hash/satsgate-proxy:0.21.1",
         "--update-env-vars",
         "healthcheck.railway.app",
     ):

@@ -17,6 +17,7 @@ import httpx
 from satsgate_sdk import SatsgateError
 
 from satsgate import invocation
+from satsgate.ui import Ui
 from satsgate import modes
 from satsgate.init import (
     DEFAULT_API,
@@ -27,6 +28,7 @@ from satsgate.init import (
     _read_account_key,
     _restore_http,
     _tty,
+    network_message,
     validate_api_url,
 )
 
@@ -354,8 +356,11 @@ def _error_body(*, exit_code: int, error: str, detail: str, fix: str) -> dict[st
 
 def _emit(console: _Console, *, human_lines_out: list[str], payload: dict, exit_code: int) -> int:
     if console.human:
-        for line in human_lines_out:
-            console.say(line)
+        if exit_code != 0:
+            console.show_error("\n".join(human_lines_out))
+        else:
+            for line in human_lines_out:
+                console.say(line)
     else:
         console.stdout.write(json.dumps(payload) + "\n")
     return exit_code
@@ -381,7 +386,7 @@ def run_referral(
     stderr = stderr if stderr is not None else sys.stderr
     stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdout) and not options.json_mode
-    console = _Console(stdin, stdout, stderr, human=human)
+    console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     api_url = (options.api_url or os.environ.get("SATSGATE_API_URL") or DEFAULT_API).strip()
     problem = validate_api_url(api_url)
@@ -413,7 +418,7 @@ def _use(console: _Console, api_url: str, key: str, code: str, transport: Any) -
     try:
         outcome = put_code(api_url, key, code, transport)
     except httpx.HTTPError as exc:
-        return _network(console, exc)
+        return _network(console, exc, api_url)
     except SatsgateError as exc:
         return _rejected_or_error(console, exc)
     status_code = int(outcome.get("status_code") or 0)
@@ -455,7 +460,7 @@ def _show(console: _Console, api_url: str, key: str, transport: Any) -> int:
     try:
         response = get_referral(api_url, key, transport)
     except httpx.HTTPError as exc:
-        return _network(console, exc)
+        return _network(console, exc, api_url)
     data = _read_json(response)
     if response.status_code in {401, 403}:
         return _rejected(console, data)
@@ -475,11 +480,11 @@ def _show(console: _Console, api_url: str, key: str, transport: Any) -> int:
     )
 
 
-def _network(console: _Console, exc: BaseException) -> int:
+def _network(console: _Console, exc: BaseException, api_url: str) -> int:
     detail = exc.__class__.__name__
     return _emit(
         console,
-        human_lines_out=[detail],
+        human_lines_out=[network_message(api_url, exc)],
         payload=_error_body(exit_code=1, error="network", detail=detail, fix="uvx satsgate referral"),
         exit_code=1,
     )

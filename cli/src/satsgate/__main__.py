@@ -7,6 +7,7 @@ import sys
 
 from satsgate import __version__, invocation
 from satsgate.catalog import CatalogError, parse_flag, parse_price
+from satsgate.helpcmd import run_help
 from satsgate.init import InitOptions, parse_paid_tool, run_init
 from satsgate.referral import ReferralOptions, run_referral
 from satsgate.price import PriceOptions, parse_change, run_price
@@ -251,6 +252,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Step 2 of a USDC top-up: the signed PAYMENT-SIGNATURE value, read from this file, or from standard input when PATH is -.",
     )
     topup.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    help_cmd = sub.add_parser("help", help="List the satsgate commands and where to read more.")
+    help_cmd.add_argument("--json", action="store_true", help="Print one JSON object.")
     return parser
 
 
@@ -374,6 +377,8 @@ def run(argv: list[str] | None = None) -> int:
         return run_topup(topup_options_from(args))
     if args.command == "referral":
         return run_referral(ReferralOptions(api_url=args.api_url, json_mode=bool(args.json), use=args.use))
+    if args.command == "help":
+        return run_help(json_mode=bool(args.json))
     if args.command != "init":
         parser.print_help(sys.stderr)
         return 2

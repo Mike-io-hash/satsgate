@@ -15,6 +15,7 @@ from typing import Any, TextIO
 import yaml
 
 from satsgate import invocation
+from satsgate.ui import Ui
 from satsgate import catalog as price_table
 from satsgate import cloudflare_target as cf_deploy
 from satsgate import files, fly as fly_deploy, modes
@@ -252,7 +253,7 @@ def run_price(
     stderr = stderr if stderr is not None else sys.stderr
     stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdout) and not options.json_mode
-    console = _Console(sys.stdin, stdout, stderr, human=human)
+    console = _Console(sys.stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     if options.prices is None and (modes.read_mode(root, options.config) or {}).get("mode") == "gate":
         from satsgate import gate_price
@@ -314,7 +315,7 @@ def run_price(
         stdout.write(json.dumps(body) + "\n")
         return int(body["exit_code"])
     if body["error"]:
-        console.say(body["error"]["message"] + (f" Run: {body['error']['fix']}" if body["error"].get("fix") else ""))
+        console.show_error(body["error"]["message"] + (f" Run: {body['error']['fix']}" if body["error"].get("fix") else ""))
         return int(body["exit_code"])
     for item in body["changes"]:
         label = item["target"]

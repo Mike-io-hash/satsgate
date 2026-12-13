@@ -28,6 +28,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from satsgate import invocation
+from satsgate.ui import Ui
 from satsgate import files, guide, modes
 from satsgate import terms as terms_flow
 from satsgate.init import (
@@ -37,6 +38,7 @@ from satsgate.init import (
     _Console,
     _error_code,
     _fail,
+    network_message,
     _open_account,
     _quiet_http,
     _read_account_key,
@@ -188,7 +190,7 @@ def _payload(run: _Run, state: _TryState) -> dict[str, Any]:
 def _emit(console: _Console, run: _Run, state: _TryState) -> None:
     if console.human:
         if run.exit_code != 0 and run.error:
-            console.say(run.error["message"])
+            console.show_error(run.error["message"])
         for step in run.next_steps:
             console.say(step)
         return
@@ -966,7 +968,7 @@ def run_try(
     stderr = stderr if stderr is not None else sys.stderr
     stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdin) and not options.json_mode and not options.no_wait
-    console = _Console(stdin, stdout, stderr, human=human)
+    console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
     run = _Run(status="ready")
     state = _TryState()
     previous = _quiet_http()
@@ -978,7 +980,8 @@ def run_try(
         _fail(run, code=exc.code, step="write", message=str(exc), exit_code=3, status=exc.code)
     except Exception as exc:
         if run.exit_code == 0:
-            _fail(run, code="failed", step="try", message=exc.__class__.__name__, exit_code=1, status="failed")
+            url = run.api_url or (options.api_url or os.environ.get("SATSGATE_API_URL") or DEFAULT_API).strip()
+            _fail(run, code="failed", step="try", message=network_message(url, exc), exit_code=1, status="failed")
     finally:
         _restore_http(previous)
     if state.terms_notice:

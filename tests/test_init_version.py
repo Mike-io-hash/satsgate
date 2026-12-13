@@ -11,7 +11,7 @@ from satsgate.__main__ import build_parser, run, version_line
 
 def test_init_version_line_names_the_three_packages() -> None:
     text = version_line()
-    assert text.startswith("satsgate 0.13.0\n")
+    assert text.startswith("satsgate 0.14.0\n")
     assert "satsgate-sdk 0.11.2\n" in text
     assert text.endswith("satsgate-proxy 0.21.1\n")
     stdout = io.StringIO()
@@ -24,7 +24,7 @@ def test_init_version_line_names_the_three_packages() -> None:
     assert stdout.getvalue() == text
     parser = build_parser()
     sub = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
-    assert list(sub.choices) == ["init", "try", "price", "status", "referral", "topup"]
+    assert list(sub.choices) == ["init", "try", "price", "status", "referral", "topup", "help"]
     assert "init" in parser.format_help()
     check = next(action for action in sub.choices["try"]._actions if "--check" in action.option_strings)
     assert check.help == "Check a pending try. Once it is paid, unlock the demo once and print the response."
