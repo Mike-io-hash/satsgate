@@ -17,6 +17,7 @@ import httpx
 from satsgate_sdk import SatsgateError
 
 from satsgate import invocation
+from satsgate.envelope import finish
 from satsgate.ui import Ui
 from satsgate import modes
 from satsgate.init import (
@@ -351,7 +352,15 @@ def _envelope(core: dict, *, exit_code: int) -> dict[str, Any]:
 
 
 def _error_body(*, exit_code: int, error: str, detail: str, fix: str) -> dict[str, Any]:
-    return {"schema_version": 1, "ok": False, "exit_code": exit_code, "error": error, "detail": detail, "fix": fix}
+    body = {
+        "schema_version": 1,
+        "ok": False,
+        "exit_code": exit_code,
+        "error": {"code": error, "message": detail, "fix": fix},
+        "detail": detail,
+        "fix": fix,
+    }
+    return finish(body, status="error", next_steps=[fix] if fix else [])
 
 
 def _emit(console: _Console, *, human_lines_out: list[str], payload: dict, exit_code: int) -> int:
@@ -440,7 +449,12 @@ def _use(console: _Console, api_url: str, key: str, code: str, transport: Any) -
     if referred.get("status") == "attached":
         body = outcome.get("body") or {}
         line = added_line(code, body)
-        return _emit(console, human_lines_out=[line], payload=_envelope(body, exit_code=0), exit_code=0)
+        return _emit(
+            console,
+            human_lines_out=[line],
+            payload=finish(_envelope(body, exit_code=0), status="updated"),
+            exit_code=0,
+        )
     if referred.get("status") == "disabled":
         return _emit(console, human_lines_out=[DISABLED_DETAIL, DISABLED_FIX], payload=_disabled_error(), exit_code=1)
     return _emit(
@@ -467,7 +481,12 @@ def _show(console: _Console, api_url: str, key: str, transport: Any) -> int:
     if _old_core(response, data):
         return _emit(console, human_lines_out=[DISABLED_DETAIL, DISABLED_FIX], payload=_disabled_error(), exit_code=1)
     if response.status_code == 200 and data.get("ok") is True:
-        return _emit(console, human_lines_out=human_lines(data), payload=_envelope(data, exit_code=0), exit_code=0)
+        return _emit(
+            console,
+            human_lines_out=human_lines(data),
+            payload=finish(_envelope(data, exit_code=0), status="shown"),
+            exit_code=0,
+        )
     error = data.get("error") if isinstance(data.get("error"), str) else "request_failed"
     detail = data.get("detail") if isinstance(data.get("detail"), str) else ""
     fix = data.get("fix") if isinstance(data.get("fix"), str) else ""

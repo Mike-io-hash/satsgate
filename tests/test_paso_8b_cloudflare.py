@@ -208,7 +208,7 @@ def test_8b_missing_address_fix_does_not_add_implied_flags(tmp_path: Path, core:
 
 def test_8b_person_hears_about_workers_paid_first_and_before_the_command(tmp_path: Path, core: Core) -> None:
     work = _folder(tmp_path, {"src/server.py": FASTAPI_SERVER})
-    answers = ["\n", ADDRESS + "\n", "\n"] + ["\n"] * 8
+    answers = ["\n", "\n", ADDRESS + "\n", "\n"] + ["\n"] * 8
     code, _body, out, err = _cf(work, core, json_mode=False, lightning_address=None, stdin=Scripted(answers, tty=True), stdout_tty=True)
     text = out + err
     assert code == 0, text

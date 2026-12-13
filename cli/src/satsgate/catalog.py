@@ -257,8 +257,14 @@ def _insert_at(catalog: Catalog) -> int:
     return len(catalog.rows)
 
 
-def apply_change(catalog: Catalog, target: str, price: int | str | None, *, source: str) -> Row | None:
-    """Set a price (`None` with source `remove` drops or resets the row). Raises with the fix."""
+def apply_change(
+    catalog: Catalog, target: str, price: int | str | None, *, source: str, drop: bool = False
+) -> Row | None:
+    """Set a price (`None` with source `remove` drops or resets the row). Raises with the fix.
+
+    `drop` is the `satsgate price` command: removal deletes the row whatever its source.
+    The init price editor leaves `drop` false, so a detected or kept row only loses its explicit price.
+    """
     if catalog.kind == "api":
         if not target.startswith("/"):
             raise CatalogError(
@@ -280,10 +286,10 @@ def apply_change(catalog: Catalog, target: str, price: int | str | None, *, sour
             raise CatalogError(f"{target} is not in the table. Type a route with a price to add it, for example {target} 15.")
         if row.target == default:
             raise CatalogError(f"{default} is the price for everything else and stays. Set a price instead, for example {default} 10.")
-        if row.source in {"detected", "kept"}:
-            row.price = None
-        else:
+        if drop or row.source not in {"detected", "kept"}:
             catalog.rows.remove(row)
+        else:
+            row.price = None
         return row
     if catalog.kind == "api" and identity("api", target) == CATCH_ALL and price == "free":
         raise CatalogError(

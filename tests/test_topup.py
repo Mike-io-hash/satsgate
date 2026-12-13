@@ -146,6 +146,7 @@ def test_help_lists_every_flag() -> None:
         "--sats",
         "--usd",
         "--json",
+        "--wait",
         "--no-wait",
         "--check",
         "--preimage",
@@ -293,7 +294,7 @@ def test_lightning_paid_pending_expired_timeout_and_retries(tmp_path: Path, monk
         flag = {"go": False}
         _lud21(core, monkeypatch, lambda: flag["go"])
         flag["go"] = True
-        code, body, text, err = _run(core, root, sats="1000")
+        code, body, text, err = _run(core, root, sats="1000", wait=True)
         assert code == 0 and body["status"] == "paid"
         _assert_shape(body)
         assert body["options"] is None
@@ -355,7 +356,7 @@ def test_lightning_paid_pending_expired_timeout_and_retries(tmp_path: Path, monk
 
         flag["go"] = True
         code, body, _text, _err = _run(
-            core, root, sats="1000", poll_seconds=2.0, sleep=counting, transport=Swap(core.transport, retry_once)
+            core, root, sats="1000", wait=True, poll_seconds=2.0, sleep=counting, transport=Swap(core.transport, retry_once)
         )
         assert code == 0 and body["status"] == "paid"
         assert 5.0 in sleeps or 5 in sleeps
@@ -366,7 +367,7 @@ def test_lightning_paid_pending_expired_timeout_and_retries(tmp_path: Path, monk
             return None
 
         flag["go"] = False
-        code, body, _text, _err = _run(core, root, sats="1000", transport=Swap(core.transport, always_502))
+        code, body, _text, _err = _run(core, root, sats="1000", wait=True, transport=Swap(core.transport, always_502))
         assert code == 1 and body["error"]["code"] == "status_unavailable"
         assert "satsgate topup --check" in body["error"]["message"]
         assert (root / ".satsgate" / "topup.json").exists()
@@ -424,7 +425,7 @@ def test_preimage_resume_and_interrupt(tmp_path: Path, monkeypatch: pytest.Monke
 
         flag = {"go": False}
         _lud21(core, monkeypatch, lambda: flag["go"])
-        code, body, text, err = _run(core, root, sats="1000", new=True, poll_seconds=1.0, sleep=boom)
+        code, body, text, err = _run(core, root, sats="1000", new=True, wait=True, poll_seconds=1.0, sleep=boom)
         assert code == 130 and body["status"] == "interrupted" and body["error"]["code"] == "interrupted"
         assert (root / ".satsgate" / "topup.json").exists()
         assert "Stopped. The invoice is still valid, and nothing was added yet." == body["error"]["message"]

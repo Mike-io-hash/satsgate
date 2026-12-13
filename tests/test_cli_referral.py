@@ -160,7 +160,8 @@ def test_json_keeps_the_core_body_in_order(tmp_path: Path) -> None:
     code, body, text = _run(_folder(tmp_path), _Core(respond))
     assert code == 0
     assert list(body)[:2] == ["schema_version", "exit_code"]
-    assert list(body)[2:] == list(payload)
+    assert list(body)[2 : 2 + len(payload)] == list(payload)
+    assert list(body)[2 + len(payload) :] == ["status", "error", "next_steps", "action_required", "warnings"]
     assert KEY not in text
 
 
@@ -222,9 +223,13 @@ def test_use_prints_core_errors_unchanged(tmp_path: Path, error: str, status: in
         "schema_version": 1,
         "ok": False,
         "exit_code": 1,
-        "error": error,
+        "error": {"code": error, "message": detail, "fix": fix},
         "detail": detail,
         "fix": fix,
+        "status": "error",
+        "next_steps": [fix],
+        "action_required": [],
+        "warnings": [],
     }
     assert KEY not in text and KEY not in raw
 
@@ -259,7 +264,7 @@ def test_old_core_is_shown_as_referrals_disabled(tmp_path: Path, status: int) ->
         assert text.splitlines()[:2] == [DISABLED_DETAIL, DISABLED_FIX]
         coded, payload, _raw = _run(root, _Core(respond), use=use)
         assert coded == 1
-        assert payload["error"] == "referrals_disabled"
+        assert payload["error"] == {"code": "referrals_disabled", "message": DISABLED_DETAIL, "fix": DISABLED_FIX}
         assert payload["detail"] == DISABLED_DETAIL
         assert payload["fix"] == DISABLED_FIX
 
@@ -276,7 +281,11 @@ def test_use_rejected_key_401_and_403(tmp_path: Path) -> None:
     assert KEY not in text
     coded, payload, raw = _run(root, _Core(unauthorized), use=CODE)
     assert coded == 3
-    assert payload["error"] == "invalid_api_key"
+    assert payload["error"] == {
+        "code": "invalid_api_key",
+        "message": "The account key was rejected.",
+        "fix": "uvx satsgate status",
+    }
     assert payload["detail"] == "The account key was rejected."
     assert payload["fix"] == "uvx satsgate status"
     assert KEY not in raw
@@ -296,7 +305,7 @@ def test_use_rejected_key_401_and_403(tmp_path: Path) -> None:
     assert KEY not in text
     coded, payload, raw = _run(root, _Core(forbidden), use=CODE)
     assert coded == 1
-    assert payload["error"] == "insufficient_scope"
+    assert payload["error"] == {"code": "insufficient_scope", "message": detail, "fix": "uvx satsgate status"}
     assert payload["detail"] == detail
     assert payload["fix"] == "uvx satsgate status"
     assert KEY not in raw
@@ -308,7 +317,11 @@ def test_missing_account_rejected_key_and_network(tmp_path: Path) -> None:
     code, body, text = _run(empty, _Core(lambda _request: httpx.Response(500)))
     assert code == 2
     assert "No account in .satsgate/. Run satsgate try or satsgate init here." in text
-    assert body["error"] == "missing_account"
+    assert body["error"] == {
+        "code": "missing_account",
+        "message": "No account in .satsgate/. Run satsgate try or satsgate init here.",
+        "fix": "uvx satsgate init",
+    }
     assert body["fix"] == "uvx satsgate init"
 
     def rejected(_request: httpx.Request) -> httpx.Response:
@@ -324,7 +337,7 @@ def test_missing_account_rejected_key_and_network(tmp_path: Path) -> None:
 
     code, body, text = _run(_folder(tmp_path, "sg_otherfakekey0002", name="other"), _Core(down))
     assert code == 1
-    assert body["error"] == "network"
+    assert body["error"] == {"code": "network", "message": "ConnectError", "fix": "uvx satsgate referral"}
     assert body["detail"] == "ConnectError"
     assert "sg_otherfakekey0002" not in text
 
@@ -357,7 +370,7 @@ def test_real_core_get_and_use(tmp_path: Path) -> None:
         other_code = core.http.get("/v1/client", headers={"X-Api-Key": other.json()["api_key"]}).json()["referral"]["code"]
         again, payload, raw = _run(root, core.transport, use=other_code)
         assert again == 1, raw
-        assert payload["error"] == "referral_already_set"
+        assert payload["error"]["code"] == "referral_already_set"
         assert payload["detail"] == "This account already has a referral code. An account can have one."
     finally:
         core.close()

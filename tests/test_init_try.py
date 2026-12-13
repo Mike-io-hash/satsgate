@@ -224,15 +224,18 @@ def test_try_1_9_agent_json_waits_when_lud21_is_on(core: Core, work: Path, monke
         paid["done"] = True
 
     core.advertise_verify(monkeypatch, lambda: paid["done"])
-    code, body, _out, err = run(work, core, sleep=pay_while_waiting)
+    code, body, _out, err = run(work, core, wait=True, sleep=pay_while_waiting)
     assert code == 0, body
     assert body["status"] == "paid"
     assert body["paid"]["origin_response"]["paid_sats"] == "10"
     assert body["paid"]["unlocked"] is True
     assert body["paid"]["already_unlocked"] is False
     assert body["paid"]["free_unlocks_left"] == 499
-    assert err.startswith("invoice lnmock10sats:")
-    assert not (work / ".satsgate" / "try.json").exists()
+    invoice = json.loads(err)
+    assert invoice["event"] == "invoice" and invoice["invoice"].startswith("lnmock10sats:")
+    saved = json.loads((work / ".satsgate" / "try.json").read_text(encoding="utf-8"))
+    assert saved["unlocked"]["origin_response"]["paid_sats"] == "10"
+    assert saved["unlocked"]["free_unlocks_left"] == 499
 
 
 def test_try_1_10_missing_address_is_exit_2_with_the_dated_guide(core: Core, work: Path) -> None:
@@ -313,7 +316,7 @@ def test_try_1_15_expired_wait_is_exit_3_and_nothing_is_charged(core: Core, work
         clock["now"] += 30
 
     monkeypatch.setattr("satsgate.trial.time", _Time)
-    code, body, _out, _err = run(work, core, sleep=tick, timeout=120)
+    code, body, _out, _err = run(work, core, wait=True, sleep=tick, timeout=120)
     assert code == 3
     assert body["status"] == "expired"
     assert "Nothing was charged" in body["error"]["message"]
@@ -385,7 +388,7 @@ def test_try_1_20_rate_limited_poll_waits_instead_of_failing(core: Core, work: P
         if paid["limited"]:
             paid["done"] = True
 
-    code, body, _out, _err = run(work, core, sleep=pay_later)
+    code, body, _out, _err = run(work, core, wait=True, sleep=pay_later)
     assert code == 0, body
     assert paid["limited"] == 1
     assert body["status"] == "paid"
@@ -639,7 +642,7 @@ def test_try_1_31_interactive_quota_failure_sets_free_unlocks_left_null(core: Co
         return original(request)
 
     inner.handle_request = handle
-    code, body, _out, _err = run(work, core, sleep=pay_while_waiting)
+    code, body, _out, _err = run(work, core, wait=True, sleep=pay_while_waiting)
     assert code == 0, body
     assert seen["n"] > 1
     assert body["status"] == "paid"

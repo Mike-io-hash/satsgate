@@ -91,6 +91,7 @@ class TopupOptions:
     usd: str | None = None
     json_mode: bool = False
     no_wait: bool = False
+    wait: bool = False
     check: str | None = None
     preimage: str | None = None
     timeout: int = 600
@@ -480,6 +481,15 @@ def _paid_sentence(msat_added: int, balance_msat: int) -> str:
 
 def _validate_flags(options: TopupOptions, result: _Outcome, console: _Console) -> None:
     checking = options.check is not None
+    if options.wait and options.no_wait:
+        _fail(
+            result,
+            console,
+            code="wait_conflict",
+            message="Use --wait or --no-wait, not both.",
+            fix="Run the command again with only one of them.",
+            exit_code=2,
+        )
     has_sats = options.sats is not None and str(options.sats) != ""
     has_usd = options.usd is not None and str(options.usd) != ""
     if has_sats and has_usd:
@@ -1470,6 +1480,11 @@ def _resume(
     _poll(result, console, options, transport, api_url, root, record, sleep, once=False)
 
 
+def _effective_no_wait(options: TopupOptions, console: _Console) -> bool:
+    """JSON returns at once unless --wait. A person on a terminal waits unless --no-wait."""
+    return bool(options.no_wait or (not options.wait and not console.human))
+
+
 def _execute(
     options: TopupOptions,
     console: _Console,
@@ -1479,6 +1494,7 @@ def _execute(
     sleep: Callable[[float], Any],
 ) -> None:
     _validate_flags(options, result, console)
+    options.no_wait = _effective_no_wait(options, console)
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     api_url = (options.api_url or os.environ.get("SATSGATE_API_URL") or DEFAULT_API).strip()
     result.api_url = api_url

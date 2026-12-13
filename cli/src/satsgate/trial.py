@@ -28,6 +28,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from satsgate import invocation
+from satsgate.envelope import finish
 from satsgate.ui import Ui
 from satsgate import files, guide, modes
 from satsgate import terms as terms_flow
@@ -79,6 +80,7 @@ class TryOptions:
     sats: int = 10
     json_mode: bool = False
     no_wait: bool = False
+    wait: bool = False
     check: str | None = None
     preimage: str | None = None
     timeout: int = 600
@@ -184,7 +186,7 @@ def _payload(run: _Run, state: _TryState) -> dict[str, Any]:
         body["retry_after_seconds"] = state.retry_after_seconds
     if run.error and "retry_after_seconds" in run.error:
         body["retry_after_seconds"] = run.error["retry_after_seconds"]
-    return body
+    return finish(body)
 
 
 def _emit(console: _Console, run: _Run, state: _TryState) -> None:
@@ -228,6 +230,23 @@ def _save_pending(run: _Run, root: Path, data: dict[str, Any]) -> None:
         run.warnings.append("permissions_not_restricted")
 
 
+def _store_unlocked(run: _Run, root: Path, state: _TryState, left: int | None) -> None:
+    """A --wait success records the unlock, so a later try --check does not debit again."""
+    path = _pending_path(root)
+    try:
+        saved = json.loads(files.read_text(path)) if path.exists() else None
+    except (files.FileRefusal, ValueError):
+        saved = None
+    if not isinstance(saved, dict) or not isinstance(state.paid, dict):
+        return
+    saved["unlocked"] = {
+        "origin_response": state.paid.get("origin_response"),
+        "free_unlocks_left": left if isinstance(left, int) else None,
+        "unlocked_at": int(time.time()),
+    }
+    _save_pending(run, root, saved)
+
+
 def check_command(payment_hash: str) -> str:
     return f"satsgate try --check {payment_hash} --json"
 
@@ -242,6 +261,8 @@ def _rerun(options: TryOptions, *, human: bool, lightning_address: str | None = 
         parts += ["--lightning-address", address]
     if int(options.sats) != 10:
         parts += ["--sats", str(int(options.sats))]
+    if options.wait:
+        parts.append("--wait")
     if options.no_wait:
         parts.append("--no-wait")
     if int(options.timeout) != 600:
@@ -300,7 +321,17 @@ def _show_invoice(console: _Console, options: TryOptions, state: _TryState, addr
     challenge = state.challenge or {}
     invoice = str(challenge.get("invoice") or "")
     if not console.human:
-        console.say(f"invoice {invoice}")
+        payment_hash = str(challenge.get("payment_hash") or "")
+        expires = challenge.get("invoice_expires_at")
+        event = {
+            "event": "invoice",
+            "invoice": invoice,
+            "payment_hash": payment_hash,
+            "amount_sats": int(state.amount_sats),
+            "expires_at": expires if isinstance(expires, int) and not isinstance(expires, bool) else None,
+            "check_command": check_command(payment_hash),
+        }
+        console.stderr.write(json.dumps(event) + "\n")
         return
     console.say(_REAL_MONEY.format(sats=state.amount_sats, address=address))
     console.say(_DIFFERENT_WALLET.format(address=address))
@@ -482,22 +513,20 @@ async def _demo_session(
                 run.warnings.append("lud21_not_checked")
             if console.human:
                 console.say(str(state.lud21["detail"]))
-            wait_here = console.human or (not options.no_wait and lud is True)
+            # A person waits as before. JSON waits only with --wait, and only when LUD-21 verify is advertised.
+            wait_here = (not options.no_wait) and (console.human or (options.wait and lud is True))
+            pending_record = {
+                "api_url": run.api_url,
+                "payment_hash": payment_hash,
+                "macaroon": found.group(1),
+                "resource": RESOURCE,
+                "amount_sats": state.amount_sats,
+                "payee_lightning_address": address,
+                "invoice_expires_at": body.get("invoice_expires_at"),
+                "lud21": lud,
+            }
             if not wait_here:
-                _save_pending(
-                    run,
-                    root,
-                    {
-                        "api_url": run.api_url,
-                        "payment_hash": payment_hash,
-                        "macaroon": found.group(1),
-                        "resource": RESOURCE,
-                        "amount_sats": state.amount_sats,
-                        "payee_lightning_address": address,
-                        "invoice_expires_at": body.get("invoice_expires_at"),
-                        "lud21": lud,
-                    },
-                )
+                _save_pending(run, root, pending_record)
                 state.check_command = check_command(payment_hash)
                 run.status = "awaiting_payment"
                 run.next_steps.append(
@@ -510,6 +539,9 @@ async def _demo_session(
                         "the payer's wallet to the check command."
                     )
                 return
+            if not console.human:
+                # --json --wait still saves the invoice, so try --check works if the run is stopped.
+                _save_pending(run, root, pending_record)
             _show_invoice(console, options, state, address)
             started = time.monotonic()
             await _wait_paid(proxy, run, state, console, options, address, started, sleep)
@@ -546,6 +578,18 @@ def _execute(
 ) -> None:
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     sdk_transport, proxy_transport = _split_transport(transport)
+    if options.wait and options.no_wait:
+        _fail(
+            run,
+            code="wait_conflict",
+            step="validate",
+            message="Use --wait or --no-wait, not both.",
+            exit_code=2,
+            status="usage",
+        )
+        run.error["fix"] = "Run the command again with only one of them."
+        run.next_steps.append(run.error["fix"])
+        return
     if not _resolve_api(run, options):
         return
     if options.check is not None:
@@ -684,6 +728,8 @@ def _execute(
             except SatsgateError:
                 left = None
             state.paid["free_unlocks_left"] = left
+            if options.wait and not console.human:
+                _store_unlocked(run, root, state, left)
             if console.human and isinstance(left, int):
                 console.say(f"Free unlocks left this month: {left}.")
     finally:
@@ -780,6 +826,9 @@ def _check(
             console.say("Not paid yet. Check again in a few seconds.")
         return
     if response.status_code == 200 and body.get("ok") is True:
+        if _unlocked_record(pending):
+            _already_unlocked(run, state, console, pending, "token_used_up")
+            return
         _check_unlock(run, state, console, root, pending, key, authorization, transport, proxy_transport)
         return
     code = str(body.get("error") or "")

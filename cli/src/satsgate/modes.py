@@ -332,7 +332,8 @@ def prices_document(table: price_table.Catalog) -> dict[str, Any]:
             target = price_table.to_glob(row.target) if table.kind == "api" else row.target
             if target not in free:
                 free.append(target)
-        elif row.price is not None:
+        elif row.price is not None or row.source == "detected" or (row.source == "kept" and row.price is not None):
+            # Detected rows, and kept rows that have a price, are listed at the price that is charged.
             target = price_table.to_glob(row.target) if table.kind == "api" else row.target
             prices[target] = int(value)
     usdc = table.usdc if table.usdc in {"off", "test", "live"} else "off"
