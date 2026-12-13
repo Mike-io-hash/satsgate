@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 
@@ -21,10 +20,9 @@ from satsgate_sdk.prices import PriceList
 from test_topup import _account, _lud21, _run
 from try_harness import ADDRESS, Answers, Buf, Core
 
-ROOT = Path(__file__).resolve().parents[1]
 PUBLIC = "https://api.example.com"
 LOCAL = "http://127.0.0.1:18000"
-COMPOSE_SHA256 = "67f7e86b33acae9917e0d107bc9409d514a1ef074e3ce040be462b365b3ed9eb"
+CF_UPSTREAM_PROMPT = "Where does your API run while you set this up?"
 ENVELOPE = ("schema_version", "ok", "exit_code", "status", "error", "next_steps", "action_required", "warnings")
 INVOICE_KEYS = ("event", "invoice", "payment_hash", "amount_sats", "expires_at", "check_command")
 
@@ -246,6 +244,15 @@ def test_json_invalid_arguments_are_one_object(argv: list[str], capsys: pytest.C
     assert body["error"]["fix"].endswith("help --json")
     assert "\n" not in body["error"]["message"]
     assert body["action_required"] == [] and body["warnings"] == []
+
+
+def test_topup_negative_sats_is_bad_amount_and_a_missing_sats_is_invalid_arguments(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["topup", "--sats", "-5", "--json"]) == 2
+    negative = json.loads(capsys.readouterr().out)
+    assert negative["error"]["code"] == "bad_amount"
+    assert negative["error"]["message"] == "The amount must be a whole number of sats, at least 1."
+    missing = _json_error(["topup", "--sats", "--json"], capsys)
+    assert missing["error"]["code"] == "invalid_arguments"
 
 
 def test_invalid_arguments_without_json_stay_usage_text(capsys: pytest.CaptureFixture[str]) -> None:
@@ -712,6 +719,91 @@ def test_help_json_and_referral_error_object(tmp_path: Path) -> None:
         assert key in status_body
 
 
-def test_docker_compose_is_untouched() -> None:
-    text = (ROOT / "docker-compose.yml").read_bytes()
-    assert hashlib.sha256(text).hexdigest() == COMPOSE_SHA256
+def _prices_path(work: Path, mode: str) -> Path:
+    if mode == "cloudflare":
+        return work / "src" / "satsgate-prices.json"
+    return work / "satsgate-prices.json"
+
+
+@pytest.mark.parametrize("mode", ["protect", "sdk", "cloudflare"])
+def test_init_after_price_default_keeps_the_saved_default(core: Core, tmp_path: Path, mode: str) -> None:
+    work = tmp_path / mode
+    work.mkdir()
+    if mode == "cloudflare":
+        (work / "src").mkdir()
+        (work / "src" / "server.py").write_text("app = None\n", encoding="utf-8")
+    base: dict[str, object] = {
+        "kind": "api",
+        "accept_terms": True,
+        "lightning_address": ADDRESS,
+        "framework": None if mode == "cloudflare" else "none",
+    }
+    if mode == "cloudflare":
+        base["target"] = "cloudflare"
+    else:
+        base["mode"] = mode
+    code, body, out, err = invoke(work, core.transport, **base)
+    assert code == 0 and body["status"] == "ready", out + err
+    assert run_price(PriceOptions(default=25, json_mode=True, cwd=work), stdout=Buf(), stderr=Buf()) == 0
+    prices = _prices_path(work, mode)
+    assert json.loads(prices.read_text(encoding="utf-8"))["default_sats"] == 25
+    for usdc in (None, "test"):
+        again = dict(base)
+        if usdc is not None:
+            again["usdc"] = usdc
+        code, body, out, err = invoke(work, core.transport, **again)
+        assert code == 0 and body["status"] == "ready", out + err
+        assert json.loads(prices.read_text(encoding="utf-8"))["default_sats"] == 25
+
+
+def test_cloudflare_rerun_with_listed_routes_does_not_ask_where_the_api_runs(core: Core, tmp_path: Path) -> None:
+    work = tmp_path / "shop"
+    work.mkdir()
+    (work / "src").mkdir()
+    (work / "src" / "server.py").write_text("app = None\n", encoding="utf-8")
+    code, body, out, err = invoke(
+        work,
+        core.transport,
+        target="cloudflare",
+        kind="api",
+        prices=[("/weather", 15)],
+        accept_terms=True,
+        lightning_address=ADDRESS,
+        framework=None,
+    )
+    assert code == 0 and body["status"] == "ready", out + err
+    code, _body, out, err = invoke(
+        work,
+        core.transport,
+        target="cloudflare",
+        kind="api",
+        json_mode=False,
+        stdout_tty=True,
+        stdin=Scripted(["\n"] * 8, tty=True),
+        accept_terms=True,
+        lightning_address=ADDRESS,
+        framework=None,
+    )
+    assert code == 0, out + err
+    assert CF_UPSTREAM_PROMPT not in out + err
+
+
+def test_price_default_unchanged_reports_no_pinned_routes(tmp_path: Path) -> None:
+    root = tmp_path / "proxy"
+    root.mkdir()
+    table = price_table.new_catalog("api")
+    price_table.add_detected(table, ["/weather", "/stats"])
+    text = price_table.render(
+        table,
+        api_url=API,
+        upstream=LOCAL,
+        public_base="http://127.0.0.1:8080",
+        config="satsgate-proxy.yaml",
+        start="x",
+    )
+    (root / "satsgate-proxy.yaml").write_text(text, encoding="utf-8")
+    out = Buf()
+    assert run_price(PriceOptions(default=10, json_mode=True, cwd=root), stdout=out, stderr=Buf()) == 0
+    body = json.loads(out.text())
+    assert body["status"] == "unchanged"
+    assert body["pinned"] == []

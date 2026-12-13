@@ -2123,9 +2123,26 @@ _CF_UPSTREAM_PROMPT = (
 )
 
 
-def _ask_cloudflare_upstream(console: _Console, options: InitOptions) -> None:
-    """A person on Cloudflare can point at the API. Enter skips. Agents are not asked."""
+def _prices_already_listed(root: Path, options: InitOptions) -> bool:
+    """True when the saved prices file already lists routes, so a re-run does not detect again."""
+    _loaded, raw, _problem = modes.load_prices(root, options.prices_out)
+    if not isinstance(raw, dict):
+        return False
+    try:
+        table = price_table.from_prices(raw)
+    except (TypeError, ValueError):
+        return False
+    return _has_listed_rows(table)
+
+
+def _ask_cloudflare_upstream(console: _Console, options: InitOptions, root: Path) -> None:
+    """A person on Cloudflare can point at the API. Enter skips. Agents are not asked.
+
+    A re-run that already has listed routes, and is not `--redetect`, does not read the API again, so it does not ask.
+    """
     if options.target != "cloudflare" or not console.human or options.upstream:
+        return
+    if not options.redetect and _prices_already_listed(root, options):
         return
     for _attempt in range(3):
         typed = console.ask(_CF_UPSTREAM_PROMPT).strip()
@@ -3456,7 +3473,7 @@ def _finish_in_app(
         table = _build_table(run, options, console, existing, transport)
         if table is None:
             return
-        if kept_prices and options.redetect and kept_raw.get("kind", "api") == table.kind:
+        if kept_prices and (options.redetect or not _has_listed_rows(kept_table)) and kept_raw.get("kind", "api") == table.kind:
             _carry_prices(table, price_table.from_prices(kept_raw))
             kept_text = files.read_text(_prices_path(root, options))
             run.config_state = "redetected"
@@ -4060,7 +4077,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         existing = _Existing()
         app_mode = True
     kind = options.kind
-    _ask_cloudflare_upstream(console, options)
+    _ask_cloudflare_upstream(console, options, root)
     if options.target != "fly" and (options.upstream is None or (kind is None and console.human)):
         seen_kind, seen_upstream = _sniff_upstream(options, transport, kind)
         if seen_upstream is not None and options.upstream is None:

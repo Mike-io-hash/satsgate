@@ -331,6 +331,8 @@ def run_price(
         body.update(status=exc.code, exit_code=3)
         body["error"] = {"code": exc.code, "message": str(exc)}
     finish(body)
+    if body["status"] == "unchanged":
+        pinned = []
     if options.default is not None and body["exit_code"] == 0:
         body["pinned"] = pinned
     if not human:

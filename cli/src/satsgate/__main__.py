@@ -23,15 +23,6 @@ def version_line() -> str:
     return f"satsgate {__version__}\nsatsgate-sdk {sdk_version}\nsatsgate-proxy {proxy_version}\n"
 
 
-class _FlagRejectingAction(argparse.Action):
-    """A value that is itself a flag is a missing value, not the amount."""
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        if isinstance(values, str) and values.startswith("-"):
-            parser.error(f"argument {option_string}: expected one argument")
-        setattr(namespace, self.dest, values)
-
-
 def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     tokens = list(sys.argv[1:] if argv is None else argv)
 
@@ -252,12 +243,7 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
         help="Add prepaid balance to the account in this folder, by Lightning or USDC.",
         description="Add prepaid balance to the account in this folder, by Lightning or USDC.",
     )
-    topup.add_argument(
-        "--sats",
-        default=None,
-        action=_FlagRejectingAction,
-        help="Amount in sats, paid by Lightning. At least the minimum the API reports.",
-    )
+    topup.add_argument("--sats", default=None, help="Amount in sats, paid by Lightning. At least the minimum the API reports.")
     topup.add_argument(
         "--usd",
         default=None,
