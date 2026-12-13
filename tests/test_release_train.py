@@ -65,7 +65,10 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [0.15.1] - 2026-12-13"
+    assert heading == "## [Docs and landing] - 2026-12-13"
+    docs_and_landing_update, after = after.split("## [0.15.1] - 2026-12-13\n", 1)
+    assert "No package changes" in docs_and_landing_update and "pip install -U satsgate" in docs_and_landing_update
+    assert "## [" not in docs_and_landing_update
     _fifteen_one, after = after.split("## [0.15.0] - 2026-12-13\n", 1)
     _fifteen, after = after.split("## [0.14.0] - 2026-12-12\n", 1)
     _pr3, after = after.split("## [0.13.0] - 2026-12-12\n", 1)

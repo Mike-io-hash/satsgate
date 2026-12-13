@@ -16,7 +16,7 @@ On your own machine, in your project folder:
 uvx satsgate init --docker --upstream https://api.example.com
 ```
 
-Or with pip: `pip install satsgate`, then `python -m satsgate init --docker --upstream https://api.example.com`.
+Or with pip: `pip install -U satsgate`, then `python -m satsgate init --docker --upstream https://api.example.com`.
 
 `init` asks for your Lightning Address, opens a free account, writes your prices and checks that an unpaid request gets a 402. It writes:
 
@@ -87,7 +87,7 @@ You need `satsgate-proxy` 0.20.1 or later. The image tag below pins it.
 uvx satsgate init --upstream https://api.example.com
 ```
 
-Or with pip: `pip install satsgate`, then `python -m satsgate init --upstream https://api.example.com`.
+Or with pip: `pip install -U satsgate`, then `python -m satsgate init --upstream https://api.example.com`.
 
 `init` writes `satsgate-proxy.yaml` (the config and your prices) and `.env` (your proxy key and the origin secret). Keep `.env` private and out of git.
 

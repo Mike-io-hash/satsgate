@@ -17,11 +17,13 @@ uvx satsgate init
 Option 2 (`pip`):
 
 ```bash
-pip install satsgate
+pip install -U satsgate
 python -m satsgate init
 ```
 
 `python -m satsgate ...` works the same on Windows, macOS and Linux and needs nothing on your `PATH`. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows). In the rest of this file, `satsgate ...` stands for `uvx satsgate ...` (Option 1) or `python -m satsgate ...` (Option 2): use the one you started with.
+
+To update later, run `pip install -U satsgate` (Option 2) or `uvx satsgate@latest --version` (Option 1). The proxy, Docker and Fly: [Update](cli/README.md#update).
 
 Once you have a Lightning Address, `satsgate try` shows a real payment unlock a request in about five minutes, before you configure your own paywall. It needs no API of your own. It pays a demo paywall in the same process, to your own address. Option 1 (`uv`): `uvx satsgate try`. Option 2 (`pip`): `python -m satsgate try`.
 
@@ -152,7 +154,7 @@ Per-tool pricing for remote MCP servers: put the proxy in front of the server an
 
 ### Hosted gate (x402)
 
-Set it up with `satsgate init --mode gate` (option 4) in the folder of your API. It needs the public https URL of your API (`--public-url`). HTTP APIs only: for an MCP server, use option 2 (`protect`) or the proxy. `init` creates the site, saves its secret as `SATSGATE_ORIGIN_SECRET` in `.env` before anything else, sells the routes your API publishes (paths not listed are not sold, and your server serves them as it does today), and writes `satsgate-gate.json`. On your server, `pip install satsgate` and add two lines after you create your FastAPI or Starlette app: `from satsgate import gate_receipts` and `app = gate_receipts(app)`. Deploy it with `SATSGATE_ORIGIN_SECRET` and `satsgate-gate.json`, then run `satsgate init --mode gate` again: it checks your server and the site goes live. `satsgate price /weather=15` changes a price on the hosted gate at once, with nothing to restart. `satsgate status` shows the site, its routes, and whether `.env` holds the site secret. The hosted gate at `https://gate.satsgate.org` is open to everyone. A new site goes live by itself after a successful origin check and acceptance of the current terms. The self-hosted proxy needs no approval. The buyer pays the seller's wallet, then repeats the request at the seller with `Satsgate-Receipt`. See [docs/api.md](docs/api.md#hosted-sites).
+Set it up with `satsgate init --mode gate` (option 4) in the folder of your API. It needs the public https URL of your API (`--public-url`). HTTP APIs only: for an MCP server, use option 2 (`protect`) or the proxy. `init` creates the site, saves its secret as `SATSGATE_ORIGIN_SECRET` in `.env` before anything else, sells the routes your API publishes (paths not listed are not sold, and your server serves them as it does today), and writes `satsgate-gate.json`. On your server, `pip install -U satsgate` and add two lines after you create your FastAPI or Starlette app: `from satsgate import gate_receipts` and `app = gate_receipts(app)`. Deploy it with `SATSGATE_ORIGIN_SECRET` and `satsgate-gate.json`, then run `satsgate init --mode gate` again: it checks your server and the site goes live. `satsgate price /weather=15` changes a price on the hosted gate at once, with nothing to restart. `satsgate status` shows the site, its routes, and whether `.env` holds the site secret. The hosted gate at `https://gate.satsgate.org` is open to everyone. A new site goes live by itself after a successful origin check and acceptance of the current terms. The self-hosted proxy needs no approval. The buyer pays the seller's wallet, then repeats the request at the seller with `Satsgate-Receipt`. See [docs/api.md](docs/api.md#hosted-sites).
 
 ## Pricing
 
@@ -178,7 +180,7 @@ USDC payments use Base only. Ethereum mainnet, Polygon, Solana, Arbitrum, and an
 
 ## Buyer side: `satsgate-mcp`
 
-Option 1 (`uv`): no install; your agent client starts it with `uvx satsgate-mcp`. Option 2 (`pip`): `pip install satsgate-mcp`, or `pip install "satsgate[mcp]"`.
+Option 1 (`uv`): no install; your agent client starts it with `uvx satsgate-mcp`. Option 2 (`pip`): `pip install -U satsgate-mcp`, or `pip install -U "satsgate[mcp]"`.
 
 ```json
 {

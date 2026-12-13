@@ -42,10 +42,10 @@ uvx satsgate-mcp --version
 Option 2 (`pip`):
 
 ```bash
-pip install satsgate-mcp
+pip install -U satsgate-mcp
 ```
 
-or `pip install "satsgate[mcp]"`. Then `python -m satsgate_mcp --version` checks it. `python -m satsgate_mcp` works the same on Windows, macOS and Linux and needs nothing on your `PATH`. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows).
+or `pip install -U "satsgate[mcp]"`. Then `python -m satsgate_mcp --version` checks it. `python -m satsgate_mcp` works the same on Windows, macOS and Linux and needs nothing on your `PATH`. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows).
 
 The console script is `satsgate-mcp`. It is on your `PATH` only when the folder where `pip` puts scripts is on it (on Windows, often not), and never after `uvx`. `satsgate-mcp --help` prints the environment variables it reads and exits. `satsgate-mcp --version` prints `satsgate-mcp` and the version. With no arguments it speaks MCP on stdio.
 
@@ -71,7 +71,7 @@ This MCP server does not send that USDC and does not hold a key. It shows the ne
 macOS and Linux:
 
 ```bash
-pip install satsgate-mcp
+pip install -U satsgate-mcp
 export SATSGATE_MCP_DATA_DIR="$HOME/.local/share/satsgate-mcp"
 export SATSGATE_MCP_MAX_PAYMENT_SATS=100
 export SATSGATE_MCP_DAILY_MAX_SATS=500
@@ -81,7 +81,7 @@ python -m satsgate_mcp
 Windows PowerShell:
 
 ```powershell
-pip install satsgate-mcp
+pip install -U satsgate-mcp
 $env:SATSGATE_MCP_DATA_DIR = "$HOME\satsgate-mcp-data"
 $env:SATSGATE_MCP_MAX_PAYMENT_SATS = "100"
 $env:SATSGATE_MCP_DAILY_MAX_SATS = "500"
@@ -326,7 +326,7 @@ Use a route priced at 1 to 21 sats. Pay from a wallet that is not the payee.
 macOS and Linux:
 
 ```bash
-pip install satsgate-mcp
+pip install -U satsgate-mcp
 export SATSGATE_MCP_DATA_DIR="$HOME/.local/share/satsgate-mcp"
 satsgate-mcp-pay 'https://YOUR-PROXY/blog/post'
 ```
@@ -334,7 +334,7 @@ satsgate-mcp-pay 'https://YOUR-PROXY/blog/post'
 Windows PowerShell (without `PATH` setup, use `python -m satsgate_mcp.manual` in place of `satsgate-mcp-pay`):
 
 ```powershell
-pip install satsgate-mcp
+pip install -U satsgate-mcp
 $env:SATSGATE_MCP_DATA_DIR = "$HOME\satsgate-mcp-data"
 python -m satsgate_mcp.manual 'https://YOUR-PROXY/blog/post'
 ```

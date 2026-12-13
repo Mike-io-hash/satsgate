@@ -49,7 +49,7 @@ uvx satsgate init
 Option 2 (`pip`):
 
 ```bash
-pip install satsgate
+pip install -U satsgate
 python -m satsgate init
 ```
 
@@ -81,7 +81,7 @@ uvx satsgate try
 Option 2 (`pip`):
 
 ```bash
-pip install satsgate
+pip install -U satsgate
 python -m satsgate try
 ```
 
@@ -273,7 +273,7 @@ Buyers pay on `https://gate.satsgate.org/<site>/<route>` and repeat the request 
 
 `init --mode gate` asks for the Lightning Address, creates the account, asks for the terms, then the public https URL of your API (`--public-url`) and the site name (`--site`, default the folder name). It creates the site, writes its secret to `.env` as `SATSGATE_ORIGIN_SECRET` before anything else, sells the routes your API publishes at their prices (free rows are not sold; paths not listed are not sold, and your server serves them as it does today), and writes `satsgate-gate.json` (the site, the paths it sells, and the free paths; no secrets). The same USDC on Base question and flags as the other modes apply. No restricted `sgr_` key is minted: the site is managed with the account key in `.satsgate/account.env`.
 
-On your server, `pip install satsgate` and add two lines after you create your FastAPI or Starlette app:
+On your server, `pip install -U satsgate` and add two lines after you create your FastAPI or Starlette app:
 
 ```python
 from satsgate import gate_receipts
@@ -303,6 +303,37 @@ It never rewrites a `satsgate-proxy.yaml` you edited by hand: it stops with exit
 - [Deploy the proxy on Fly.io](https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-fly.md)
 - [Deploy a Python app with protect on Cloudflare Workers](https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-cloudflare.md)
 - [Deploy the proxy anywhere](https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md)
+
+## Update
+
+pip does not update a package that is already installed unless you add `-U`. Run the line that matches how you installed Satsgate:
+
+| You use | Update with |
+|---|---|
+| Option 2 (`pip`), in a virtual environment | `pip install -U satsgate` |
+| `uv pip install` | `uv pip install -U satsgate` |
+| Option 1 (`uv`), `uvx satsgate ...` | `uvx satsgate@latest --version` |
+| `uv tool install satsgate` | `uv tool upgrade satsgate` |
+| `pipx install satsgate` | `pipx upgrade satsgate` |
+
+`uvx` reuses the copy it cached the first time. `uvx satsgate@latest --version` fetches the newest version; after it, `uvx satsgate ...` uses that version. The proxy and the MCP server are separate tools for `uvx`: update them the same way (`uvx satsgate-proxy@latest --help`, `uvx satsgate-mcp@latest --version`).
+
+`pip install -U satsgate` also updates `satsgate-sdk` and `satsgate-proxy` when the new `satsgate` needs a newer one. To update them in any case, name them (add `satsgate-mcp` if you use it):
+
+```bash
+pip install -U satsgate satsgate-sdk satsgate-proxy
+python -m satsgate --version
+```
+
+`python -m satsgate --version` prints the installed versions of `satsgate`, `satsgate-sdk` and `satsgate-proxy`. After an update, restart the proxy or your app: a running process keeps the version it started with.
+
+The files `init` wrote keep the version they were written with. To move them to the new version:
+
+- Docker: in `docker-compose.satsgate.yml`, change the image tag (for example `ghcr.io/mike-io-hash/satsgate-proxy:0.21.1`) to the `satsgate-proxy` version that `--version` prints. Then run `docker compose -f docker-compose.satsgate.yml pull` and `docker compose -f docker-compose.satsgate.yml up -d`.
+- Fly: change the tag in the `image = "..."` line of `fly.toml` the same way, then run `fly deploy --ha=false`.
+- Cloudflare: in `pyproject.toml`, change `satsgate==...` to the new `satsgate` version, then run `uvx --from workers-py pywrangler deploy`.
+
+If `docker compose pull` says the tag is not found, the image for that version may not be published yet (it can come after the PyPI release): try again later. Updating does not change `.env`, `.satsgate/` or `satsgate-proxy.yaml`.
 
 ## Contributors' note
 
