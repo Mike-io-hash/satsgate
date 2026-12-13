@@ -30,7 +30,7 @@ No Lightning Address yet? `satsgate try` and `satsgate init` list providers that
 ## Who it is for
 
 - You run an API or a remote MCP server and want agents to pay per request.
-- You are an agent setting this up for your owner. Use `satsgate init --json`. It does not prompt. `satsgate try --json --no-wait` returns an invoice for your owner to pay, `satsgate try --check` then shows the unlocked response, and `satsgate status --json` reads the setup back.
+- You are an agent setting this up for your owner. Use `satsgate init --json`. It does not prompt. `satsgate try --json` returns an invoice for your owner to pay, `satsgate try --check` then shows the unlocked response, and `satsgate status --json` reads the setup back.
 - You are a buyer agent. Use `satsgate-mcp` to read a 402, pay, and fetch.
 
 ## Why Satsgate
@@ -206,7 +206,7 @@ Paying also needs `SATSGATE_MCP_NWC_URI` or the USD caps in that env block. Wall
 
 | Package | Where |
 | --- | --- |
-| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.14.0 |
+| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.15.0 |
 | `satsgate-sdk` | [PyPI](https://pypi.org/project/satsgate-sdk/) 0.11.2 |
 | `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.21.1 and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
 | `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) 0.15.1 |

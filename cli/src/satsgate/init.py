@@ -27,7 +27,7 @@ import httpx
 import yaml
 from satsgate_proxy import __version__ as proxy_version
 from satsgate_proxy.app import build_app
-from satsgate_proxy.config import ConfigError, Settings, key_fingerprint, load_settings
+from satsgate_proxy.config import ConfigError, Settings, _http_base, key_fingerprint, load_settings
 from satsgate_proxy.match import match_request
 from satsgate_sdk import PriceList, PricesError, SatsgateClient, SatsgateError, create_account
 
@@ -184,6 +184,7 @@ class _Run:
     found_routes: list[str] = field(default_factory=list)  # what detection listed; not in the JSON
     target_block: dict[str, Any] | None = None
     fix: str | None = None
+    config_backup: str | None = None
     on_fly: bool = False
     fly_implied: bool = False
     on_cloudflare: bool = False
@@ -508,6 +509,8 @@ def _fail(run: _Run, *, code: str, step: str, message: str, exit_code: int, stat
 
 def _payload(run: _Run) -> dict[str, Any]:
     error = dict(run.error) if run.error else None
+    if error is not None and run.fix and getattr(run.options, "target", None) == "fly" and "fix" not in error:
+        error["fix"] = run.fix
     body: dict[str, Any] = {
         "schema_version": 1,
         "ok": run.exit_code == 0,
@@ -563,6 +566,8 @@ def _payload(run: _Run) -> dict[str, Any]:
         body["gate"] = run.gate
     if error and "retry_after_seconds" in error:
         body["retry_after_seconds"] = error["retry_after_seconds"]
+    if run.config_backup:
+        body["config_backup"] = run.config_backup
     return body
 
 
@@ -2113,6 +2118,84 @@ def _block_snippets(run: _Run, root: Path, framework: str) -> bool:
     return True
 
 
+_CF_UPSTREAM_PROMPT = (
+    "Where does your API run while you set this up? Press Enter to skip. (for example http://127.0.0.1:8000)"
+)
+
+
+def _prices_already_listed(root: Path, options: InitOptions) -> bool:
+    """True when the saved prices file already lists routes, so a re-run does not detect again."""
+    _loaded, raw, _problem = modes.load_prices(root, options.prices_out)
+    if not isinstance(raw, dict):
+        return False
+    try:
+        table = price_table.from_prices(raw)
+    except (TypeError, ValueError):
+        return False
+    return _has_listed_rows(table)
+
+
+def _ask_cloudflare_upstream(console: _Console, options: InitOptions, root: Path) -> None:
+    """A person on Cloudflare can point at the API. Enter skips. Agents are not asked.
+
+    A re-run that already has listed routes, and is not `--redetect`, does not read the API again, so it does not ask.
+    """
+    if options.target != "cloudflare" or not console.human or options.upstream:
+        return
+    if not options.redetect and _prices_already_listed(root, options):
+        return
+    for _attempt in range(3):
+        typed = console.ask(_CF_UPSTREAM_PROMPT).strip()
+        if not typed:
+            return
+        try:
+            options.upstream = _http_base(typed, "upstream.base_url")
+        except ConfigError as exc:
+            console.say(str(exc))
+            continue
+        return
+
+
+def _fresh_backup_name(path: Path) -> str:
+    first = path.name + ".bak"
+    if not (path.parent / first).exists():
+        return first
+    index = 1
+    while (path.parent / f"{path.name}.bak.{index}").exists():
+        index += 1
+    return f"{path.name}.bak.{index}"
+
+
+def _backup_local_yaml_for_fly(
+    run: _Run, console: _Console, root: Path, path: Path, existing: _Existing, options: InitOptions, new_text: str
+) -> None:
+    """Copy an init-owned local proxy config before Fly replaces it. Never overwrite a backup."""
+    if run.config_backup or options.target != "fly" or (options.mode or run.mode) != "proxy":
+        return
+    if existing.state != "own":
+        return
+    saved = existing.upstream or ""
+    if not saved or fly_deploy.upstream_reachable(str(saved)):
+        return
+    if not path.exists() or path.is_symlink():
+        return
+    try:
+        current = files.read_text(path)
+    except files.FileRefusal:
+        return
+    if current == new_text:
+        return
+    name = _fresh_backup_name(path)
+    dest = path.parent / name
+    dest.write_bytes(path.read_bytes())
+    _mark(run, root, dest, "created", restricted=True)
+    run.config_backup = name
+    notice = f"Backed up the existing {path.name} to {name} and updated it for Fly."
+    run.warnings.append(f"local_config_replaced: {notice}")
+    if console.human:
+        console.step(notice + " To use the local setup again, restore the backup.")
+
+
 def _write_yaml(run: _Run, root: Path, path: Path, text: str) -> Path:
     """Write a YAML this run owns: new, or one init wrote and nobody edited."""
     files.refuse_symlink(path)
@@ -2489,7 +2572,8 @@ def _fill_actions(run: _Run, options: InitOptions, *, human: bool) -> None:
     if (
         not human
         and "catalog_not_detected" in run.warnings
-        and (options.mode in {"protect", "sdk"} or options.kind == "mcp")
+        and options.mode != "gate"
+        and (options.mode in {"protect", "sdk", "proxy"} or options.kind == "mcp")
     ):
         what = "tools" if options.kind == "mcp" else "routes"
         server = "MCP server" if options.kind == "mcp" else "API"
@@ -2499,7 +2583,8 @@ def _fill_actions(run: _Run, options: InitOptions, *, human: bool) -> None:
                 "reason": "catalog_not_detected",
                 "detail": f"No {what} list was found at {where}, so every {'tool' if options.kind == 'mcp' else 'path'} costs "
                 f"{price_table.DEFAULT_SATS} sats except the free ones. Start your {server} (or pass --upstream URL), then run "
-                f"init again to read its {what}.",
+                f"init again to read its {what}."
+                " If it listens on another port, add --upstream, for example --upstream http://127.0.0.1:8000.",
                 "command": _rerun(options, human=False, usdc=options.usdc, accept_terms=options.accept_terms) + " --redetect",
             }
         )
@@ -3298,23 +3383,41 @@ def _remember_mode(run: _Run, root: Path, mode: str, kind: str, prices_file: str
     _mark(run, root, path, "updated" if existed else "created", restricted=True)
 
 
+def _cloudflare_steps(steps: list[str]) -> list[str]:
+    """Workers has no local server command. Blank lines and uvicorn hints do not apply."""
+    return [step for step in steps if step.strip() and "uvicorn" not in step]
+
+
 def _fill_app_steps(run: _Run, options: InitOptions, price_list: PriceList, prices_name: str) -> None:
     summary = modes.prices_summary(price_list, prices_name, price_list.usdc)
     on_cloudflare = options.target == "cloudflare"
-    steps = modes.closing_lines(
-        options.mode or run.mode, run.kind, summary, prices_file=prices_name, cloudflare=on_cloudflare
+    usdc_followup = (
+        on_cloudflare
+        and run.table_kept
+        and not options.redetect
+        and not _all_prices(options)
+        and (options.usdc is not None or bool(options.want_usdc))
     )
-    if "env_not_gitignored" in run.warnings:
-        steps.append("Add .env to .gitignore so the keys are not committed: echo .env >> .gitignore")
-    if run.lud21 and run.lud21.get("supported") is False:
-        steps.append(guide.guide_step("init", replace=True))
+    if usdc_followup:
+        steps: list[str] = []
+    else:
+        steps = modes.closing_lines(
+            options.mode or run.mode, run.kind, summary, prices_file=prices_name, cloudflare=on_cloudflare
+        )
+        if "env_not_gitignored" in run.warnings:
+            steps.append("Add .env to .gitignore so the keys are not committed: echo .env >> .gitignore")
+        if run.lud21 and run.lud21.get("supported") is False:
+            steps.append(guide.guide_step("init", replace=True))
     steps.extend(_usdc_steps(run, options))
-    if run.terms_url:
-        steps.append(_terms_line(run))
-    if run.kind_detected_note:
-        steps.append(run.kind_detected_note)
-    if not (run.terms is not None and not run.terms.get("can_charge")):
-        steps.append(modes.READY)  # last, as in the proxy closing; terms_required ends with the terms line instead
+    if not usdc_followup:
+        if run.terms_url:
+            steps.append(_terms_line(run))
+        if run.kind_detected_note:
+            steps.append(run.kind_detected_note)
+        if not (run.terms is not None and not run.terms.get("can_charge")):
+            steps.append(modes.READY)  # last, as in the proxy closing; terms_required ends with the terms line instead
+    if on_cloudflare:
+        steps = _cloudflare_steps(steps)
     run.next_steps = steps
     run.prices_file = prices_name
     # On Cloudflare the app runs from src/, next to the prices file.
@@ -3344,7 +3447,14 @@ def _finish_in_app(
     _kept_prices, kept_raw, _prices_problem = modes.load_prices(root, options.prices_out)
     kept_prices = _kept_prices is not None and isinstance(kept_raw, dict)
     kept_text: str | None = None
-    if kept_prices and not options.redetect and kept_raw.get("kind", "api") == (options.kind or "api"):
+    kept_table = price_table.from_prices(kept_raw) if kept_prices and isinstance(kept_raw, dict) else None
+    if (
+        kept_prices
+        and not options.redetect
+        and isinstance(kept_raw, dict)
+        and kept_raw.get("kind", "api") == (options.kind or "api")
+        and _has_listed_rows(kept_table)
+    ):
         # A prices file that loads is a table, like satsgate-proxy.yaml: a re-run keeps it, with the --price flags on top.
         table = price_table.from_prices(kept_raw)
         run.table_kept = True
@@ -3363,7 +3473,7 @@ def _finish_in_app(
         table = _build_table(run, options, console, existing, transport)
         if table is None:
             return
-        if kept_prices and options.redetect and kept_raw.get("kind", "api") == table.kind:
+        if kept_prices and (options.redetect or not _has_listed_rows(kept_table)) and kept_raw.get("kind", "api") == table.kind:
             _carry_prices(table, price_table.from_prices(kept_raw))
             kept_text = files.read_text(_prices_path(root, options))
             run.config_state = "redetected"
@@ -3557,7 +3667,7 @@ def _cloudflare_files(run: _Run, root: Path, options: InitOptions, table: price_
         name=name, written=written, kind=run.kind, path=path, preflight=checks, windows=windows
     )
     run.start_command = cf_deploy.DEV
-    run.next_steps = [cf_deploy.price_step(step) for step in run.next_steps]
+    run.next_steps = _cloudflare_steps([cf_deploy.price_step(step) for step in run.next_steps])
     run.next_steps.insert(0, "Deploy to Cloudflare: run target.commands.")
     return True
 
@@ -3894,7 +4004,17 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.kind_locked = True
         run.config_state = "kept" if existing.state == "own" else "kept_legacy"
         if options.upstream is None:
-            options.upstream = existing.upstream
+            saved_upstream = existing.upstream
+            ignore_saved = (
+                console.human
+                and options.target == "fly"
+                and options.mode == "proxy"
+                and existing.state == "own"
+                and bool(saved_upstream)
+                and not fly_deploy.upstream_reachable(str(saved_upstream))
+            )
+            if not ignore_saved:
+                options.upstream = saved_upstream
         if options.public_url is None and existing.public_base:
             options.public_url = existing.public_base
             run.explicit_public = existing.public_base
@@ -3906,6 +4026,18 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             else:
                 options.mcp_path = existing.path or options.mcp_path
                 options.paid_tools = list(existing.tools or ())
+    if (
+        console.human
+        and options.target == "fly"
+        and options.mode == "proxy"
+        and existing.state == "foreign"
+        and not options.upstream
+    ):
+        edited_upstream = _edited_data(root, options).get("upstream")
+        saved = edited_upstream.get("base_url") if isinstance(edited_upstream, dict) else None
+        if isinstance(saved, str) and saved and fly_deploy.upstream_reachable(saved):
+            options.upstream = saved
+            console.step(f"Fly will use the upstream already in satsgate-proxy.yaml: {saved}")
     if options.target == "fly" and options.mode == "proxy" and not console.human and not options.upstream:
         _fail_fix(run, code="upstream_required_for_target", message=fly_deploy.MSG_UPSTREAM_REQUIRED, fix=fly_deploy.FIX_UPSTREAM)
         return
@@ -3945,6 +4077,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         existing = _Existing()
         app_mode = True
     kind = options.kind
+    _ask_cloudflare_upstream(console, options, root)
     if options.target != "fly" and (options.upstream is None or (kind is None and console.human)):
         seen_kind, seen_upstream = _sniff_upstream(options, transport, kind)
         if seen_upstream is not None and options.upstream is None:
@@ -3988,6 +4121,11 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             _fail_fix(run, code="upstream_required_for_target", message=fly_deploy.MSG_UPSTREAM_REQUIRED, fix=fly_deploy.FIX_UPSTREAM)
             return
         options.upstream = typed_upstream
+        if existing.state == "foreign":
+            problem = _edited_yaml_problem(root, options, yaml_name)
+            if problem:
+                _fail(run, code="file_exists", step="write_yaml", message=problem, exit_code=3, status="file_exists")
+                return
     if options.target == "fly" and options.mode == "proxy":
         if not options.upstream:
             _fail_fix(run, code="upstream_required_for_target", message=fly_deploy.MSG_UPSTREAM_REQUIRED, fix=fly_deploy.FIX_UPSTREAM)
@@ -4239,7 +4377,9 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         elif run.usdc_status != "pending":
             run.usdc_mode = None
             run.usdc_status = "off"
-        yaml_path = _write_yaml(run, root, _yaml_path(root, options), yaml_text)
+        yaml_path = _yaml_path(root, options)
+        _backup_local_yaml_for_fly(run, console, root, yaml_path, existing, options, yaml_text)
+        yaml_path = _write_yaml(run, root, yaml_path, yaml_text)
         try:
             settings = _validate_yaml(yaml_path, api_key, origin)
         except ConfigError as exc:

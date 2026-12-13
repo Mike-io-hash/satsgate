@@ -82,7 +82,7 @@ def test_help_plain_prefixes_and_a_pipe(style) -> None:
     for name, prefix in expected.items():
         style(name)
         text = plain_text()
-        assert text.startswith("Satsgate CLI 0.14.0: manage and configure your Lightning + USDC paywall.\n")
+        assert text.startswith("Satsgate CLI 0.15.0: manage and configure your Lightning + USDC paywall.\n")
         assert f"  {prefix} status\n" in text
         assert f"  {prefix} init --usdc\n" in text
         assert f"  {prefix} init --target fly\n" in text
@@ -106,7 +106,7 @@ def test_help_rich_cards_and_no_color(style, monkeypatch: pytest.MonkeyPatch) ->
 
     rendered = _pty_text(write)
     visible = strip_ansi(rendered)
-    assert "╭" in visible or "┌" in visible or "Satsgate CLI 0.14.0" in visible
+    assert "╭" in visible or "┌" in visible or "Satsgate CLI 0.15.0" in visible
     assert "Manage your paywall" in visible
     assert "python -m satsgate status" in visible
     assert "\x1b[1;36mpython -m satsgate status" in rendered
@@ -126,9 +126,22 @@ def test_help_json_is_one_line_and_localized(style) -> None:
     raw = out.getvalue()
     assert raw.count("\n") == 1 and "\x1b[" not in raw
     body = json.loads(raw)
-    assert list(body) == ["schema_version", "ok", "exit_code", "version", "invocation", "commands", "links"]
+    assert list(body) == [
+        "schema_version",
+        "ok",
+        "exit_code",
+        "version",
+        "invocation",
+        "commands",
+        "links",
+        "status",
+        "error",
+        "next_steps",
+        "action_required",
+        "warnings",
+    ]
     assert body["schema_version"] == 1 and body["ok"] is True and body["exit_code"] == 0
-    assert body["version"] == "0.14.0"
+    assert body["version"] == "0.15.0"
     assert body["invocation"] == "uvx satsgate"
     assert list(body["links"]) == ["docs", "terms", "agents_md"]
     names = [item["name"] for item in body["commands"]]
@@ -352,7 +365,8 @@ def test_network_sentences_for_init_status_try_and_referral(tmp_path: Path) -> N
 
     root = _folder(tmp_path, name="referral")
     code, body, _text = referral_run(root, _Boom(connect))
-    assert code == 1 and body["error"] == "network" and body["detail"] == "ConnectError"
+    assert code == 1 and body["error"] == {"code": "network", "message": "ConnectError", "fix": "uvx satsgate referral"}
+    assert body["detail"] == "ConnectError"
     human_out = Buf(tty=True)
     code = run_referral(
         ReferralOptions(api_url="http://127.0.0.1:9", json_mode=False, cwd=root),
@@ -481,7 +495,7 @@ def test_paid_topup_balance_matches_and_gitignore_is_written(tmp_path: Path, mon
         root = tmp_path / "shop"
         _account(core, root)
         _lud21(core, monkeypatch, lambda: True)
-        code, body, _text, _err = _run(core, root, sats="1000")
+        code, body, _text, _err = _run(core, root, sats="1000", wait=True)
         assert code == 0 and body["status"] == "paid"
         assert body["balance"]["balance_sats"] == body["paid"]["balance_sats"]
         assert body["balance"]["balance_msat"] == body["paid"]["balance_msat"]

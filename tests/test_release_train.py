@@ -36,7 +36,7 @@ def test_rl_1_1_release_tags_match_the_tree() -> None:
     expected = {
         "proxy-v0.21.1": ("satsgate-proxy", "0.21.1"),
         "mcp-v0.15.1": ("satsgate-mcp", "0.15.1"),
-        "satsgate-v0.14.0": ("satsgate", "0.14.0"),
+        "satsgate-v0.15.0": ("satsgate", "0.15.0"),
         "sdk-v0.11.2": ("satsgate-sdk", "0.11.2"),
     }
     for tag, (dist, version) in expected.items():
@@ -65,7 +65,8 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [0.14.0] - 2026-12-12"
+    assert heading == "## [0.15.0] - 2026-12-13"
+    _fifteen, after = after.split("## [0.14.0] - 2026-12-12\n", 1)
     _pr3, after = after.split("## [0.13.0] - 2026-12-12\n", 1)
     pr2b_cli, after = after.split("## [Package release] - 2026-12-11\n", 1)
     assert "`satsgate` 0.13.0" in pr2b_cli and "`--env-file .env`" in pr2b_cli and "## [" not in pr2b_cli

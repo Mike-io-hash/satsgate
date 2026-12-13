@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 
 from satsgate import __version__, invocation
@@ -22,10 +23,31 @@ def version_line() -> str:
     return f"satsgate {__version__}\nsatsgate-sdk {sdk_version}\nsatsgate-proxy {proxy_version}\n"
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="satsgate", description="Try, set up, and check a self-hosted satsgate paywall.")
+def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
+    tokens = list(sys.argv[1:] if argv is None else argv)
+
+    class _Parser(argparse.ArgumentParser):
+        def error(self, message: str) -> None:
+            if "--json" in tokens:
+                text = " ".join(str(message).split())
+                fix = f"{invocation.cli()} help --json"
+                body = {
+                    "schema_version": 1,
+                    "ok": False,
+                    "status": "usage",
+                    "exit_code": 2,
+                    "error": {"code": "invalid_arguments", "message": text, "fix": fix},
+                    "next_steps": [fix],
+                    "action_required": [],
+                    "warnings": [],
+                }
+                sys.stdout.write(json.dumps(body) + "\n")
+                raise SystemExit(2)
+            super().error(message)
+
+    parser = _Parser(prog="satsgate", description="Try, set up, and check a self-hosted satsgate paywall.")
     parser.add_argument("--version", action="store_true", help="Print the satsgate, SDK, and proxy versions.")
-    sub = parser.add_subparsers(dest="command")
+    sub = parser.add_subparsers(dest="command", parser_class=_Parser)
     init = sub.add_parser("init", help="Write a paywall config for a Lightning Address.")
     init.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
     init.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
@@ -157,7 +179,8 @@ def build_parser() -> argparse.ArgumentParser:
     trial.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
     trial.add_argument("--lightning-address", default=None, help="Lightning Address that receives the test payment.")
     trial.add_argument("--sats", type=int, default=10, help="Price of the demo request, 1 to 1000 sats. Default: 10.")
-    trial.add_argument("--no-wait", action="store_true", help="With --json, print the invoice and return at once.")
+    trial.add_argument("--wait", action="store_true", help="Wait for the payment before returning (JSON mode returns at once by default).")
+    trial.add_argument("--no-wait", action="store_true", help="Return right after the invoice (default with --json).")
     trial.add_argument(
         "--check",
         default=None,
@@ -227,7 +250,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Amount in USDC on Base, up to 6 decimals, paid by an agent or wallet that signs x402 payments. At least the minimum the API reports.",
     )
     topup.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
-    topup.add_argument("--no-wait", action="store_true", help="Print the invoice or the offer and return at once. Check it later with --check.")
+    topup.add_argument("--wait", action="store_true", help="Wait for the payment before returning (JSON mode returns at once by default).")
+    topup.add_argument("--no-wait", action="store_true", help="Return right after the invoice (default with --json).")
     topup.add_argument(
         "--check",
         nargs="?",
@@ -297,6 +321,7 @@ def try_options_from(args: argparse.Namespace) -> TryOptions:
         sats=int(args.sats),
         json_mode=bool(args.json),
         no_wait=bool(args.no_wait),
+        wait=bool(args.wait),
         check=args.check,
         preimage=args.preimage,
         timeout=int(args.timeout),
@@ -313,6 +338,7 @@ def topup_options_from(args: argparse.Namespace) -> TopupOptions:
         usd=args.usd,
         json_mode=bool(args.json),
         no_wait=bool(args.no_wait),
+        wait=bool(args.wait),
         check=args.check,
         preimage=args.preimage,
         timeout=int(args.timeout),
@@ -362,7 +388,7 @@ def price_options_from(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 
 def run(argv: list[str] | None = None) -> int:
-    parser = build_parser()
+    parser = build_parser(argv)
     args = parser.parse_args(argv)
     if args.version:
         sys.stdout.write(version_line())

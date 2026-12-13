@@ -7,6 +7,7 @@ import sys
 from typing import Any, TextIO
 
 from satsgate import __version__, invocation
+from satsgate.envelope import finish
 from satsgate.ui import Ui
 
 DOCS = "https://github.com/Mike-io-hash/satsgate"
@@ -107,7 +108,7 @@ def payload() -> dict[str, Any]:
             "supports_json": True,
         },
     ]
-    return {
+    body = {
         "schema_version": 1,
         "ok": True,
         "exit_code": 0,
@@ -116,6 +117,7 @@ def payload() -> dict[str, Any]:
         "commands": commands,
         "links": {"docs": DOCS, "terms": TERMS, "agents_md": AGENTS},
     }
+    return finish(body, status="ok")
 
 
 def plain_text() -> str:

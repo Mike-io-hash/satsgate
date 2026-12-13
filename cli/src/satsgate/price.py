@@ -15,6 +15,7 @@ from typing import Any, TextIO
 import yaml
 
 from satsgate import invocation
+from satsgate.envelope import finish
 from satsgate.ui import Ui
 from satsgate import catalog as price_table
 from satsgate import cloudflare_target as cf_deploy
@@ -214,26 +215,43 @@ def _effective_map(table: price_table.Catalog) -> dict[str, int | str]:
     return {row.target: price_table.effective(table, row) for row in table.rows}
 
 
-def _apply(table: price_table.Catalog, options: PriceOptions) -> list[dict[str, Any]]:
+def _apply(table: price_table.Catalog, options: PriceOptions) -> tuple[list[dict[str, Any]], list[str]]:
+    """Apply the command's changes. Removal deletes the row. `--default` pins inherited rows first.
+
+    Returns the change list and the pinned target names, in table order.
+    """
     before = _effective_map(table)
+    named = {target for target, _price in options.changes}
+    pinned: list[str] = []
+    if options.default is not None:
+        for row in list(table.rows):
+            if row.target == table.default_target or row.target in named:
+                continue
+            if row.price is None and row.source in {"detected", "kept"}:
+                row.price = price_table.effective(table, row)
+                pinned.append(row.target)
     changes = list(options.changes)
     if options.default is not None:
         changes.append((table.default_target, options.default))
     for target, price in changes:
         if price is None:
-            price_table.apply_change(table, target, None, source="remove")
+            price_table.apply_change(table, target, None, source="remove", drop=True)
         else:
             price_table.apply_change(table, target, price, source=_ADD)
     price_table.validate(table)
     after = _effective_map(table)
+    inherited = after.get(table.default_target, before.get(table.default_target))
     out: list[dict[str, Any]] = []
     for target in list(dict.fromkeys([t for t, _ in changes])):
         row = table.find(target)
         key = row.target if row is not None else target
         was = before.get(key, before.get(table.default_target))
-        now = after.get(key)
-        out.append({"target": key, "before": was, "after": now})
-    return out
+        now = after.get(key, inherited)
+        item: dict[str, Any] = {"target": key, "before": was, "after": now}
+        if row is None and any(changed == target and price is None for changed, price in changes):
+            item["removed"] = True
+        out.append(item)
+    return out, pinned
 
 
 def _text(value: int | str | None) -> str:
@@ -255,6 +273,7 @@ def run_price(
     human = _tty(stdout) and not options.json_mode
     console = _Console(sys.stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
+    pinned: list[str] = []
     if options.prices is None and (modes.read_mode(root, options.config) or {}).get("mode") == "gate":
         from satsgate import gate_price
 
@@ -282,11 +301,11 @@ def run_price(
         wants_change = bool(options.changes) or options.default is not None
         if wants_change:
             try:
-                body["changes"] = _apply(target.table, options)
+                body["changes"], pinned = _apply(target.table, options)
             except price_table.CatalogError as exc:
                 raise _Stop("bad_price", str(exc), 2, "usage", file=target.path.name) from None
             text = target.write(target.table)
-            changed = any(item["before"] != item["after"] for item in body["changes"])
+            changed = any(item["before"] != item["after"] or item.get("removed") for item in body["changes"])
             if changed and not options.dry_run:
                 files.atomic_write(target.path, text, mode=0o644)
             body["status"] = "unchanged" if not changed else ("dry_run" if options.dry_run else "updated")
@@ -311,6 +330,11 @@ def run_price(
     except files.FileRefusal as exc:
         body.update(status=exc.code, exit_code=3)
         body["error"] = {"code": exc.code, "message": str(exc)}
+    finish(body)
+    if body["status"] == "unchanged":
+        pinned = []
+    if options.default is not None and body["exit_code"] == 0:
+        body["pinned"] = pinned
     if not human:
         stdout.write(json.dumps(body) + "\n")
         return int(body["exit_code"])
@@ -319,6 +343,8 @@ def run_price(
         return int(body["exit_code"])
     for item in body["changes"]:
         label = item["target"]
+        if item.get("removed") and item["before"] == item["after"]:
+            continue
         if item["before"] != item["after"]:
             console.say(f"{label}: {_text(item['before'])} -> {_text(item['after'])}")
         else:
@@ -331,6 +357,12 @@ def run_price(
         console.say(f"Prices in {body['file']} ({body['mode']}, {'MCP tools' if body['kind'] == 'mcp' else 'HTTP routes'}):")
     for line in price_table.table_lines(target.table):
         console.say(line)
+    if pinned and options.default is not None:
+        count = len(pinned)
+        word = "route" if count == 1 else "routes"
+        console.say(
+            f"{count} listed {word} keep their price; only routes that are not listed now cost {options.default} sats."
+        )
     if body["restart_required"]:
         command = body["restart_command"]
         console.say(

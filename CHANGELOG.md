@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-13
+
+`satsgate` 0.15.0 (CLI). Pins unchanged: `satsgate-sdk>=0.11.2,<0.12`, `satsgate-proxy>=0.21.1,<0.22`, extra `mcp`: `satsgate-mcp>=0.15.1,<0.16`. No new dependency.
+
+### Changed
+- `satsgate topup --json` and `satsgate try --json` now return at once with the invoice and a `check_command` instead of waiting for the payment (up to 10 minutes). Add `--wait` to keep waiting. `--no-wait` still works and changes nothing with `--json`. A person on a terminal waits as before, and so does every command without `--json` on a terminal.
+- `satsgate try --json` always saves the pending payment in `.satsgate/try.json`, so `try --check` works after a run that was stopped. With `--wait`, the invoice is one JSON line on stderr (`{"event": "invoice", ...}`) instead of plain text.
+- `satsgate referral --json`: `error` is now an object `{code, message, fix}` (it was a string). `detail` and `fix` stay at the top level.
+- Every JSON result of `referral`, `price`, `help` and `init --target fly` now carries the same `status`, `error`, `next_steps`, `action_required` and `warnings` keys as `topup` and `try` (new keys only; none renamed).
+- With `--json`, a flag or value that `satsgate` does not know now returns one JSON error (`error.code` `invalid_arguments`, exit code 2) instead of usage text. Without `--json` the usage text is unchanged.
+- `satsgate price` and the prices file now list the routes found in your API (at the price they are charged), so the file shows what is charged. Nothing you pay changes.
+
+### Fixed
+- `satsgate init --target fly`: the public URL you type is never dropped. If `satsgate-proxy.yaml` was edited by hand and points elsewhere, `init` stops before writing anything and says what to change. If it was written by `init`, it is replaced and the old one is kept as `satsgate-proxy.yaml.bak` (the JSON has `config_backup` and a `local_config_replaced` warning). `fly.toml` is never written for a local address.
+- `satsgate init --target cloudflare`: asks where your API runs (Enter skips), so the routes are found; the prices file lists them; a second run reads them again and keeps `action_required` until a catalog is found.
+- `satsgate init --json` in proxy mode now returns `action_required` `catalog_not_detected`, with the command to run again, when nothing answers at the API address (the same as protect and sdk).
+- `satsgate price /route=remove` removes the row for real (`removed: true`). `satsgate price --default N` no longer moves the listed routes: they keep their price and the result lists them in `pinned`.
+- `init --target cloudflare` and the `--usdc` follow-up print only the steps that apply.
+
+### Docs
+- `AGENTS.md`, `llms.txt` and `cli/README.md` describe the same behavior for `topup --json`, `try --json`, `--wait`, `--upstream`, `--target`, `price` and `referral` errors.
+
 ## [0.14.0] - 2026-12-12
 
 `satsgate` 0.14.0 (CLI). Pins unchanged: `satsgate-sdk>=0.11.2,<0.12`, `satsgate-proxy>=0.21.1,<0.22`, extra `mcp`: `satsgate-mcp>=0.15.1,<0.16`. No new dependency.
