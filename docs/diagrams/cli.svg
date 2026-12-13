@@ -142,7 +142,7 @@
   <g class="an v4_8"><rect class="chipbox" x="28" y="882" width="130" height="32" rx="8"/><text class="chiptxt mono" x="93" y="903">.satsgate/</text></g>
   <g class="an v7_8"><rect class="chipbox" x="168" y="882" width="230" height="32" rx="8"/><text class="chiptxt mono" x="283" y="903">satsgate-proxy.yaml</text><rect class="chipbox" x="410" y="882" width="70" height="32" rx="8"/><text class="chiptxt mono" x="445" y="903">.env</text></g>
   <g class="an v7_8"><g class="msg ok"><path d="M316,792 L316,844" marker-end="url(#a-ok)"/></g></g>
-  <g class="an v8_8"><rect class="card-acc" x="16" y="942" width="608" height="68" rx="12"/><text class="lbl mono start" x="34" y="970">uvx --env-file .env satsgate-proxy</text><text class="lbl mono start" x="34" y="994">--config satsgate-proxy.yaml</text></g>
+  <g class="an v8_8"><rect class="card-acc" x="16" y="942" width="608" height="68" rx="12"/><text class="lbl mono start" x="34" y="982">uvx satsgate-proxy --config satsgate-proxy.yaml</text></g>
   <circle class="dot d0 fill-req" cx="114" cy="296" r="7"/>
   <circle class="dot d1 fill-req" cx="114" cy="446" r="7"/>
   <circle class="dot d2 fill-ok" cx="324" cy="504" r="7"/>

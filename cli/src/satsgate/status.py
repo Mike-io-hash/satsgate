@@ -19,12 +19,12 @@ from satsgate_proxy.config import key_fingerprint
 from satsgate_sdk import SatsgateError
 
 from satsgate import invocation
+from satsgate.ui import Ui
 from satsgate import files, guide, modes
 from satsgate import terms as terms_flow
 from satsgate.init import (
     _LAST_CHECK,
     DEFAULT_API,
-    _account_path,
     _client,
     _Console,
     _error_code,
@@ -35,6 +35,7 @@ from satsgate.init import (
     _split_transport,
     _tty,
     key_preview,
+    network_message,
     save_last_check,
     validate_api_url,
 )
@@ -220,7 +221,7 @@ def run_status(
     stderr = stderr if stderr is not None else sys.stderr
     stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdout) and not options.json_mode
-    console = _Console(stdin, stdout, stderr, human=human)
+    console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
     previous = _quiet_http()
     try:
         body = _collect(options, transport, say=console.say if human else None)
@@ -228,8 +229,11 @@ def run_status(
         _restore_http(previous)
     has_referral = bool(body.pop("_referral_block", False))
     if human:
-        for line in _human_lines(body, has_referral=has_referral):
-            console.say(line)
+        if console.ui.rich:
+            console._write(console.stdout, _render_status(console.ui, body, has_referral=has_referral))
+        else:
+            for line in _human_lines(body, has_referral=has_referral):
+                console.say(line)
     else:
         stdout.write(json.dumps(body) + "\n")
     return int(body["exit_code"])
@@ -274,7 +278,14 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
     if problem:
         body.update(status="usage", exit_code=2, error={"code": "bad_api_url", "message": problem})
         return body
-    key = _read_account_key(_account_path(root)) if _account_path(root).exists() else None
+    try:
+        key = _status_account_key(root)
+    except files.FileRefusal as exc:
+        message = str(exc)
+        if not message.endswith("."):
+            message += "."
+        body.update(status=exc.code, exit_code=3, error={"code": exc.code, "message": message})
+        return body
     if not key:
         body.update(
             status="usage",
@@ -294,7 +305,7 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
             body.update(status="attention", exit_code=3)
         return body
     except Exception as exc:
-        body["error"] = {"code": "network", "message": exc.__class__.__name__}
+        body["error"] = {"code": "network", "message": network_message(api_url, exc)}
         return body
     finally:
         client.close()
@@ -547,6 +558,140 @@ def _mode_lines(body: dict[str, Any]) -> list[str]:
             "of a request, or None when it is free."
         )
     return lines
+
+
+def _status_account_key(root: Path) -> str | None:
+    """The account key, or None when the file is absent. A symlink is refused, including the folder."""
+    directory = root / ".satsgate"
+    path = directory / "account.env"
+    if directory.is_symlink():
+        raise files.FileRefusal("symlink_refused", f"{directory.name} is a symlink")
+    if path.is_symlink():
+        raise files.FileRefusal("symlink_refused", f"{path.name} is a symlink")
+    if not path.exists():
+        return None
+    return _read_account_key(path)
+
+
+def _account_line(line: str) -> bool:
+    return line.startswith(
+        (
+            "Account ",
+            "The account is suspended.",
+            "Lightning Address:",
+            "Terms:",
+            "To receive referral credit",
+            "Paid service:",
+            "LUD-21:",
+            "Free unlocks left this month:",
+            "Prepaid balance:",
+            "Paid unlocks in the last 24 h:",
+        )
+    )
+
+
+def _proxy_line(line: str) -> bool:
+    return line.startswith(
+        (
+            "Mode:",
+            "Prices:",
+            "Your app:",
+            "Your code:",
+            "Proxy ",
+            "Proxy config:",
+            "Route ",
+            "Free paths:",
+            "Hosted gate:",
+            "Site secret:",
+            "  ",
+        )
+    )
+
+
+def _status_warning(line: str, body: dict[str, Any]) -> bool:
+    if line.startswith(
+        (
+            "Low balance:",
+            "Prepaid balance is zero",
+            "Free quota running low:",
+            "The proxy is not answering.",
+        )
+    ):
+        return True
+    for action in body.get("action_required") or []:
+        detail = action.get("detail") or ""
+        if detail and detail in line:
+            return True
+    return False
+
+
+def _human_sections(body: dict[str, Any], *, has_referral: bool = False) -> dict[str, Any]:
+    """The same lines as `_human_lines`, grouped for the rich look. The list itself does not change."""
+    lines = _human_lines(body, has_referral=has_referral)
+    if body.get("error"):
+        return {"error": lines, "account": [], "proxy": [], "extra": [], "warnings": [], "status": None}
+    account: list[str] = []
+    proxy: list[str] = []
+    extra: list[str] = []
+    warnings: list[str] = []
+    status: str | None = None
+    for line in lines:
+        if line.startswith("Status:"):
+            status = line
+        elif _status_warning(line, body):
+            warnings.append(line)
+        elif _account_line(line):
+            account.append(line)
+        elif _proxy_line(line):
+            proxy.append(line)
+        else:
+            extra.append(line)
+    return {"error": [], "account": account, "proxy": proxy, "extra": extra, "warnings": warnings, "status": status}
+
+
+def _proxy_card_title(body: dict[str, Any]) -> str:
+    mode = body.get("mode")
+    if mode == "gate":
+        return "Hosted gate"
+    if mode in {"protect", "sdk"}:
+        return "App and prices"
+    return "Proxy and routes"
+
+
+def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) -> list[str]:
+    sections = _human_sections(body, has_referral=has_referral)
+    if sections["error"]:
+        return ui.card("Error", [str(sections["error"][0])], tone="red", icon=ui.bad)
+    rows: list[str] = []
+
+    def add(block: list[str]) -> None:
+        if not block:
+            return
+        if rows and rows[-1] != "":
+            rows.append("")
+        rows.extend(block)
+
+    if sections["account"]:
+        marked = []
+        for line in sections["account"]:
+            if line.startswith("Terms: accepted") or line.startswith("LUD-21: advertises LUD-21 verify"):
+                marked.append(f"{ui.ok} {line}")
+            else:
+                marked.append(line)
+        add(ui.card("Account", marked))
+    if sections["proxy"]:
+        add(ui.card(_proxy_card_title(body), sections["proxy"]))
+    for line in sections["extra"]:
+        add(ui.line(line))
+    for line in sections["warnings"]:
+        add(ui.card("! Warning", [line], tone="yellow"))
+    if sections["status"]:
+        status = str(sections["status"])
+        if sections["warnings"]:
+            add([ui.paint("yellow", ui.warn) + " " + ui.inline(status)])
+        else:
+            add(ui.line(status))
+    return rows
 
 
 def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[str]:

@@ -31,6 +31,7 @@ from satsgate_proxy.match import match_request
 from satsgate_sdk import PriceList, PricesError, SatsgateClient, SatsgateError, create_account
 
 from satsgate import invocation
+from satsgate.ui import Ui
 from satsgate import catalog as price_table
 from satsgate import cloudflare_target as cf_deploy
 from satsgate import files, fly as fly_deploy, guide, modes
@@ -191,20 +192,67 @@ class _Run:
 
 
 class _Console:
-    def __init__(self, stdin: TextIO, stdout: TextIO, stderr: TextIO, *, human: bool) -> None:
+    def __init__(self, stdin: TextIO, stdout: TextIO, stderr: TextIO, *, human: bool, ui: Ui | None = None) -> None:
         self.stdin = stdin
         self.stdout = stdout
         self.stderr = stderr
         self.human = human
+        self.ui = ui if ui is not None else Ui()
+        self.rich_init = False
+        self.mode_known = False
+        self.address_from_flag = False
+        self._intro_done = False
+        self._opened: set[str] = set()
+        self.closing: list[tuple[str, str]] | None = None
+
+    def _raw(self, stream: TextIO) -> TextIO:
+        if isinstance(stream, invocation._Localized):
+            return stream._stream
+        return stream
+
+    def _write(self, stream: TextIO, rows: list[str]) -> None:
+        if not rows:
+            return
+        target = self._raw(stream) if self.ui.rich else stream
+        target.write("\n".join(rows) + "\n")
 
     def say(self, text: str) -> None:
         stream = self.stdout if self.human else self.stderr
-        stream.write(text.rstrip("\n") + "\n")
+        if self.closing is not None:
+            self.closing.append(("plain", text.rstrip("\n")))
+            return
+        if not self.human or not self.ui.rich:
+            stream.write(text.rstrip("\n") + "\n")
+            return
+        plain = invocation.localize(text.rstrip("\n"))
+        self._write(stream, self._decorate(plain))
+
+    def show_error(self, message: str, fix: str | None = None) -> None:
+        """An error for a person: a red card on a real terminal, the same lines otherwise."""
+        parts = message.split("\n") if message else []
+        if fix:
+            parts.append(fix)
+        if not parts:
+            return
+        stream = self.stdout if self.human else self.stderr
+        if not self.human or not self.ui.rich:
+            for line in parts:
+                self.say(line)
+            return
+        lines = [invocation.localize(line) for line in parts]
+        self._write(stream, self.ui.card("Error", lines, tone="red", icon=self.ui.bad))
 
     _pending: dict[str, Any] | None = None
 
     def ask(self, prompt: str) -> str:
-        self.stderr.write(prompt)
+        if self.human and self.ui.rich:
+            shown = invocation.localize(prompt)
+            staged = self._stage_rows(shown)
+            if staged:
+                self._write(self.stdout, staged)
+            self._raw(self.stderr).write(self.ui.prompt(shown))
+        else:
+            self.stderr.write(prompt)
         self.stderr.flush()
         pending = self._pending
         if pending is not None:
@@ -239,6 +287,69 @@ class _Console:
         """One line of context for a person. Agents get the same facts in the JSON."""
         if self.human:
             self.say(text)
+
+    def _stage_rows(self, text: str) -> list[str]:
+        """Numbered bars for init, in the order the stages actually happen. [] for every other command."""
+        if not self.rich_init or not self._intro_done or not text:
+            return []
+        first = text.split("\n", 1)[0]
+        rows: list[str] = []
+
+        def open_stage(name: str, tone: str = "cyan") -> None:
+            if name in self._opened:
+                return
+            self._opened.add(name)
+            rows.extend(self.ui.stage(name, tone=tone))
+
+        if "Mode" not in self._opened and (first.startswith("How will you charge?") or self.mode_known):
+            open_stage("Mode")
+        if "Account & payout" not in self._opened:
+            if first.startswith("Lightning Address: where buyers pay.") or first.startswith("Lightning Address: buyers pay "):
+                open_stage("Account & payout")
+            elif self.address_from_flag and first.startswith("Terms:"):
+                open_stage("Account & payout")
+        if "Routes" not in self._opened and (
+            first.startswith("Routes: reading the route list") or first.startswith("Prices: keeping the table")
+        ):
+            open_stage("Routes")
+        if "USDC" not in self._opened and (
+            first.startswith("USDC: buyers can also pay in USDC on Base") or first.startswith("Also accept USDC on Base?")
+        ):
+            open_stage("USDC")
+        table = self.ui.split_table(text)
+        if "Prices" not in self._opened and (
+            first.startswith("Prices: every request costs") or first.startswith("Prices: every tool costs") or table is not None
+        ):
+            open_stage("Prices")
+        if "Check" not in self._opened and first.startswith("Check: one unpaid request"):
+            open_stage("Check")
+        return rows
+
+    def _decorate(self, text: str) -> list[str]:
+        """Color, and the init cards. The words stay the words; a heading that became a title is not repeated."""
+        if text.startswith("Satsgate puts a paywall in front of your API or MCP server."):
+            self._intro_done = True
+            rows = self.ui.card("Satsgate", [text])
+            rows.append("")
+            return rows
+        rows = self._stage_rows(text)
+        if text.startswith("Terms: ") and terms_flow.DECLARATION in text:
+            rows.extend(self.ui.card("Terms", [text[len("Terms: ") :]]))
+            return rows
+        if text.startswith("Before you start: "):
+            rows.extend(self.ui.card("! Workers Paid", [text[len("Before you start: ") :]], tone="yellow"))
+            return rows
+        split = self.ui.split_table(text)
+        if split is not None:
+            table, rest = split
+            rows.extend(self.ui.card("Prices", table))
+            if rest:
+                rows.append("")
+                for line in rest:
+                    rows.extend(self.ui.line(line))
+            return rows
+        rows.extend(self.ui.line(text))
+        return rows
 
 
 def normalize_address(addr: str | None) -> str:
@@ -368,6 +479,14 @@ def _rel(root: Path, path: Path) -> str:
         return path.as_posix()
 
 
+def network_message(url: str, exc: BaseException) -> str:
+    """What a person reads when Satsgate cannot be reached. The exception name stays in parentheses."""
+    name = exc.__class__.__name__
+    if isinstance(exc, httpx.TimeoutException):
+        return f"Satsgate at {url} took too long to answer ({name}). Wait a minute, then run the same command again."
+    return f"Satsgate at {url} did not answer ({name}). Check your internet connection, then run the same command again."
+
+
 def _fail(run: _Run, *, code: str, step: str, message: str, exit_code: int, status: str | None = None) -> None:
     run.exit_code = exit_code
     run.status = status or ("failed" if exit_code == 1 else "usage" if exit_code == 2 else code)
@@ -409,6 +528,7 @@ def _payload(run: _Run) -> dict[str, Any]:
         "referral": _referral_json(run),
         "address_options": run.address_options,
         "start_command": run.start_command,
+        "help_command": f"{invocation.cli()} help --json",
         "target": run.target_block,
         "next_steps": list(run.next_steps),
         "action_required": [dict(item) for item in run.action_required],
@@ -472,7 +592,7 @@ def _apply_referral(run: _Run, api_url: str, key: str, transport: Any) -> None:
         outcome = put_code(api_url, key, code, transport)
     except httpx.HTTPError as exc:
         run.referred_by = {"status": "not_attached", "error": "network", "detail": exc.__class__.__name__, "fix": FIX_USE}
-        run.referral_lines = [exc.__class__.__name__, FIX_USE]
+        run.referral_lines = [network_message(api_url, exc), FIX_USE]
         return
     run.referred_by = outcome["referred_by"]
     run.referral_lines = list(outcome.get("lines") or [])
@@ -493,6 +613,111 @@ def _keep_ref(run: _Run) -> None:
                 setattr(holder, key, value)
 
 
+_MANAGE_LINES = (
+    "Run satsgate help anytime to list all management commands:",
+    "check balance and status, top up, change prices, or view referrals.",
+)
+
+
+def _show_manage(run: _Run) -> bool:
+    """The Manage Satsgate lines are human-only, and only on a normal successful closing."""
+    return run.exit_code == 0 and run.status != "terms_required"
+
+
+def _wants_cards(run: _Run) -> bool:
+    """Grouped proxy, and protect / sdk / gate. Fly keeps the plain line order."""
+    if run.on_fly:
+        return False
+    if run.mode == "proxy":
+        return len(run.step_groups) == len(run.next_steps)
+    return run.mode in {"protect", "sdk", "gate"}
+
+
+def _out(console: _Console, role: str, text: str) -> None:
+    if console.closing is not None:
+        console.closing.append((role, text.rstrip("\n")))
+        return
+    console.say(text)
+
+
+def _emit_manage(console: _Console) -> None:
+    if console.closing is not None:
+        for line in _MANAGE_LINES:
+            console.closing.append(("manage", line))
+        return
+    if console.ui.rich:
+        lines = [invocation.localize(line) for line in _MANAGE_LINES]
+        console._write(console.stdout, [""] + console.ui.card("Manage Satsgate", lines, tone="cyan"))
+        return
+    for line in _MANAGE_LINES:
+        console.say(line)
+
+
+def _live_line(text: str) -> bool:
+    return text.startswith("Live:") or text.startswith("Not live yet")
+
+
+def _info_role(line: str) -> str:
+    if line.startswith("Prices:") or line.startswith("Point MCP clients"):
+        return "saved"
+    return "plain"
+
+
+def _flush_closing(console: _Console, run: _Run) -> None:
+    """Draw the buffered closing as cards. Plain runs never buffer, so they keep today's lines."""
+    items = console.closing or []
+    console.closing = None
+    ui = console.ui
+    buckets: dict[str, list[str]] = {}
+    for role, text in items:
+        buckets.setdefault(role, []).append(text)
+    rows: list[str] = []
+    if run.mode != "gate" and run.status != "terms_required":
+        rows.extend(ui.stage("Ready", tone="green"))
+
+    def emit_lines(texts: list[str]) -> None:
+        if not texts:
+            return
+        if rows and rows[-1] != "":
+            rows.append("")
+        for text in texts:
+            rows.extend(ui.line(invocation.localize(text)))
+
+    def emit_card(title: str, texts: list[str], *, tone: str = "dim") -> None:
+        if not texts:
+            return
+        if rows and rows[-1] != "":
+            rows.append("")
+        rows.extend(ui.card(title, [invocation.localize(text) for text in texts], tone=tone))
+
+    emit_lines(buckets.get("pre") or [])
+    saved = list(buckets.get("saved") or [])
+    if run.mode == "gate":
+        saved.extend(buckets.get("steps") or [])
+    emit_card("Saved", saved)
+    emit_lines(buckets.get("plain") or [])
+    if run.mode == "proxy":
+        emit_card("To start charging", buckets.get("start") or [])
+        emit_card("Optional", buckets.get("opt") or [])
+    elif run.mode != "gate":
+        emit_lines(buckets.get("steps") or [])
+    share = buckets.get("share") or []
+    if share:
+        body: list[str] = []
+        for index, text in enumerate(share):
+            loc = invocation.localize(text)
+            if index == 0 and loc.startswith("Share Satsgate:"):
+                body.append(loc.split(": ", 1)[1].strip())
+            else:
+                body.append(loc)
+        emit_card("Share Satsgate", body)
+    emit_card("Manage Satsgate", buckets.get("manage") or [], tone="cyan")
+    emit_lines(buckets.get("ready") or [])
+    emit_lines(buckets.get("live") or [])
+    emit_lines(buckets.get("tail") or [])
+    console._write(console.stdout, rows)
+
+
 def _emit(console: _Console, run: _Run) -> None:
     _keep_ref(run)
     if console.human:
@@ -500,19 +725,25 @@ def _emit(console: _Console, run: _Run) -> None:
         # Protect, sdk and gate print those lines inside the closing block instead, exactly once.
         if run.exit_code == 0 and run.mode not in {"protect", "sdk", "gate"}:
             for line in _referral_closing(run):
-                console.say(line)
+                _out(console, "share", line)
         if run.exit_code == 0 and run.status == "terms_required" and run.terms:
             command = next((a["command"] for a in run.action_required if a.get("reason") == "terms_not_accepted"), None)
             if command and run.mode != "gate":
-                console.say(f"Not accepted, so nothing is charged yet. To accept and finish: {command}")
+                _out(console, "tail", f"Not accepted, so nothing is charged yet. To accept and finish: {command}")
             else:
-                console.say(str(run.terms["next_step"]))
+                _out(console, "tail", str(run.terms["next_step"]))
         elif run.exit_code == 0 and run.mode not in {"protect", "sdk", "gate"}:
-            console.say("Ready.")
+            if _show_manage(run):
+                _emit_manage(console)
+            _out(console, "ready", "Ready.")
         elif run.error:
-            console.say(run.error["message"])
-            if run.fix:
-                console.say(_person_fix(run.fix, run.options))
+            if console.closing is not None:
+                console.closing = None
+            fix = _person_fix(run.fix, run.options) if run.fix else None
+            console.show_error(run.error["message"], fix)
+            return
+        if console.closing is not None:
+            _flush_closing(console, run)
         return
     console.stdout.write(json.dumps(_payload(run)) + "\n")
 
@@ -889,7 +1120,7 @@ def _open_account(
         _fail(run, code=_error_code(exc), step="create_account", message=str(exc), exit_code=1, status="failed")
         return None
     except Exception as exc:
-        _fail(run, code="network", step="create_account", message=exc.__class__.__name__, exit_code=1, status="failed")
+        _fail(run, code="network", step="create_account", message=network_message(api_url, exc), exit_code=1, status="failed")
         return None
     key = str(opened["api_key"])
     if code is not None:
@@ -2421,10 +2652,13 @@ def _print_proxy_groups(console: _Console, run: _Run) -> bool:
         if not lines:
             continue
         if heading != "info":
-            console.say(heading)
+            _out(console, "start_head" if group == "start" else "opt_head", heading)
             lines = [f"- {line}" for line in lines]
+            role = "start" if group == "start" else "opt"
+        else:
+            role = ""
         for line in lines:
-            console.say(line)
+            _out(console, role or _info_role(line), line)
     return True
 
 
@@ -2436,39 +2670,62 @@ def _finish_success(run: _Run, console: _Console) -> None:
             "fingerprint": key_fingerprint(run.account_key),
             "reused": run.reused_account,
         }
+    if console.human and console.ui.rich and _wants_cards(run):
+        console.closing = []
     if console.human:
         for line in run.referral_lines:
-            console.say(line)
+            _out(console, "pre", line)
         wrote = _wrote_line(run)
         if wrote:
-            console.say(wrote)
+            _out(console, "saved", wrote)
     if console.human and run.account:
-        console.say(f"Account {run.account['key_preview']} (fingerprint {run.account['fingerprint']}, the key itself is in .satsgate/account.env)")
+        _out(
+            console,
+            "saved",
+            f"Account {run.account['key_preview']} (fingerprint {run.account['fingerprint']}, the key itself is in .satsgate/account.env)",
+        )
         if run.api_key:
             label = "Restricted key" if (run.mode in {"protect", "sdk"}) else "Proxy key"
-            console.say(f"{label} {key_preview(run.api_key)} (fingerprint {key_fingerprint(run.api_key)}, in .env)")
+            _out(console, "saved", f"{label} {key_preview(run.api_key)} (fingerprint {key_fingerprint(run.api_key)}, in .env)")
         if run.payee:
-            console.say(f"Lightning Address {run.payee}")
+            _out(console, "saved", f"Lightning Address {run.payee}")
         if run.lud21 and run.lud21_shown != str(run.lud21["detail"]):
-            console.say(str(run.lud21["detail"]))
+            _out(console, "saved", str(run.lud21["detail"]))
         for line in run.fly_person:
-            console.say(line)
+            _out(console, "plain", line)
         for action in run.action_required:
             if action.get("reason") == "origin_unprotected":
                 continue
-            console.say(f"Action needed: {action['detail']} Then run: {action['command']}")
+            _out(console, "plain", f"Action needed: {action['detail']} Then run: {action['command']}")
         if run.mode in {"protect", "sdk", "gate"}:
             for line in _referral_closing(run):
-                console.say(line)
+                _out(console, "share", line)
         if _print_proxy_groups(console, run):
             return
         guide_line = guide.guide_step("init", replace=True)
+        manage_done = False
+        seen_live = False
         for step in run.next_steps:
             if run.lud21_shown is not None and step == guide_line:
                 continue
             if run.fly_person and step.startswith(("Deploy to Fly:", "Deploy to Cloudflare:")):
                 continue
-            console.say(step)
+            if step == modes.READY:
+                if _show_manage(run):
+                    _emit_manage(console)
+                    manage_done = True
+                _out(console, "ready", step)
+                continue
+            if run.mode == "gate" and (seen_live or _live_line(step)):
+                seen_live = True
+                if _show_manage(run) and not manage_done:
+                    _emit_manage(console)
+                    manage_done = True
+                _out(console, "live", step)
+                continue
+            _out(console, "steps", step)
+        if _show_manage(run) and not manage_done and run.mode != "proxy":
+            _emit_manage(console)
 
 
 def _address_guide(run: _Run, console: _Console) -> None:
@@ -3654,6 +3911,8 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             fix=fly_deploy.FIX_UPSTREAM,
         )
         return
+    console.mode_known = options.mode is not None
+    console.address_from_flag = bool(normalize_address(options.lightning_address))
     console.step(
         "Satsgate puts a paywall in front of your API or MCP server. Buyers pay your Lightning Address directly. "
         "No KYC and non-custodial."
@@ -4150,7 +4409,8 @@ def run_init(
     stderr = stderr if stderr is not None else sys.stderr
     stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdin) and not options.json_mode
-    console = _Console(stdin, stdout, stderr, human=human)
+    console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
+    console.rich_init = True
     run = _Run(human=human)
     run.options = options
     previous = _quiet_http()
@@ -4160,7 +4420,8 @@ def run_init(
         _fail(run, code=exc.code, step="write", message=str(exc), exit_code=3, status=exc.code)
     except Exception as exc:
         if run.exit_code == 0:
-            _fail(run, code="failed", step="init", message=exc.__class__.__name__, exit_code=1, status="failed")
+            url = run.api_url or (options.api_url or os.environ.get("SATSGATE_API_URL") or DEFAULT_API).strip()
+            _fail(run, code="failed", step="init", message=network_message(url, exc), exit_code=1, status="failed")
     finally:
         _restore_http(previous)
     if run.exit_code != 0 and run.error and not run.next_steps:

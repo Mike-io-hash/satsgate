@@ -21,7 +21,7 @@ STYLES = ("uvx", "module", "script")
 CLI = {"uvx": "uvx satsgate", "module": "python -m satsgate", "script": "satsgate"}
 PROXY = {"uvx": "uvx satsgate-proxy", "module": "python -m satsgate_proxy", "script": "satsgate-proxy"}
 
-_SUBCOMMANDS = "init|try|topup|status|price|referral"
+_SUBCOMMANDS = "init|try|topup|status|price|referral|help"
 # "satsgate init", "uvx satsgate init", "python -m satsgate init". Not "pip install satsgate", satsgate.org, a path,
 # or the "python -m satsgate init" that follows "pip install satsgate &&" (that pair is spelled out on purpose).
 _CLI_RE = re.compile(r"(?<![\w./@-])(?<!-m )(?<!&& )(?:uvx |python3? -m )?satsgate(?= (?:" + _SUBCOMMANDS + r")\b)")

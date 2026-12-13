@@ -19,6 +19,7 @@ import httpx
 from satsgate_proxy.config import key_fingerprint
 
 from satsgate import invocation
+from satsgate.ui import Ui
 from satsgate import files, modes
 from satsgate.init import (
     DEFAULT_API,
@@ -29,6 +30,7 @@ from satsgate.init import (
     _split_transport,
     _tty,
     key_preview,
+    network_message,
     validate_api_url,
 )
 from satsgate.qr import invoice_blocks
@@ -225,9 +227,7 @@ def _fail(
     result.error_message = message
     result.error_fix = fix
     if speak and console.human and not result.spoken:
-        console.say(message)
-        if fix:
-            console.say(fix)
+        console.show_error(message, fix)
         result.spoken = True
     raise _Stop()
 
@@ -396,7 +396,12 @@ def _save_pending(result: _Outcome, root: Path, data: dict[str, Any]) -> None:
     directory = path.parent
     if directory.is_symlink() or path.is_symlink():
         raise files.FileRefusal("symlink_refused", f"{path.name} is a symlink")
+    fresh = not directory.exists()
     ok = files.atomic_write(path, json.dumps(data, sort_keys=True) + "\n", mode=0o600)
+    if fresh:
+        ignore = directory / ".gitignore"
+        if ignore.is_symlink() or not ignore.exists():
+            files.atomic_write(ignore, "*\n", mode=0o600)
     if not ok and "permissions_not_restricted" not in result.warnings:
         result.warnings.append("permissions_not_restricted")
 
@@ -886,6 +891,8 @@ def _finish_paid(
         "balance_sats": balance_sats,
         "tx": tx,
     }
+    result.balance_msat = result.paid["balance_msat"]
+    result.balance_sats = result.paid["balance_sats"]
     result.status = "paid"
     result.exit_code = 0
     result.error_code = None
@@ -1601,7 +1608,7 @@ def run_topup(
     stderr = stderr if stderr is not None else sys.stderr
     stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdin) and _tty(stdout) and not options.json_mode
-    console = _Console(stdin, stdout, stderr, human=human)
+    console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
     sdk_transport, _proxy = _split_transport(transport)
     result = _Outcome()
     waiter = sleep if sleep is not None else time.sleep
@@ -1627,17 +1634,16 @@ def run_topup(
             result.exit_code = 1
             result.status = "failed"
             result.error_code = "failed"
-            result.error_message = exc.__class__.__name__
+            url = result.api_url or (options.api_url or os.environ.get("SATSGATE_API_URL") or DEFAULT_API).strip()
+            result.error_message = network_message(url, exc)
             result.error_fix = "satsgate topup --sats 1000"
             if human and not result.spoken:
-                console.say(exc.__class__.__name__)
+                console.show_error(result.error_message)
                 result.spoken = True
     finally:
         _restore_http(previous)
     if not human:
         stdout.write(json.dumps(_payload(result)) + "\n")
     elif result.error_code and not result.spoken:
-        console.say(result.error_message or "")
-        if result.error_fix:
-            console.say(result.error_fix)
+        console.show_error(result.error_message or "", result.error_fix)
     return int(result.exit_code)
