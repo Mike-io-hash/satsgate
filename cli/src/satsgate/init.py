@@ -641,9 +641,7 @@ def _show_manage(run: _Run) -> bool:
 
 
 def _wants_cards(run: _Run) -> bool:
-    """Grouped proxy, and protect / sdk / gate. Fly keeps the plain line order."""
-    if run.on_fly:
-        return False
+    """Grouped proxy (including Fly), and protect / sdk / gate, on a color terminal."""
     if run.mode == "proxy":
         return len(run.step_groups) == len(run.next_steps)
     return run.mode in {"protect", "sdk", "gate"}
@@ -3917,6 +3915,14 @@ def _write_dockerignore(run: _Run, root: Path) -> bool:
     return True
 
 
+def _in_home(root: Path) -> bool:
+    """True when init is running in the home folder. A path we cannot resolve is not home."""
+    try:
+        return root.resolve() == Path.home().resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
 def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run) -> None:
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     sdk_transport, proxy_transport = _split_transport(transport)
@@ -4055,6 +4061,11 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         )
         return
     console.address_from_flag = bool(normalize_address(options.lightning_address))
+    if console.human and _in_home(root):
+        console.step(
+            "! You are in your home folder. Satsgate writes its files here (.satsgate/, .env). "
+            "To keep them together, you can stop and run this inside your project folder instead."
+        )
     console.step(
         "Satsgate puts a paywall in front of your API or MCP server. Buyers pay your Lightning Address directly. "
         "No KYC and non-custodial."

@@ -456,11 +456,11 @@ def _show_invoice(console: _Console, options: TopupOptions, record: dict[str, An
     if bonus:
         console.say(bonus)
     invoice = str(record.get("invoice") or "")
+    console.say(invoice)
     if not options.no_qr:
         blocks = invoice_blocks(invoice)
         if blocks:
             console.stdout.write(blocks if blocks.endswith("\n") else blocks + "\n")
-    console.say(invoice)
     console.say(f"The invoice expires in {_about_expiry(record.get('expires_at'))}.")
     if waiting:
         console.say("Waiting for the payment. Press Ctrl-C to stop.")

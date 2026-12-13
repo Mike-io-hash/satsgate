@@ -21,11 +21,20 @@ MIN_WIDTH = 60
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _URL = re.compile(r"https?://[^\s)]+[^\s).,;]")
-_VALUE_FLAGS = r"(?:--(?:config|sats|framework|target|mode|price|public-url|lightning-address|upstream|prices-out|kind|ref|site)(?:=| )[^\s,;)]*[^\s.,;)])"
+_VAL = r"[^\s,;)]*[^\s.,;)]"
+_VALUE_FLAG_NAMES = (
+    r"config|sats|framework|target|mode|price|public-url|lightning-address|upstream|prices-out|kind|ref|site|app-name"
+)
+_VALUE_FLAGS = rf"(?:--(?:{_VALUE_FLAG_NAMES})(?:=| ){_VAL})"
 _COMMAND = re.compile(
-    r"(?<![\w./@-])(?:(?:uvx |python3? -m )?satsgate(?:-proxy|_proxy)?|uvx satsgate-proxy|python3? -m satsgate_proxy)"
-    r" (?:init|try|topup|status|price|referral|help|--config|--version|<command>)\b"
+    r"(?<![\w./@-])(?:"
+    r"(?:(?:uvx |python3? -m )?satsgate(?:-proxy|_proxy)?|uvx satsgate-proxy|python3? -m satsgate_proxy)"
+    r" (?:init|try|topup|status|price|referral|help|--version|<command>|--config(?:=| )" + _VAL + r")"
     r"(?: (?:--[\w-]+=[^\s,;)]*[^\s.,;)]|" + _VALUE_FLAGS + r"|--[\w-]+))*"
+    r"|pip install satsgate(?![\w-])"
+    r"|python3? -m uvicorn " + _VAL + rf"(?: --[\w-]+(?:=| ){_VAL})*"
+    r"|uvx --from workers-py pywrangler deploy"
+    r")"
 )
 _LABEL = re.compile(r"^([A-Z][A-Za-z ]{1,24}:)(?= )")
 _MARKER = re.compile(r"^(\s*)((?:\d+\)|[-*\u2022]) )")
@@ -165,7 +174,6 @@ class Ui:
             break_long_words=False,
             break_on_hyphens=False,
             replace_whitespace=False,
-            drop_whitespace=False,
         )
         return [row.replace("\u00a0", " ") for row in rows] or [""]
 
@@ -213,6 +221,9 @@ class Ui:
                 lead, hang = self.paint("green", self.ok) + " ", "  "
             elif raw.startswith(WARN_PREFIXES):
                 lead, hang = self.paint("yellow", self.warn) + " ", "  "
+            elif raw.startswith("! "):
+                lead, hang = self.paint("yellow", "!") + " ", "  "
+                raw = raw[2:]
             elif raw[:2].strip() == "" and raw[:2] != "" and not _MARKER.match(raw):
                 rows.append(raw)  # indented and not a list item: a table or code. Never touched.
                 continue
@@ -233,9 +244,18 @@ class Ui:
     def split_table(self, text: str) -> tuple[list[str], list[str]] | None:
         """The price table the review screen draws: (rows for a card, the lines after it), or None for any other text."""
         rows = text.split("\n")
-        if not self.color or len(rows) < 2 or not re.match(r"^  (Route|Tool) +Price +USDC$", rows[0]):
+        if not self.color or len(rows) < 2:
             return None
+        numbered = re.match(r"^ +\s*#\s+(Route|Tool) +Price +USDC$", rows[0]) is not None
+        plain = re.match(r"^  (Route|Tool) +Price +USDC$", rows[0]) is not None
+        if not numbered and not plain:
+            return None
+
+        def take(chunk: list[str]) -> list[str]:
+            # A numbered row keeps its leading spaces so the number column stays aligned.
+            return list(chunk) if numbered else [line[2:] for line in chunk]
+
         for index, row in enumerate(rows):
             if row.startswith(("  Default free paths:", "  USDC on Base:", "  Type a group number")):
-                return [r[2:] for r in rows[:index]], [r[2:] for r in rows[index:]]
-        return [r[2:] for r in rows], []
+                return take(rows[:index]), [line[2:] for line in rows[index:]]
+        return take(rows), []

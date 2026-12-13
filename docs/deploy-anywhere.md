@@ -16,6 +16,8 @@ On your own machine, in your project folder:
 uvx satsgate init --docker --upstream https://api.example.com
 ```
 
+Or with pip: `pip install satsgate`, then `python -m satsgate init --docker --upstream https://api.example.com`.
+
 `init` asks for your Lightning Address, opens a free account, writes your prices and checks that an unpaid request gets a 402. It writes:
 
 - `satsgate-proxy.yaml`: the config and your prices.
@@ -61,7 +63,7 @@ If the platform's edge (a load balancer or a CDN of the platform) is what connec
 
 ## 4. Close the direct path to your API
 
-A request that skips the proxy is not charged. Run `satsgate init --docker --framework fastapi` (or `express`, `nginx`) to copy a check that refuses requests without the proxy's signature, and give your API the `SATSGATE_ORIGIN_SECRET` value from `.env`. Or keep your API on a private network that only the proxy can reach.
+A request that skips the proxy is not charged. Run `satsgate init --docker --framework fastapi` (or `express`, `nginx`) (with pip: `python -m satsgate init --docker --framework fastapi`) to copy a check that refuses requests without the proxy's signature, and give your API the `SATSGATE_ORIGIN_SECRET` value from `.env`. Or keep your API on a private network that only the proxy can reach.
 
 ## 5. Check it
 
@@ -71,7 +73,7 @@ curl -i https://pay.example.com/your-priced-route
 
 You should get `402 Payment Required` with a Lightning invoice. Nothing is paid by checking.
 
-To change a price: `satsgate price /route=SATS`, then `docker compose -f docker-compose.satsgate.yml restart`.
+To change a price: `satsgate price /route=SATS` (with pip: `python -m satsgate price /route=SATS`), then `docker compose -f docker-compose.satsgate.yml restart`.
 
 ## Render, Railway and Cloud Run
 
@@ -84,6 +86,8 @@ You need `satsgate-proxy` 0.20.1 or later. The image tag below pins it.
 ```
 uvx satsgate init --upstream https://api.example.com
 ```
+
+Or with pip: `pip install satsgate`, then `python -m satsgate init --upstream https://api.example.com`.
 
 `init` writes `satsgate-proxy.yaml` (the config and your prices) and `.env` (your proxy key and the origin secret). Keep `.env` private and out of git.
 
@@ -133,7 +137,7 @@ Paste the output as the value of `SATSGATE_PROXY_YAML`.
 
 ### Changing a price
 
-Run `satsgate price /route=SATS` on your machine, paste the updated `satsgate-proxy.yaml` into `SATSGATE_PROXY_YAML`, and redeploy.
+Run `satsgate price /route=SATS` (with pip: `python -m satsgate price /route=SATS`) on your machine, paste the updated `satsgate-proxy.yaml` into `SATSGATE_PROXY_YAML`, and redeploy.
 
 ### Notes per platform
 
@@ -171,7 +175,7 @@ The proxy sees the platform's edge as the caller, so it does not know each buyer
 
 The proxy needs a long-lived process. Vercel runs functions, and its fair-use rules list proxies as never fair use, so the proxy mode is not for Vercel. On any platform, read its terms before you deploy. Alternatives that do not need a proxy:
 
-- `satsgate init --mode protect`: one line inside your own Python app (FastAPI, Starlette or an MCP server).
-- `satsgate init --mode gate`: buyers pay on the hosted gate and your app checks a receipt. Nothing to deploy on Satsgate's side.
+- `satsgate init --mode protect` (with pip: `python -m satsgate init --mode protect`): one line inside your own Python app (FastAPI, Starlette or an MCP server).
+- `satsgate init --mode gate` (with pip: `python -m satsgate init --mode gate`): buyers pay on the hosted gate and your app checks a receipt. Nothing to deploy on Satsgate's side.
 
 On Fly.io, see [deploy-fly.md](deploy-fly.md). For `protect` on Cloudflare Workers, see [deploy-cloudflare.md](deploy-cloudflare.md).

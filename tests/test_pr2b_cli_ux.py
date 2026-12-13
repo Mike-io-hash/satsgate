@@ -104,7 +104,7 @@ def test_localize_keeps_install_pip_pywrangler_urls_and_package_names(name: str)
         "pip install satsgate && python -m satsgate init --ref ref-TEST12",
         "uvx --from workers-py pywrangler deploy",
         "https://gate.satsgate.org/shop/ and https://satsgate.org",
-        "pip install satsgate-sdk, satsgate 0.15.0, satsgate-proxy 0.21.1",
+        "pip install satsgate-sdk, satsgate 0.15.1, satsgate-proxy 0.21.1",
         "from satsgate import protect",
     ]
     for text in keep:

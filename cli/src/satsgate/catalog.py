@@ -8,6 +8,7 @@ matches, so routes are written from the most specific to ``/**``.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -51,14 +52,7 @@ _MCP_HEADERS = {
     "MCP-Protocol-Version": "2025-11-25",
 }
 
-PRICE_HELP = (
-    'Type a change and press Enter: "/weather 15" sets a price, "/stats free" makes a route free, '
-    '"/old remove" drops a row, "u" turns USDC on or off. Press Enter on an empty line to confirm.'
-)
-MCP_PRICE_HELP = (
-    'Type a change and press Enter: "deep_search 25" sets a price, "ping free" makes a tool free, '
-    '"* 15" changes the price of every other tool, "u" turns USDC on or off. Press Enter on an empty line to confirm.'
-)
+_BATCH_WORDS = {"u", "usdc", "usdc on", "usdc off", "?", "help", "all"}
 
 
 class CatalogError(ValueError):
@@ -619,8 +613,10 @@ def needs_groups(catalog: Catalog) -> bool:
     return catalog.kind == "api" and len([row for row in catalog.rows if row.target != CATCH_ALL]) > GROUP_THRESHOLD
 
 
-def table_lines(catalog: Catalog, expanded: set[str] | None = None) -> list[str]:
+def table_lines(catalog: Catalog, expanded: set[str] | None = None, *, numbered: bool = False) -> list[str]:
     expanded = expanded if expanded is not None else set()
+    if numbered:
+        return _numbered_table_lines(catalog, expanded)
     head = "Tool" if catalog.kind == "mcp" else "Route"
     usdc = {"live": "on", "test": "test (Base Sepolia)", "off": "off"}[catalog.usdc]
     lines = [f"  {head:<34} {'Price':<10} USDC"]
@@ -662,6 +658,210 @@ def table_lines(catalog: Catalog, expanded: set[str] | None = None) -> list[str]
     return lines
 
 
+def _display_rows(catalog: Catalog) -> list[Row]:
+    """Every row in the order the ungrouped table prints them: listed rows, then the default."""
+    default = catalog.find(catalog.default_target)
+    rows = [row for row in catalog.rows if row is not default]
+    if default is not None:
+        rows.append(default)
+    return rows
+
+
+def _multi_group_keys(catalog: Catalog) -> list[str]:
+    """Groups that hold more than one row, in table order. [1] is the first of these."""
+    return [key for key, rows in _groups(catalog) if len(rows) > 1]
+
+
+def _collapsed(catalog: Catalog, expanded: set[str]) -> bool:
+    return needs_groups(catalog) and "all" not in expanded
+
+
+def _shown_rows(catalog: Catalog, expanded: set[str]) -> list[Row]:
+    """Rows that get a row number in this view, top to bottom."""
+    if not _collapsed(catalog, expanded):
+        return _display_rows(catalog)
+    shown: list[Row] = []
+    for key, rows in _groups(catalog):
+        if len(rows) == 1 or key in expanded:
+            shown.extend(rows)
+    default = catalog.find(catalog.default_target)
+    if default is not None:
+        shown.append(default)
+    return shown
+
+
+def _label_width(labels: list[str]) -> int:
+    """34 to 64. A label longer than 62 does not widen the column, and is not cut."""
+    longest = 0
+    for label in labels:
+        if len(label) <= 62:
+            longest = max(longest, len(label))
+    return min(64, max(34, longest + 2))
+
+
+def _group_summary(catalog: Catalog, rows: list[Row]) -> str:
+    values = {effective(catalog, row) for row in rows}
+    if len(values) == 1:
+        return _price_text(values.pop())
+    numbers = sorted(value for value in values if value != "free")
+    summary = f"{numbers[0]}-{numbers[-1]} sats" if numbers else "free"
+    if "free" in values:
+        summary += " + free"
+    return summary
+
+
+def _footer(catalog: Catalog, usdc: str) -> list[str]:
+    lines: list[str] = []
+    defaults = [row.target for row in catalog.rows if row.source == "free_default" and effective(catalog, row) == "free"]
+    if defaults:
+        lines.append("  Default free paths: " + ", ".join(defaults) + " (free unless you give them a price).")
+    lines.append(f"  USDC on Base: {usdc}")
+    return lines
+
+
+def _numbered_table_lines(catalog: Catalog, expanded: set[str]) -> list[str]:
+    shown = _shown_rows(catalog, expanded)
+    width = _label_width([_label(catalog, row) for row in shown])
+    head = "Tool" if catalog.kind == "mcp" else "Route"
+    usdc = {"live": "on", "test": "test (Base Sepolia)", "off": "off"}[catalog.usdc]
+    lines = [f"{'#':>4}  {head:<{width}} {'Price':<10} USDC"]
+
+    def line(number: int, row: Row) -> str:
+        value = effective(catalog, row)
+        on = "-" if value == "free" or catalog.usdc == "off" else "yes"
+        return f"{number:>4}  {_label(catalog, row):<{width}} {_price_text(value):<10} {on}"
+
+    if _collapsed(catalog, expanded):
+        number = 0
+        group_no = 0
+        for key, rows in _groups(catalog):
+            if len(rows) > 1:
+                group_no += 1
+                if key not in expanded:
+                    summary = _group_summary(catalog, rows)
+                    lines.append(f"  [{group_no}] {key + '/**':<30} {len(rows):>3} routes  {summary}")
+                    continue
+            for row in rows:
+                number += 1
+                lines.append(line(number, row))
+        default = catalog.find(catalog.default_target)
+        if default is not None:
+            number += 1
+            lines.append(line(number, default))
+        lines.append('  Type a group number to open it, or "all" to list every route.')
+    else:
+        for number, row in enumerate(shown, start=1):
+            lines.append(line(number, row))
+    lines.extend(_footer(catalog, usdc))
+    return lines
+
+
+def _listed_example(catalog: Catalog) -> tuple[str, int] | None:
+    """The first route or tool that is not a default free path and not the catch-all, with its full-list number."""
+    for number, row in enumerate(_display_rows(catalog), start=1):
+        if row.target == catalog.default_target or row.source == "free_default":
+            continue
+        return row.target, number
+    return None
+
+
+def editor_help(catalog: Catalog) -> str:
+    """Help for the table on screen. The examples are rows from this table."""
+    tail = " Separate several changes with commas. `u` turns USDC on or off. Press Enter on an empty line to confirm."
+    listed = _listed_example(catalog)
+    if catalog.kind == "mcp":
+        if listed is None:
+            number = next(index for index, row in enumerate(_display_rows(catalog), start=1) if row.target == MCP_DEFAULT)
+            return (
+                "Type a change and press Enter. Examples: "
+                f'"{number}=15" or "default=15" sets the price of every other tool.' + tail
+            )
+        tool, number = listed
+        return (
+            "Type a change and press Enter. Examples: "
+            f'"{tool}=25" or "{number}=25" sets a price, "{tool}=free" makes a tool free, '
+            f'"{tool}=remove" drops a row, "default=15" changes the price of every other tool.' + tail
+        )
+    if listed is None:
+        number = next(index for index, row in enumerate(_display_rows(catalog), start=1) if row.target == CATCH_ALL)
+        return (
+            "Type a change and press Enter. Examples: "
+            f'"{number}=15" or "default=15" sets the price of every other path, "/health=5" gives /health a price.'
+            + tail
+        )
+    route, number = listed
+    return (
+        "Type a change and press Enter. Examples: "
+        f'"{route}=15" or "{number}=15" sets a price, "{route}=free" makes a route free, '
+        f'"{route}=remove" drops a row, "default=25" sets every other path.' + tail
+    )
+
+
+def _missing_price(target: str) -> str:
+    return f'{target}: add a price after it, for example "{target}=15" or "{target}=free".'
+
+
+def _no_row(catalog: Catalog, typed: str, count: int) -> str:
+    if catalog.kind == "mcp":
+        return f"There is no row {typed}. Type a number from 1 to {count}, or the tool name itself."
+    return f"There is no row {typed}. Type a number from 1 to {count}, or the route itself."
+
+
+def _split_item(item: str) -> tuple[str, str | None]:
+    """Target and value. `=` wins when the text after the last one has no spaces; otherwise the last space."""
+    if "=" in item:
+        left, _, right = item.rpartition("=")
+        if " " not in right:
+            return left.strip(), right.strip() or None
+    left, sep, right = item.rpartition(" ")
+    if not sep or not left.strip():
+        return item.strip(), None
+    return left.strip(), right.strip() or None
+
+
+def _named_tool(catalog: Catalog, target: str) -> bool:
+    return catalog.kind == "mcp" and any(row.target == target for row in catalog.rows)
+
+
+def _apply_one(catalog: Catalog, item: str, expanded: set[str], *, in_batch: bool) -> str | None:
+    """Apply one price change to `catalog`. An error string means nothing in this call was applied."""
+    grouped = _collapsed(catalog, expanded)
+    if in_batch and (item.lower() in _BATCH_WORDS or (grouped and item.isdigit())):
+        return _missing_price(item)
+    target, value = _split_item(item)
+    if target.isdigit() and not _named_tool(catalog, target):
+        if grouped:
+            keys = _multi_group_keys(catalog)
+            if value is not None and 1 <= int(target) <= len(keys):
+                return (
+                    f'{target} is a group here. Type {target} to open it, or "all" to list every route; '
+                    "then use row numbers, or the route itself."
+                )
+            if value is not None:
+                return f'There is no group {target}. Type a number from the list, or "all".'
+        rows = _display_rows(catalog) if not grouped else _shown_rows(catalog, expanded)
+        index = int(target) - 1
+        if index < 0 or index >= len(rows):
+            return _no_row(catalog, target, len(rows))
+        target = rows[index].target
+    elif not _named_tool(catalog, target) and target.lower() == "default":
+        target = catalog.default_target
+    if value is None:
+        return _missing_price(target)
+    try:
+        if value.lower() in {"remove", "delete"}:
+            apply_change(catalog, target, None, source="remove", drop=True)
+        else:
+            apply_change(catalog, target, parse_price(value), source="edited")
+    except CatalogError as exc:
+        return str(exc)
+    return None
+
+
+def _take_rows(catalog: Catalog, other: Catalog) -> None:
+    catalog.rows = other.rows
+
+
 def review(
     catalog: Catalog,
     ask: Callable[[str], str],
@@ -672,9 +872,12 @@ def review(
 ) -> None:
     """The one review screen. Enter on an empty line confirms. Each change redraws the table."""
     expanded: set[str] = set()
-    groups = _groups(catalog)
-    say("\n".join(table_lines(catalog, expanded)))
-    say(MCP_PRICE_HELP if catalog.kind == "mcp" else PRICE_HELP)
+
+    def draw() -> None:
+        say("\n".join(table_lines(catalog, expanded, numbered=True)))
+
+    draw()
+    say(editor_help(catalog))
     while True:
         answer = ask("> ").strip()
         if not answer:
@@ -686,7 +889,7 @@ def review(
             return
         lowered = answer.lower()
         if lowered in {"?", "help"}:
-            say(MCP_PRICE_HELP if catalog.kind == "mcp" else PRICE_HELP)
+            say(editor_help(catalog))
             continue
         if lowered in {"u", "usdc", "usdc on", "usdc off"}:
             if not can_toggle_usdc:
@@ -698,34 +901,43 @@ def review(
                 catalog.usdc = "off"
             else:
                 catalog.usdc = "off" if catalog.usdc != "off" else usdc_on_mode
-            say("\n".join(table_lines(catalog, expanded)))
+            draw()
             continue
         if lowered == "all" and needs_groups(catalog):
             expanded.add("all")
-            say("\n".join(table_lines(catalog, expanded)))
+            draw()
             continue
-        if lowered.isdigit() and needs_groups(catalog):
+        if lowered.isdigit() and _collapsed(catalog, expanded):
+            keys = _multi_group_keys(catalog)
             index = int(lowered) - 1
-            if 0 <= index < len(groups):
-                expanded.symmetric_difference_update({groups[index][0]})
-                say("\n".join(table_lines(catalog, expanded)))
+            if 0 <= index < len(keys):
+                expanded.symmetric_difference_update({keys[index]})
+                draw()
             else:
-                say(f"There is no group {lowered}. Type a number from the list, or \"all\".")
+                say(f'There is no group {lowered}. Type a number from the list, or "all".')
             continue
-        target, _, rest = answer.rpartition(" ")
-        if not target.strip():
-            say(f'{answer}: add a price after it, for example "{answer} 15" or "{answer} free".')
+        trial = copy.deepcopy(catalog)
+        error = _apply_one(trial, answer, expanded, in_batch=False)
+        if error is None:
+            _take_rows(catalog, trial)
+            draw()
             continue
-        try:
-            if rest.lower() in {"remove", "delete"}:
-                apply_change(catalog, target.strip(), None, source="remove")
-            else:
-                apply_change(catalog, target.strip(), parse_price(rest), source="edited")
-        except CatalogError as exc:
-            say(str(exc))
+        if "," not in answer:
+            say(error)
             continue
-        groups = _groups(catalog)
-        say("\n".join(table_lines(catalog, expanded)))
+        parts = [part.strip() for part in answer.split(",") if part.strip()]
+        if not parts:
+            say(error)
+            continue
+        trial = copy.deepcopy(catalog)
+        for part in parts:
+            part_error = _apply_one(trial, part, expanded, in_batch=True)
+            if part_error is not None:
+                say(f'Nothing was changed. In "{part}", {part_error}')
+                break
+        else:
+            _take_rows(catalog, trial)
+            draw()
 
 
 # ---------------------------------------------------------------- JSON and YAML

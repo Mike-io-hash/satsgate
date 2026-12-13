@@ -134,7 +134,8 @@ def plain_text() -> str:
     intro = f"Satsgate CLI {__version__}: manage and configure your Lightning + USDC paywall."
     links = f"  Docs: {DOCS}\n  Terms: {TERMS}\n  Agent guide: {AGENTS}"
     more = block("More", _MORE) + "\n\n" + links
-    return "\n\n".join((intro, block("Manage your paywall", _MANAGE), block("Set up or extend", _SETUP), more, FOOTER)) + "\n"
+    body = "\n\n".join((intro, block("Manage your paywall", _MANAGE), block("Set up or extend", _SETUP), more, FOOTER))
+    return body + "\n" + f"For JSON: {prefix} help --json\n"
 
 
 def rich_rows(ui: Ui) -> list[str]:

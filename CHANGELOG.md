@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-13
+
+`satsgate` 0.15.1 (CLI). Pins unchanged: `satsgate-sdk>=0.11.2,<0.12`, `satsgate-proxy>=0.21.1,<0.22`, extra `mcp`: `satsgate-mcp>=0.15.1,<0.16`. No new dependency.
+
+### Changed
+- The interactive price editor (in `satsgate init` and in bare `satsgate price`) numbers every row. You can change a price by row number or route, with `=` or a space (`6=15`, `/v1/ports=15`), drop a row with `/v1/ports=remove`, set every other path with `default=25`, and send several changes at once separated by commas (all or nothing). The Route/Tool column grows with the longest route (34 to 64 characters). The examples use a route from your own table.
+- In the `satsgate init` editor, `remove` now deletes the row, detected routes included, the same as `satsgate price` since 0.15.0. `init --redetect` finds a detected route again.
+- `satsgate price` with no arguments, on a terminal, opens the interactive editor and saves when you confirm with Enter.
+- `satsgate try` and `satsgate topup` print the invoice first, then a smaller QR (uppercase invoice, low error correction), so the invoice is easy to copy.
+- `satsgate try`: Ctrl-C while waiting prints one calm line, without the red error box (exit code 130).
+- `satsgate try` asks again for a mistyped Lightning Address (up to 3 times) instead of stopping. An empty Enter shows the Lightning Address guide at once, as before.
+- `satsgate init --target fly` on a color terminal ends with the same cards as the other modes (`Ready` bar, `Saved`, `Share Satsgate`, `Manage Satsgate`).
+- `satsgate` with no command shows the same help as `satsgate help` and exits 0. `satsgate help` outside a terminal ends with one line that says how to get JSON.
+- Long messages wrap with even indentation, and a command stays cyan to its last word.
+
+### Added
+- `satsgate init`, for a person, prints one soft warning when it runs in your home folder.
+- Landing page: `try` is two copyable blocks, `Try it with uv` and `Try it with pip`, under a bold line. `docs/deploy-anywhere.md` shows the pip form (`python -m satsgate ...`) next to each command.
+
 ## [0.15.0] - 2026-12-13
 
 `satsgate` 0.15.0 (CLI). Pins unchanged: `satsgate-sdk>=0.11.2,<0.12`, `satsgate-proxy>=0.21.1,<0.22`, extra `mcp`: `satsgate-mcp>=0.15.1,<0.16`. No new dependency.
