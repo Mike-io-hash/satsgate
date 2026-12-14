@@ -254,6 +254,42 @@ def test_dim_on_color_and_plain_on_no_color(home, monkeypatch) -> None:
     assert "0.15.1 -> 0.16.0" in err
 
 
+def test_satsgate_lookup_is_saved_before_the_next_package(home) -> None:
+    gate = threading.Event()
+
+    def fetch(request, timeout):
+        name = request.full_url.split("/pypi/")[1].split("/")[0]
+        if name == "satsgate":
+            payload = {
+                "info": {"version": "0.16.0", "requires_python": ">=3.10", "yanked": False},
+                "releases": {"0.16.0": [{"yanked": False}]},
+            }
+            return notice.HttpResult(200, {"ETag": "e"}, json.dumps(payload).encode())
+        gate.wait(timeout=5)
+        return notice.HttpResult(None, {}, b"", "network")
+
+    path = notice.cache_file()
+    thread = threading.Thread(
+        target=notice._refresh,
+        args=(["satsgate", "satsgate-proxy"], path, fetch, _NOW),
+        daemon=True,
+    )
+    thread.start()
+    saved = None
+    for _ in range(50):
+        if path.is_file():
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if saved.get("packages", {}).get("satsgate", {}).get("latest") == "0.16.0" and saved.get("checked_at"):
+                break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("the cache was not written after the satsgate lookup")
+    assert saved is not None
+    assert "satsgate-proxy" not in saved["packages"]
+    gate.set()
+    thread.join(2)
+
+
 def test_invalid_cache_is_empty(tmp_path) -> None:
     path = tmp_path / "update-check.json"
     path.write_text("not json", encoding="utf-8")

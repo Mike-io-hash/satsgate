@@ -71,12 +71,14 @@ class Release:
         latest: str | None = None,
         etag: str | None = None,
         requires_python: str | None = None,
+        requires_dist: list[str] | None = None,
         error: str | None = None,
         retry_after: int | None = None,
     ) -> None:
         self.latest = latest
         self.etag = etag
         self.requires_python = requires_python
+        self.requires_dist = requires_dist
         self.error = error
         self.retry_after = retry_after
 
@@ -135,15 +137,11 @@ def python_minor_required(requires: str | None) -> int | None:
     return int(match.group(1))
 
 
-def version_allowed(requires: list[str] | None, package: str, version: str) -> bool:
-    """Whether ``version`` fits the requirement ``satsgate`` declares for ``package``.
-
-    Operators understood: ``>=``, ``<=``, ``>``, ``<``, ``==``, ``!=`` on ``X.Y.Z``.
-    Anything else (a compatible release, a pre-release, a marker we cannot read) means do not notify.
-    """
+def requirement_fits(requires: list[str] | None, package: str, version: str) -> bool | None:
+    """True or False when the requirement for ``package`` parses. None when it is missing or not parseable."""
     parsed = parse_xyz(version)
     if parsed is None or not requires:
-        return False
+        return None
     want = package.lower().replace("_", "-")
     for raw in requires:
         body = raw.split(";", 1)[0].strip()
@@ -155,13 +153,20 @@ def version_allowed(requires: list[str] | None, package: str, version: str) -> b
             continue
         rest = match.group("rest") or ""
         ops = list(_OP.finditer(rest))
-        if not ops:
-            return False
         leftover = _OP.sub("", rest).replace(",", "").strip()
-        if leftover:
-            return False
+        if not ops or leftover:
+            return None
         return all(_holds(parsed, op.group(1), _as_xyz(op.group(2))) for op in ops)
-    return False
+    return None
+
+
+def version_allowed(requires: list[str] | None, package: str, version: str) -> bool:
+    """Whether ``version`` fits the requirement ``satsgate`` declares for ``package``.
+
+    Operators understood: ``>=``, ``<=``, ``>``, ``<``, ``==``, ``!=`` on ``X.Y.Z`` (``X.Y`` counts as ``X.Y.0``).
+    Anything else (a compatible release, a pre-release, a marker we cannot read) means do not notify.
+    """
+    return requirement_fits(requires, package, version) is True
 
 
 def _as_xyz(text: str) -> tuple[int, int, int] | None:
@@ -380,8 +385,10 @@ def lookup_package(name: str, *, timeout: float, fetch: Fetch | None = None, cac
         return Release(error="pypi_error")
     info = payload.get("info") if isinstance(payload, dict) and isinstance(payload.get("info"), dict) else {}
     requires = info.get("requires_python") if isinstance(info.get("requires_python"), str) else None
+    raw_dist = info.get("requires_dist")
+    requires_dist = [item for item in raw_dist if isinstance(item, str)] if isinstance(raw_dist, list) else None
     new_etag = _header(result.headers, "etag") or etag
-    return Release(latest=latest, etag=new_etag, requires_python=requires)
+    return Release(latest=latest, etag=new_etag, requires_python=requires, requires_dist=requires_dist)
 
 
 def remember(cache: dict, name: str, release: Release) -> None:
@@ -531,6 +538,13 @@ def eligible(argv: list[str], environ: Mapping[str, str], stdout: object, stderr
     return True
 
 
+def _store(cache: dict, path: Path, moment: datetime) -> None:
+    """Write what we have so far. A slow later lookup must not throw away the satsgate result."""
+    cache["checked_at"] = utc_stamp(moment)
+    cache["schema"] = 1
+    write_cache(path, cache)
+
+
 def _refresh(names: list[str], path: Path, fetch: Fetch, moment: datetime) -> None:
     """One conditional request per installed package. Never writes to a stream. Never raises."""
     try:
@@ -539,14 +553,13 @@ def _refresh(names: list[str], path: Path, fetch: Fetch, moment: datetime) -> No
         if satsgate.error or not satsgate.latest:
             return
         remember(cache, "satsgate", satsgate)
+        _store(cache, path, moment)
         for name in names:
             if name == "satsgate":
                 continue
             release = lookup_package(name, timeout=NOTICE_TIMEOUT, fetch=fetch, cache=cache)
             remember(cache, name, release)
-        cache["checked_at"] = utc_stamp(moment)
-        cache["schema"] = 1
-        write_cache(path, cache)
+            _store(cache, path, moment)
     except Exception:
         return
 

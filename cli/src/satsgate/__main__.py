@@ -285,6 +285,7 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     update.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
     update.add_argument("--no-files", action="store_true", help="Update only the packages, not the files in this folder.")
     update.add_argument("--finish", action="store_true", help=argparse.SUPPRESS)
+    update.add_argument("--stamp", default=None, help=argparse.SUPPRESS)
     help_cmd = sub.add_parser("help", help="List the satsgate commands and where to read more.")
     help_cmd.add_argument("--json", action="store_true", help="Print one JSON object.")
     return parser

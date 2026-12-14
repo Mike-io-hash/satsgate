@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import stat
+import subprocess
 import sys
 from datetime import datetime, timezone
 from io import StringIO
@@ -18,9 +19,11 @@ from satsgate import invocation
 from satsgate.ui import Ui, strip_ansi
 from satsgate.update import (
     Install,
+    _invoke,
     commit_files,
     detect_install,
     finish_payload,
+    package_manager_argv,
     pip_argv,
     plan_files,
     run,
@@ -55,13 +58,14 @@ def isolated(tmp_path, monkeypatch):
 class Fetch:
     """Scripted PyPI and GHCR. ``ghcr`` is 200, 404, or 500."""
 
-    def __init__(self, *, ghcr: int = 200, status: int = 200, body: bytes | None = None, latest: dict | None = None, error: str | None = None, headers: dict | None = None) -> None:
+    def __init__(self, *, ghcr: int = 200, status: int = 200, body: bytes | None = None, latest: dict | None = None, error: str | None = None, headers: dict | None = None, requires_dist: list[str] | None = None) -> None:
         self.ghcr = ghcr
         self.status = status
         self.body = body
         self.latest = latest or _LATEST
         self.error = error
         self.headers = headers or {"ETag": '"abc"'}
+        self.requires_dist = requires_dist
         self.urls: list[str] = []
 
     def __call__(self, request, timeout):
@@ -77,8 +81,11 @@ class Fetch:
             return net.HttpResult(self.status, self.headers, self.body)
         name = url.split("/pypi/")[1].split("/")[0]
         version = self.latest[name]
+        info: dict = {"version": version, "requires_python": ">=3.10", "yanked": False}
+        if name == "satsgate" and self.requires_dist is not None:
+            info["requires_dist"] = self.requires_dist
         payload = {
-            "info": {"version": version, "requires_python": ">=3.10", "yanked": False},
+            "info": info,
             "releases": {version: [{"yanked": False}], "0.9.2": [{"yanked": False}]},
         }
         return net.HttpResult(self.status, self.headers, json.dumps(payload).encode())
@@ -355,9 +362,12 @@ def test_each_method_runs_its_exact_argv(isolated, style) -> None:
         if method == "uv_tool":
             assert ["/usr/bin/uv", "tool", "upgrade", "satsgate"] in runner.calls
         if method == "pipx":
-            assert ["/usr/bin/pipx", "upgrade", "satsgate"] in runner.calls
+            assert ["/usr/bin/pipx", "install", "--force", "satsgate==0.16.0"] in runner.calls
         if method == "uvx":
-            assert ["/usr/bin/uv", "tool", "run", "satsgate@latest", "update", "--finish", "--json", "--no-files"] in runner.calls
+            assert [
+                "/usr/bin/uv", "tool", "run", "satsgate@latest", "update", "--finish", "--json",
+                "--no-files", "--stamp", "20261213T201500Z",
+            ] in runner.calls
             assert ["/usr/bin/uv", "tool", "run", "satsgate-proxy@latest", "--help"] in runner.calls
             assert all("--refresh" not in argv for argv in runner.calls)
         assert all(env.get("PIP_DISABLE_PIP_VERSION_CHECK") == "1" for env in runner.envs)
@@ -508,7 +518,6 @@ def test_refuses_symlink_and_does_not_downgrade_or_guess(tmp_path) -> None:
     for bad in (
         "    image: ghcr.io/mike-io-hash/satsgate-proxy:latest\n",
         "    image: ghcr.io/mike-io-hash/satsgate-proxy:0.21.1@sha256:abc\n",
-        "    image: ghcr.io/other/satsgate-proxy:0.21.1\n",
         "    image: ghcr.io/mike-io-hash/satsgate-proxy:0.21.1\n    image: ghcr.io/mike-io-hash/satsgate-proxy:0.21.1\n",
     ):
         (tmp_path / "docker-compose.satsgate.yml").unlink()
@@ -517,6 +526,11 @@ def test_refuses_symlink_and_does_not_downgrade_or_guess(tmp_path) -> None:
         compose = next(item for item in again if item["path"] == "docker-compose.satsgate.yml")
         assert compose["action"] == "manual" and compose["warning"] == "file_not_recognized"
         assert (tmp_path / "docker-compose.satsgate.yml").read_text(encoding="utf-8") == bad
+    foreign = "    image: ghcr.io/other/satsgate-proxy:0.21.1\n"
+    (tmp_path / "docker-compose.satsgate.yml").write_text(foreign, encoding="utf-8")
+    skipped = plan_files(tmp_path, cli_version="0.16.0", proxy_version="0.21.2", fetch=Fetch())
+    assert all(item["path"] != "docker-compose.satsgate.yml" for item in skipped)
+    assert (tmp_path / "docker-compose.satsgate.yml").read_text(encoding="utf-8") == foreign
 
 
 def test_ghcr_404_and_error_do_not_edit(tmp_path) -> None:
@@ -589,7 +603,9 @@ def test_phase2_subprocess_merges_and_failure_warns(isolated) -> None:
     body = json.loads(out)
     assert code == 0 and body["status"] == "updated"
     assert body["files"] == files
-    assert [argv for argv in runner.calls if "--finish" in argv] == [[_PYTHON, "-m", "satsgate", "update", "--finish", "--json"]]
+    assert [argv for argv in runner.calls if "--finish" in argv] == [
+        [_PYTHON, "-m", "satsgate", "update", "--finish", "--json", "--stamp", "20261213T201500Z"]
+    ]
     failed = Runner("finish-fail")
     code, out, _err = _go(root, failed, Fetch(), _install(), _OLD, _args(yes=True, json=True, no_files=False))
     body = json.loads(out)
@@ -909,3 +925,152 @@ def test_local_proxy_action_and_image_wait_human(isolated, monkeypatch) -> None:
     # packages current, image missing: the human line names the file
     assert "not on GHCR yet" in out
     assert "0.21.1" in (root / "docker-compose.satsgate.yml").read_text(encoding="utf-8")
+
+
+def test_foreign_fly_toml_is_ignored(isolated) -> None:
+    root = isolated / "proj"
+    root.mkdir()
+    (root / "fly.toml").write_text('app = "my-shop-api"\n\n[build]\ndockerfile = "Dockerfile"\n', encoding="utf-8")
+    current = {"satsgate": "0.16.0", "satsgate-sdk": "0.11.2", "satsgate-proxy": "0.21.2"}
+    code, out, _err = _go(root, Runner(), Fetch(), _install(), current, _args(json=True))
+    body = json.loads(out)
+    assert code == 0 and body["status"] == "up_to_date" and body["exit_code"] == 0 and body["files"] == []
+    code, human, _err = _go(root, Runner(), Fetch(), _install(), current, _args())
+    assert code == 0 and "fly.toml" not in human and "Ready. Nothing to update." in human
+
+
+def test_latest_tag_does_not_change_check_exit(isolated) -> None:
+    root = isolated / "proj"
+    root.mkdir()
+    text = "    image: ghcr.io/mike-io-hash/satsgate-proxy:latest\n"
+    (root / "docker-compose.satsgate.yml").write_text(text, encoding="utf-8")
+    current = {"satsgate": "0.16.0", "satsgate-sdk": "0.11.2", "satsgate-proxy": "0.21.2"}
+    code, out, _err = _go(root, Runner(), Fetch(), _install(), current, _args(json=True))
+    body = json.loads(out)
+    assert code == 0 and body["ok"] is True and body["status"] == "up_to_date" and body["exit_code"] == 0
+    assert body["warnings"] == ["file_not_recognized"]
+    assert body["files"][0]["action"] == "manual"
+    sentence = "docker-compose.satsgate.yml was not changed: its image line is not the one init writes. To update it, set the tag to 0.21.2."
+    assert sentence in body["next_steps"]
+    code, checked, _err = _go(root, Runner(), Fetch(), _install(), current, _args(check=True, json=True))
+    assert checked and json.loads(checked)["exit_code"] == 0 and code == 0
+    code, human, _err = _go(root, Runner(), Fetch(), _install(), current, _args())
+    assert "! " + sentence in human or sentence in human
+    assert "Ready. Nothing to update." in human
+    assert text == (root / "docker-compose.satsgate.yml").read_text(encoding="utf-8")
+
+
+def test_pipx_force_installs_the_cli_and_the_extra(isolated) -> None:
+    plain = package_manager_argv(_install("pipx"), "0.16.1", _OLD)
+    assert plain == ["/usr/bin/pipx", "install", "--force", "satsgate==0.16.1"]
+    extra = package_manager_argv(_install("pipx"), "0.16.1", {**_OLD, "satsgate-mcp": "0.15.1"})
+    assert extra == ["/usr/bin/pipx", "install", "--force", "satsgate[mcp]==0.16.1"]
+    root = isolated / "proj"
+    root.mkdir()
+    runner = Runner(version_text="satsgate 0.16.0\nsatsgate-sdk 0.11.2\nsatsgate-proxy 0.21.2\n")
+    fetch = Fetch(latest={**_LATEST, "satsgate-mcp": "0.15.1"})
+    code, out, _err = _go(
+        root, runner, fetch, _install("pipx"), {**_OLD, "satsgate-mcp": "0.15.1"}, _args(yes=True, json=True, no_files=True)
+    )
+    assert code == 0, out
+    assert ["/usr/bin/pipx", "install", "--force", "satsgate[mcp]==0.16.0"] in runner.calls
+
+
+def test_a_dependency_left_behind_is_verify_failed(isolated) -> None:
+    root = isolated / "proj"
+    root.mkdir()
+    stuck = Runner(version_text="satsgate 0.16.0\nsatsgate-sdk 0.11.2\nsatsgate-proxy 0.21.1\n")
+    code, out, _err = _go(root, stuck, Fetch(), _install("pipx"), _OLD, _args(yes=True, json=True, no_files=True))
+    body = json.loads(out)
+    assert code == 1 and body["status"] == "error" and body["error"]["code"] == "verify_failed"
+    assert "satsgate-proxy is still 0.21.1, expected 0.21.2" in body["error"]["message"]
+    code, human, _err = _go(root, stuck, Fetch(), _install("pipx"), _OLD, _args(yes=True, no_files=True))
+    assert "Ready." not in human
+    assert "satsgate-proxy is still 0.21.1, expected 0.21.2" in human
+
+
+def test_proxy_outside_the_new_cli_range_is_not_an_upgrade(isolated) -> None:
+    root = isolated / "proj"
+    root.mkdir()
+    fetch = Fetch(
+        latest={**_LATEST, "satsgate-proxy": "0.22.0"},
+        requires_dist=["satsgate-sdk>=0.11.2,<0.12", "satsgate-proxy>=0.21.1,<0.22"],
+    )
+    code, out, _err = _go(root, Runner(), fetch, _install(), _OLD, _args(check=True, json=True, no_files=True))
+    body = json.loads(out)
+    assert code == 0
+    by_name = {item["name"]: item for item in body["packages"]}
+    assert by_name["satsgate"]["action"] == "upgrade"
+    assert by_name["satsgate-proxy"]["action"] == "none"
+    assert by_name["satsgate-proxy"]["latest"] == "0.22.0"
+
+
+def test_timeout_and_missing_binary_do_not_crash(isolated) -> None:
+    def times_out(argv, timeout, env):
+        raise subprocess.TimeoutExpired(argv, timeout, stderr=b"still working")
+
+    proc = _invoke(["tool"], times_out, 1, {})
+    assert proc.returncode == 1 and proc.stderr.endswith("\ntimeout") and "still working" in proc.stderr
+
+    def missing(argv, timeout, env):
+        raise FileNotFoundError("uv: deleted")
+
+    root = isolated / "proj"
+    root.mkdir()
+    code, out, _err = _go(root, missing, Fetch(), _install("uv_pip"), _OLD, _args(yes=True, json=True, no_files=True))
+    body = json.loads(out)
+    assert code == 1 and body["error"]["code"] == "pip_failed"
+    assert "Nothing was changed." in body["error"]["message"]
+
+
+def test_finish_stamp_is_the_backup_the_card_names(isolated) -> None:
+    root = isolated / "proj"
+    root.mkdir()
+    (root / "fly.toml").write_text('image = "ghcr.io/mike-io-hash/satsgate-proxy:0.21.0"\n', encoding="utf-8")
+
+    class _Stamped(Runner):
+        def __call__(self, argv, timeout, env):
+            if "--finish" in argv:
+                stamp = argv[argv.index("--stamp") + 1]
+                self.finish_files = [{
+                    "path": "fly.toml",
+                    "kind": "fly",
+                    "from": "0.21.0",
+                    "to": "0.21.1",
+                    "action": "edited",
+                    "backup": f".satsgate/backups/update-{stamp}/fly.toml",
+                }]
+            return super().__call__(argv, timeout, env)
+
+    runner = _Stamped(version_text="satsgate 0.16.0\nsatsgate-sdk 0.11.2\nsatsgate-proxy 0.21.2\n")
+    code, out, _err = _go(root, runner, Fetch(), _install(), _OLD, _args(yes=True))
+    assert code == 0, out
+    assert ".satsgate/backups/update-20261213T201500Z/" in out
+    finish = next(argv for argv in runner.calls if "--finish" in argv)
+    assert finish[finish.index("--stamp") + 1] == "20261213T201500Z"
+    direct = isolated / "direct"
+    direct.mkdir()
+    (direct / "fly.toml").write_text('image = "ghcr.io/mike-io-hash/satsgate-proxy:0.21.0"\n', encoding="utf-8")
+    assert run(
+        _args(finish=True, stamp="20261213T201500Z"),
+        stdout=StringIO(),
+        stderr=StringIO(),
+        stdin=StringIO(),
+        fetch=Fetch(),
+        root=direct,
+        now=lambda: datetime(2020, 1, 1, tzinfo=timezone.utc),
+    ) == 0
+    assert (direct / ".satsgate" / "backups" / "update-20261213T201500Z" / "fly.toml").is_file()
+
+
+def test_image_check_failure_is_one_next_step(isolated) -> None:
+    root = isolated / "proj"
+    root.mkdir()
+    (root / "docker-compose.satsgate.yml").write_text(_compose("0.21.1"), encoding="utf-8")
+    (root / "fly.toml").write_text('image = "ghcr.io/mike-io-hash/satsgate-proxy:0.21.1"\n', encoding="utf-8")
+    current = {"satsgate": "0.16.0", "satsgate-sdk": "0.11.2", "satsgate-proxy": "0.21.2"}
+    code, out, _err = _go(root, Runner(), Fetch(ghcr=500), _install(), current, _args(check=True, json=True))
+    body = json.loads(out)
+    sentence = "Could not check the satsgate-proxy 0.21.2 image on GHCR. Run satsgate update again later."
+    assert code == 0 and body["exit_code"] == 0
+    assert body["next_steps"].count(sentence) == 1

@@ -3,7 +3,8 @@
 The process that parses ``update`` is the version already installed. After the packages
 move, ``--finish`` runs in the new version and edits the files. That ``--finish`` object
 is frozen: later versions may add keys, never remove or rename ``finish_protocol``,
-``ok``, ``files``, ``verified_version``, ``warnings`` or ``error``.
+``ok``, ``files``, ``verified_version``, ``warnings`` or ``error``. Later versions must
+keep accepting ``--stamp``.
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ FINISH_TIMEOUT = 120
 VERIFY_TIMEOUT = 120
 _FAMILY = net.FAMILY
 _SECRET_NAMES = {".env", "account.env", "satsgate-proxy.yaml"}
+_OURS = "ghcr.io/mike-io-hash/satsgate-proxy"
+_STAMP = re.compile(r"^\d{8}T\d{6}Z$")
 _COMPOSE_IMAGE = re.compile(
     r"^(?P<lead>[ \t]*image:[ \t]*)ghcr\.io/mike-io-hash/satsgate-proxy:(?P<tag>\d+\.\d+\.\d+)[ \t]*\r?$",
     re.MULTILINE,
@@ -68,6 +71,7 @@ class Options:
     json_mode: bool = False
     no_files: bool = False
     finish: bool = False
+    stamp: str | None = None
 
     @property
     def preview(self) -> bool:
@@ -100,6 +104,7 @@ def _options(args: Any) -> Options:
         json_mode=bool(getattr(args, "json", False)),
         no_files=bool(getattr(args, "no_files", False)),
         finish=bool(getattr(args, "finish", False)),
+        stamp=getattr(args, "stamp", None),
     )
 
 
@@ -336,9 +341,14 @@ def uv_pip_dry_argv(uv: str, python: str, latest: str, installed: Mapping[str, s
     return [*uv_pip_argv(uv, python, latest, installed), "--dry-run"]
 
 
-def finish_argv(install: Install, *, no_files: bool) -> list[str]:
-    """The new code. ``--dry-run`` is never forwarded; phase 2 only runs for a real update."""
+def finish_argv(install: Install, *, no_files: bool, stamp: str | None = None) -> list[str]:
+    """The new code. ``--dry-run`` is never forwarded; phase 2 only runs for a real update.
+
+    ``--stamp`` is part of the frozen contract: later versions must keep accepting it.
+    """
     extra = ["--no-files"] if no_files else []
+    if stamp and _STAMP.fullmatch(stamp):
+        extra.extend(["--stamp", stamp])
     if install.method == "uvx":
         return [install.uv or "uv", "tool", "run", "satsgate@latest", "update", "--finish", "--json", *extra]
     return [install.python, "-m", "satsgate", "update", "--finish", "--json", *extra]
@@ -365,6 +375,12 @@ def pip_check_argv(install: Install) -> list[str] | None:
     return None
 
 
+def pipx_argv(pipx: str, latest: str, installed: Mapping[str, str]) -> list[str]:
+    """``pipx upgrade`` is only-if-needed and leaves sdk and proxy behind. ``install --force`` moves them."""
+    spec = f"satsgate[mcp]=={latest}" if "satsgate-mcp" in installed else f"satsgate=={latest}"
+    return [pipx, "install", "--force", spec]
+
+
 def package_manager_argv(install: Install, latest: str, installed: Mapping[str, str]) -> list[str]:
     if install.method == "pip":
         return pip_argv(install.python, latest, installed)
@@ -373,21 +389,27 @@ def package_manager_argv(install: Install, latest: str, installed: Mapping[str, 
     if install.method == "uv_tool":
         return [install.uv or "uv", "tool", "upgrade", "satsgate"]
     if install.method == "pipx":
-        return [install.pipx or "pipx", "upgrade", "satsgate"]
+        return pipx_argv(install.pipx or "pipx", latest, installed)
     return finish_argv(install, no_files=False)
 
 
-def planned_commands(install: Install, latest: str, installed: Mapping[str, str], *, no_files: bool, upgrading: bool) -> list[list[str]]:
+def planned_commands(
+    install: Install,
+    latest: str,
+    installed: Mapping[str, str],
+    *,
+    no_files: bool,
+    upgrading: bool,
+    stamp: str | None = None,
+) -> list[list[str]]:
     """Argument lists a real update would run. Empty when nothing would be executed."""
-    if not upgrading and install.method != "uvx":
-        return []
     if not upgrading:
         return []
     if install.method == "uvx":
-        return [finish_argv(install, no_files=no_files), proxy_refresh_argv(install)]
+        return [finish_argv(install, no_files=no_files, stamp=stamp), proxy_refresh_argv(install)]
     commands = [package_manager_argv(install, latest, installed)]
     if not no_files:
-        commands.append(finish_argv(install, no_files=False))
+        commands.append(finish_argv(install, no_files=False, stamp=stamp))
     return commands
 
 
@@ -402,17 +424,23 @@ def run_command(argv: Sequence[str], *, timeout: float, env: Mapping[str, str]) 
     return subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout, env=dict(env))
 
 
+def _as_text(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return str(value)
+
+
 def _invoke(argv: Sequence[str], runner, timeout: float, env: Mapping[str, str]) -> subprocess.CompletedProcess[str]:
     try:
         return runner(list(argv), timeout=timeout, env=env)
     except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout or ""
-        stderr = (exc.stderr or "") + "\ntimeout"
-        if isinstance(stdout, bytes):
-            stdout = stdout.decode("utf-8", "replace")
-        if isinstance(stderr, bytes):
-            stderr = stderr.decode("utf-8", "replace")
+        stdout = _as_text(exc.stdout)
+        stderr = _as_text(exc.stderr) + "\ntimeout"
         return subprocess.CompletedProcess(list(argv), 1, stdout, stderr)
+    except OSError as exc:
+        return subprocess.CompletedProcess(list(argv), 127, "", str(exc))
 
 
 def _classify_proc(proc: subprocess.CompletedProcess[str], *, dry: bool) -> str:
@@ -546,6 +574,8 @@ def _one_file(path: Path, target: str, kind: str, fetch) -> dict[str, Any] | Non
     except (OSError, UnicodeError, files.FileRefusal) as exc:
         warning = exc.code if isinstance(exc, files.FileRefusal) else "file_not_recognized"
         return _blank(path.name, kind, target, "manual", warning=warning)
+    if kind in {"compose", "fly"} and _OURS not in text:
+        return None
     if kind == "compose":
         item = _compose_item(path, text, mode, target)
     elif kind == "fly":
@@ -674,6 +704,33 @@ def _english(parts: list[str]) -> str:
     return ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
+def _installed_requires() -> list[str] | None:
+    try:
+        found = importlib.metadata.requires("satsgate")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    if not found:
+        return None
+    rows = [item for item in found if isinstance(item, str)]
+    return rows or None
+
+
+def _dependency_ok(name: str, latest: str | None, looked: Mapping[str, net.Release]) -> bool:
+    """A dependency is an upgrade only when the latest satsgate accepts that version."""
+    if name == "satsgate" or not latest:
+        return True
+    dist = None
+    sats = looked.get("satsgate")
+    if sats is not None and sats.requires_dist:
+        dist = sats.requires_dist
+    verdict = net.requirement_fits(dist, name, latest) if dist else None
+    if verdict is None:
+        verdict = net.requirement_fits(_installed_requires(), name, latest)
+    if verdict is None:
+        return True
+    return verdict
+
+
 def _package_plan(versions: Mapping[str, str], looked: Mapping[str, net.Release]) -> list[dict[str, Any]]:
     rows = []
     for name in _FAMILY:
@@ -681,8 +738,8 @@ def _package_plan(versions: Mapping[str, str], looked: Mapping[str, net.Release]
             continue
         release = looked.get(name)
         latest = release.latest if release is not None else None
-        action = "upgrade" if net.is_newer(latest, versions[name]) else "none"
-        rows.append({"name": name, "installed": versions[name], "latest": latest, "action": action})
+        newer = net.is_newer(latest, versions[name]) and _dependency_ok(name, latest, looked)
+        rows.append({"name": name, "installed": versions[name], "latest": latest, "action": "upgrade" if newer else "none"})
     return rows
 
 
@@ -1218,13 +1275,35 @@ def _verify(install: Install, target: str, runner, env: Mapping[str, str]) -> tu
     return verified, found, detail_pip
 
 
-def _verify_error(verified: dict[str, Any], found: Mapping[str, str], target: str, rollback: str | None) -> dict[str, Any]:
+def _still_old(packages: list[dict[str, Any]], found: Mapping[str, str]) -> list[str]:
+    """Family packages the version command shows that the plan said would move and did not."""
+    lines = []
+    for item in packages:
+        if item["name"] not in {"satsgate", "satsgate-sdk", "satsgate-proxy"}:
+            continue
+        if item.get("action") != "upgrade":
+            continue
+        now = found.get(item["name"])
+        if now is None or now == item.get("installed"):
+            lines.append(f"{item['name']} is still {item['installed']}, expected {item['latest']}")
+    return lines
+
+
+def _verify_error(
+    verified: dict[str, Any],
+    found: Mapping[str, str],
+    target: str,
+    rollback: str | None,
+    *,
+    stale: list[str] | None = None,
+) -> dict[str, Any]:
     parts = []
     if not verified.get("version_command"):
         got = found.get("satsgate", "nothing")
         parts.append(f"satsgate --version printed {got}, expected {target}")
     if verified.get("pip_check") is False:
         parts.append("pip check reported a broken requirement")
+    parts.extend(stale or [])
     detail = "; ".join(parts) if parts else "the version check failed"
     message = f"The update finished, but the check failed: {detail}."
     human = message + " Nothing else was changed."
@@ -1294,6 +1373,7 @@ def finish_payload(root: Path, *, no_files: bool, fetch, stamp: str) -> dict[str
     """Frozen ``--finish`` object. Later versions may add keys, never remove or rename these.
 
     0.16.0 calls 0.17 and later through this command. It never installs packages and never asks.
+    Later versions must keep accepting ``--stamp``.
     """
     cli_version = __version__
     image_version = proxy_version
@@ -1325,8 +1405,14 @@ def finish_payload(root: Path, *, no_files: bool, fetch, stamp: str) -> dict[str
     }
 
 
-def _emit_finish(stdout: TextIO, root: Path, fetch, moment, no_files: bool) -> int:
-    payload = finish_payload(root, no_files=no_files, fetch=fetch, stamp=moment.strftime("%Y%m%dT%H%M%SZ"))
+def _chosen_stamp(requested: str | None, moment) -> str:
+    if requested and _STAMP.fullmatch(str(requested)):
+        return str(requested)
+    return moment.strftime("%Y%m%dT%H%M%SZ")
+
+
+def _emit_finish(stdout: TextIO, root: Path, fetch, moment, no_files: bool, requested: str | None) -> int:
+    payload = finish_payload(root, no_files=no_files, fetch=fetch, stamp=_chosen_stamp(requested, moment))
     stdout.write(json.dumps(payload) + "\n")
     return 0 if payload.get("ok") else 1
 
@@ -1369,18 +1455,23 @@ def _show_ready(console: Console, install: Install, target: str, *, refreshed: b
 
 
 def _next_for_files(files: list[dict[str, Any]]) -> list[str]:
-    steps = []
+    steps: list[str] = []
+
+    def add(step: str | None) -> None:
+        if step and step not in steps:
+            steps.append(step)
+
     for item in files:
         warning = item.get("warning")
         target = item.get("to")
         if warning == "image_not_published_yet":
-            steps.append(f"The satsgate-proxy {target} image is not on GHCR yet. Run satsgate update again in a few minutes.")
+            add(f"The satsgate-proxy {target} image is not on GHCR yet. Run satsgate update again in a few minutes.")
         elif warning == "image_check_failed":
-            steps.append(f"Could not check the satsgate-proxy {target} image on GHCR. Run satsgate update again later.")
+            add(f"Could not check the satsgate-proxy {target} image on GHCR. Run satsgate update again later.")
         elif warning == "files_not_updated":
-            step = "Run satsgate update again to update the files in this folder."
-            if step not in steps:
-                steps.append(step)
+            add("Run satsgate update again to update the files in this folder.")
+        elif warning == "file_not_recognized":
+            add(_file_sentence(item))
     return steps
 
 
@@ -1401,7 +1492,7 @@ def run(args: Any, **kwargs: Any) -> int:
     environ = kwargs.get("environ")
     moment = now_fn()
     if options.finish:
-        return _emit_finish(raw_stdout, root, fetch, moment, options.no_files)
+        return _emit_finish(raw_stdout, root, fetch, moment, options.no_files, options.stamp)
     stdout = invocation.wrap(raw_stdout)
     stderr = invocation.wrap(raw_stderr)
     console = Console(stdout, stderr, stdin, human=not options.json_mode)
@@ -1449,19 +1540,25 @@ def _stop_python(console, stdout, install, versions, looked, needed: int) -> int
     return _emit(stdout, console, body, error, 3)
 
 
+def _hard_file(item: dict[str, Any]) -> bool:
+    """A file problem that is not just an image line we do not recognize."""
+    return item.get("warning") in {"image_not_published_yet", "image_check_failed", "symlink_refused", "files_not_updated"}
+
+
 def _after_lookup(console, stdout, install, versions, looked, options: Options, root, moment, runner, env, fetch) -> int:
     cli_version, image_version = _preview_targets(looked)
     files = [] if options.no_files else plan_files(root, cli_version=cli_version, proxy_version=image_version, fetch=fetch)
     packages = _package_plan(versions, looked)
     stamp = moment.strftime("%Y%m%dT%H%M%SZ")
-    warnings = _warnings_of(files)
-    if not _will_change(packages, files) and not warnings:
+    if not _will_change(packages, files) and not any(_hard_file(item) for item in files):
+        if any(item.get("warning") == "file_not_recognized" for item in files):
+            return _stop_unrecognized(console, stdout, install, packages, files)
         return _stop_current(console, stdout, install, packages, files)
     _show_check(console, install, packages, files, stamp)
     if not _will_change(packages, files):
-        return _stop_files(console, stdout, install, packages, files, warnings)
+        return _stop_files(console, stdout, install, packages, files, options)
     if options.preview:
-        return _stop_preview(console, stdout, install, packages, files, versions, options)
+        return _stop_preview(console, stdout, install, packages, files, versions, options, stamp)
     choice = _confirm(console, install, packages, options)
     if choice == "stop":
         console.say("Stopped. Nothing was changed.")
@@ -1478,32 +1575,54 @@ def _stop_current(console, stdout, install, packages, files) -> int:
     return _emit(stdout, console, body, None, 0)
 
 
-def _stop_files(console, stdout, install, packages, files, warnings) -> int:
-    """Packages are current. A file we do not recognize needs a person; an unpublished image is 'try later'."""
-    manual = any(item.get("warning") in {"file_not_recognized", "symlink_refused"} for item in files)
-    status, code = ("manual", 3) if manual else ("update_available", 0)
+def _stop_unrecognized(console, stdout, install, packages, files) -> int:
+    """An image line we do not recognize is reported, and it does not change the outcome."""
+    for sentence in _next_for_files(files):
+        if sentence.startswith("was not changed") or " was not changed:" in sentence:
+            _say_block(console, sentence)
+    console.say("Ready. Nothing to update.")
+    warnings = _warnings_of(files)
+    body = _body(
+        install, packages, files, ok=True, status="up_to_date", code=0, applied=False,
+        next_steps=_next_for_files(files), action=[], warnings=warnings,
+    )
+    return _emit(stdout, console, body, None, 0)
+
+
+def _stop_files(console, stdout, install, packages, files, options: Options) -> int:
+    """Packages are current. An unpublished image is 'try later'. A symlink still needs a person."""
+    symlink = any(item.get("warning") == "symlink_refused" for item in files)
+    if options.preview or not symlink:
+        status, code, ok = "update_available", 0, True
+    else:
+        status, code, ok = "manual", 3, False
     steps = _next_for_files(files)
     body = _body(
-        install, packages, files, ok=code == 0, status=status, code=code, applied=False,
-        next_steps=steps, action=[], warnings=warnings,
+        install, packages, files, ok=ok, status=status, code=code, applied=False,
+        next_steps=steps, action=[], warnings=_warnings_of(files),
     )
     if not console.human:
         _write_json(stdout, body)
     return code
 
 
-def _stop_preview(console, stdout, install, packages, files, versions, options: Options) -> int:
+def _stop_preview(console, stdout, install, packages, files, versions, options: Options, stamp: str) -> int:
     latest = next(item["latest"] for item in packages if item["name"] == "satsgate")
     upgrading = any(item["action"] == "upgrade" for item in packages)
-    commands = planned_commands(install, str(latest), versions, no_files=options.no_files, upgrading=upgrading) if options.dry_run else None
+    commands = (
+        planned_commands(install, str(latest), versions, no_files=options.no_files, upgrading=upgrading, stamp=stamp)
+        if options.dry_run
+        else None
+    )
     if options.dry_run and commands:
         for argv in commands:
             console.say(shlex.join(argv))
     console.say("Nothing was changed. To update, run: satsgate update")
+    steps = [f"Run: {_update_command()}", *_next_for_files(files)]
     body = _body(
         install, packages, files, ok=True, status="update_available", code=0, applied=False,
         commands=commands, update_command=_update_command(),
-        next_steps=[f"Run: {_update_command()}"], action=[], warnings=_warnings_of(files),
+        next_steps=steps, action=[], warnings=_warnings_of(files),
     )
     return _emit(stdout, console, body, None, 0)
 
@@ -1532,7 +1651,7 @@ def _phase2(install, packages, files, options, root, stamp, runner, env, fetch) 
         return list(payload["files"]), list(payload["warnings"])
     if install.method == "uvx":
         return files, []
-    proc = _invoke(finish_argv(install, no_files=False), runner, FINISH_TIMEOUT, env)
+    proc = _invoke(finish_argv(install, no_files=False, stamp=stamp), runner, FINISH_TIMEOUT, env)
     return _finish_merge(proc)
 
 
@@ -1543,7 +1662,7 @@ def _apply(console, stdout, install, packages, files, versions, looked, options,
     warnings: list[str] = []
     uvx_refresh = upgrading and install.method == "uvx"
     if uvx_refresh:
-        files, warnings = _apply_uvx(console, install, options, runner, env)
+        files, warnings = _apply_uvx(console, install, options, runner, env, stamp)
         refreshed = True
     elif upgrading:
         failed = _install_packages(console, stdout, install, packages, versions, latest, runner, env)
@@ -1574,10 +1693,10 @@ def _install_packages(console, stdout, install, packages, versions, latest, runn
     return None
 
 
-def _apply_uvx(console, install, options, runner, env):
+def _apply_uvx(console, install, options, runner, env, stamp: str):
     """``satsgate@latest`` refreshes the uvx cache and, unless ``--no-files``, edits the files."""
     console.stage("Update")
-    proc = _invoke(finish_argv(install, no_files=options.no_files), runner, INSTALL_TIMEOUT, env)
+    proc = _invoke(finish_argv(install, no_files=options.no_files, stamp=stamp), runner, INSTALL_TIMEOUT, env)
     files_out, warnings = _finish_merge(proc)
     if proc.returncode != 0:
         warnings = ["files_not_updated"]
@@ -1611,8 +1730,9 @@ def _close(console, stdout, install, packages, files, versions, latest, warnings
     rollback_packages = rollback_command(install, changed)
     folder = _backup_folder(files)
     rollback = {"packages": rollback_packages, "files": folder}
-    if not verified.get("version_command") or verified.get("pip_check") is False:
-        error = _verify_error(verified, found, latest, rollback_packages)
+    stale = _still_old(packages, found)
+    if not verified.get("version_command") or verified.get("pip_check") is False or stale:
+        error = _verify_error(verified, found, latest, rollback_packages, stale=stale)
         _show_verify(console, install, found, verified)
         body = _body(
             install, applied, files, ok=False, status="error", code=1, applied=True, error=error,
