@@ -199,7 +199,7 @@ MCP_TWO_WAYS = [
     "- @paid_tool(sats=25) under @mcp.tool(), then app = protect(mcp.streamable_http_app()): each price lives next to its "
     "tool in your code. Both come from satsgate.",
 ]
-SDK_INSTALL = "pip install satsgate-sdk (or, in a uv project: uv add satsgate-sdk)"
+SDK_INSTALL = "pip install -U satsgate-sdk (or, in a uv project: uv add satsgate-sdk)"
 READY = "Ready."
 
 SNIPPET_SDK = '''from satsgate_sdk import PriceList, SatsgateClient, SatsgateError

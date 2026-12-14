@@ -23,7 +23,7 @@ python -m satsgate init
 
 `python -m satsgate ...` works the same on Windows, macOS and Linux and needs nothing on your `PATH`. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows). In the rest of this file, `satsgate ...` stands for `uvx satsgate ...` (Option 1) or `python -m satsgate ...` (Option 2): use the one you started with.
 
-To update later, run `pip install -U satsgate` (Option 2) or `uvx satsgate@latest --version` (Option 1). The proxy, Docker and Fly: [Update](cli/README.md#update).
+To update later, run `python -m satsgate update` (with uv: `uvx satsgate update`; from 0.16.0). Before 0.16.0: `pip install -U satsgate` (Option 2) or `uvx satsgate@latest --version` (Option 1). Docker, Fly and more: [Update](cli/README.md#update).
 
 Once you have a Lightning Address, `satsgate try` shows a real payment unlock a request in about five minutes, before you configure your own paywall. It needs no API of your own. It pays a demo paywall in the same process, to your own address. Option 1 (`uv`): `uvx satsgate try`. Option 2 (`pip`): `python -m satsgate try`.
 
@@ -208,7 +208,7 @@ Paying also needs `SATSGATE_MCP_NWC_URI` or the USD caps in that env block. Wall
 
 | Package | Where |
 | --- | --- |
-| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.15.1 |
+| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.16.0 |
 | `satsgate-sdk` | [PyPI](https://pypi.org/project/satsgate-sdk/) 0.11.2 |
 | `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.21.1 and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
 | `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) 0.15.1 |

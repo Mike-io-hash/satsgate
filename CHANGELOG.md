@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-13
+
+`satsgate` 0.16.0 (CLI). Pins unchanged: `satsgate-sdk>=0.11.2,<0.12`, `satsgate-proxy>=0.21.1,<0.22`, extra `mcp`: `satsgate-mcp>=0.15.1,<0.16`. No new dependency. `satsgate-sdk`, `satsgate-proxy` and `satsgate-mcp` are unchanged: no new image.
+
+### Added
+- `satsgate update`: one command updates the Satsgate packages, however you installed them (`pip`, `uv pip`, `uvx`, `uv tool` or `pipx`), and the version in the files `init` wrote in this folder (`docker-compose.satsgate.yml`, `fly.toml`, a Cloudflare `pyproject.toml`), with a copy of each in `.satsgate/backups/`. It checks that the proxy image exists on GHCR before it changes a tag, verifies the result, and prints the commands that restart or deploy the new version (it never restarts or deploys by itself). `--check` only looks, `--dry-run` shows the exact commands, `--yes` skips the question, `--json` is for agents, `--no-files` updates only the packages. `upgrade` works too. It never changes `.env`, `.satsgate/account.env` or `satsgate-proxy.yaml`.
+- On a terminal, once a day, one gray line says when a new Satsgate version is out. It never runs with `--json`, in CI or outside a terminal, and never waits for the network. `SATSGATE_NO_UPDATE_CHECK=1` turns it off.
+
+### Changed
+- The install hints the CLI prints say `pip install -U` (`pip install -U satsgate-sdk` in `init --mode sdk`, `pip install -U satsgate` in `init --mode gate`).
+- The Update sections (`cli/README.md`, `AGENTS.md`, `README.md`, `llms.txt`, the landing page) lead with `satsgate update` and keep the manual commands for versions before 0.16.0. `docs/deploy-anywhere.md` says how to update on Render, Railway and Cloud Run.
+
 ## [Docs and landing] - 2026-12-13
 
 Docs and landing page only. No package changes: nothing to publish. `satsgate` 0.15.1, `satsgate-proxy` 0.21.1, `satsgate-sdk` 0.11.2 and `satsgate-mcp` 0.15.1 behave as before.

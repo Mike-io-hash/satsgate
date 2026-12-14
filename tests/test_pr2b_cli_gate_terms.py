@@ -116,7 +116,7 @@ def test_gate_closing_names_pip_and_the_dotenv_read() -> None:
             "live": False, "why_not_live": [{"code": "origin_not_verified"}], "origin_url": "https://api.example.com"}
     lines = gate.closing_lines(site, human=True)
     joined = "\n".join(lines)
-    assert "Install satsgate where your server runs (pip install satsgate)" in joined
+    assert "Install satsgate where your server runs (pip install -U satsgate)" in joined
     assert "gate_receipts also reads it from ./.env" in joined
     assert "The hosted gate sells 1 route " in joined
 

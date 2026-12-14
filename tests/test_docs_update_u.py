@@ -80,25 +80,35 @@ def test_update_sections_say_the_same_commands() -> None:
         for needle in (*UPDATE_NEEDLES, "docker-compose.satsgate.yml", "fly.toml"):
             assert needle in section, f"{rel}: {needle}"
         if rel == "cli/README.md":
-            for needle in DEPLOY_NEEDLES:
+            for needle in (*DEPLOY_NEEDLES, "SATSGATE_NO_UPDATE_CHECK=1", "gcloud run services update"):
                 assert needle in section, f"{rel}: {needle}"
+        if rel == "AGENTS.md":
+            assert "--check --json" in section
         assert "satsgate-mcp@latest --version" in section
         assert "satsgate-proxy@latest --help" in section
 
 
 def test_short_update_lines_point_to_the_guide() -> None:
-    assert "pip install -U satsgate" in _read("README.md").split("To update later", 1)[1].splitlines()[0]
+    line = _read("README.md").split("To update later", 1)[1].splitlines()[0]
+    assert "pip install -U satsgate" in line
+    assert "python -m satsgate update" in line
     assert "[Update](cli/README.md#update)" in _read("README.md")
     assert "cli/README.md#update" in _read("llms.txt")
     assert "pip install -U satsgate satsgate-sdk satsgate-proxy" in _read("llms.txt")
     assert "## Update" in _read("cli/README.md")  # the anchor #update exists
 
 
-def test_update_guidance_does_not_promise_unreleased_commands() -> None:
+def test_update_command_is_the_documented_path() -> None:
+    for rel in ("cli/README.md", "AGENTS.md"):
+        section = _read(rel).split("\n## Update\n", 1)[1].split("\n## ", 1)[0]
+        assert "satsgate update" in section, rel
+        assert "0.16.0" in section, rel
+    readme_line = _read("README.md").split("To update later", 1)[1].splitlines()[0]
+    assert "satsgate update" in readme_line
+    assert "satsgate update" in _read("llms.txt")
+    assert "satsgate update" in _read("web/landing/template.html")
     for rel in INSTALL_DOCS:
-        text = _read(rel)
-        assert "satsgate update" not in text, rel
-        assert "satsgate upgrade" not in text, rel
+        assert "satsgate upgrade" not in _read(rel), rel
 
 
 def test_update_docs_match_what_init_writes() -> None:
@@ -113,8 +123,9 @@ def test_update_docs_match_what_init_writes() -> None:
 def test_landing_pages_show_the_update_line() -> None:
     template = _read("web/landing/template.html")
     line = (
-        "<dt>Update</dt><dd>With pip: <code>pip install -U satsgate</code>. With uv: "
-        "<code>uvx satsgate@latest --version</code>, then <code>uvx satsgate</code> as before.</dd>"
+        "<dt>Update</dt><dd>Run <code>uvx satsgate update</code>, or with pip: "
+        "<code>python -m satsgate update</code>. Before 0.16.0: <code>pip install -U satsgate</code> "
+        "or <code>uvx satsgate@latest --version</code>.</dd>"
     )
     assert line in template
     assert template.count("pip install -U satsgate") == 4  # option 2, try block, Start row, Update row

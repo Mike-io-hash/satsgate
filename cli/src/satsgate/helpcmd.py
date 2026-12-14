@@ -31,6 +31,7 @@ _SETUP = (
     ("try", "Pay a demo paywall once, to your own Lightning Address. No API needed."),
 )
 _MORE = (
+    ("update", "Update Satsgate and the files init wrote to the newest version."),
     ("<command> --help", "Show all flags and options for a specific command."),
     ("--version", "Print installed satsgate, satsgate-sdk, and satsgate-proxy versions."),
 )
@@ -98,6 +99,13 @@ def payload() -> dict[str, Any]:
             "category": "setup",
             "command": _command(prefix, "try"),
             "summary": _SETUP[3][1],
+            "supports_json": True,
+        },
+        {
+            "name": "update",
+            "category": "info",
+            "command": _command(prefix, "update"),
+            "summary": "Update Satsgate and the files init wrote to the newest version.",
             "supports_json": True,
         },
         {

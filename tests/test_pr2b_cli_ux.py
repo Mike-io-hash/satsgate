@@ -104,7 +104,7 @@ def test_localize_keeps_install_pip_pywrangler_urls_and_package_names(name: str)
         "pip install satsgate && python -m satsgate init --ref ref-TEST12",
         "uvx --from workers-py pywrangler deploy",
         "https://gate.satsgate.org/shop/ and https://satsgate.org",
-        "pip install satsgate-sdk, satsgate 0.15.1, satsgate-proxy 0.21.1",
+        "pip install satsgate-sdk, satsgate 0.16.0, satsgate-proxy 0.21.1",
         "from satsgate import protect",
     ]
     for text in keep:
@@ -242,7 +242,7 @@ def test_uvicorn_hints_run_through_python() -> None:
 
 def test_sdk_closing_installs_the_sdk_and_needs_no_arguments() -> None:
     lines = modes.closing_lines("sdk", "api", "x.")
-    assert "Install the SDK where your code runs: pip install satsgate-sdk (or, in a uv project: uv add satsgate-sdk)" in lines
+    assert "Install the SDK where your code runs: pip install -U satsgate-sdk (or, in a uv project: uv add satsgate-sdk)" in lines
     assert "    sg = SatsgateClient()  # SATSGATE_API_KEY from the environment or ./.env" in lines
     assert "import os" not in modes.SNIPPET_SDK and "base_url" not in modes.SNIPPET_SDK
     compile(modes.SNIPPET_SDK, "paste.py", "exec")
