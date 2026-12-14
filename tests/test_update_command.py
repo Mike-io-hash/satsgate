@@ -147,7 +147,7 @@ def _install(method="pip", **over) -> Install:
     return Install(**base)
 
 
-def _go(root, runner, fetch, install, versions, args, *, stdin: str = "y\n", tty: bool = False):
+def _go(root, runner, fetch, install, versions, args, *, stdin: str = "y\n", tty: bool = False, environ=None):
     out, err = StringIO(), StringIO()
     stream = StringIO(stdin)
 
@@ -168,6 +168,7 @@ def _go(root, runner, fetch, install, versions, args, *, stdin: str = "y\n", tty
         versions=versions,
         now=lambda: _NOW,
         root=root,
+        environ=environ,
     )
     return code, out.getvalue(), err.getvalue()
 
@@ -1074,3 +1075,54 @@ def test_image_check_failure_is_one_next_step(isolated) -> None:
     sentence = "Could not check the satsgate-proxy 0.21.2 image on GHCR. Run satsgate update again later."
     assert code == 0 and body["exit_code"] == 0
     assert body["next_steps"].count(sentence) == 1
+
+
+def test_304_keeps_a_wider_proxy_range(isolated, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "satsgate.update._installed_requires",
+        lambda: ["satsgate-sdk>=0.11.2,<0.12", "satsgate-proxy>=0.21.1,<0.22"],
+    )
+    root = isolated / "proj"
+    root.mkdir()
+    versions = {"satsgate": "0.16.0", "satsgate-sdk": "0.11.2", "satsgate-proxy": "0.21.2"}
+    env = {"XDG_CACHE_HOME": str(isolated / "cache")}
+    fetch = Fetch(
+        latest={**_LATEST, "satsgate": "0.16.1", "satsgate-proxy": "0.22.0"},
+        requires_dist=["satsgate-sdk>=0.11.2,<0.12", "satsgate-proxy>=0.21.1,<0.23"],
+    )
+    code, out, _err = _go(root, Runner(), fetch, _install(), versions, _args(check=True, json=True, no_files=True), environ=env)
+    body = json.loads(out)
+    assert code == 0
+    assert {item["name"]: item["action"] for item in body["packages"]}["satsgate-proxy"] == "upgrade"
+
+    def not_modified(request, timeout):
+        return net.HttpResult(304, {}, b"")
+
+    code, out, _err = _go(root, Runner(), not_modified, _install(), versions, _args(check=True, json=True, no_files=True), environ=env)
+    body = json.loads(out)
+    assert code == 0
+    assert {item["name"]: item["action"] for item in body["packages"]}["satsgate-proxy"] == "upgrade"
+
+    old = isolated / "cache" / "satsgate" / "update-check.json"
+    saved = json.loads(old.read_text(encoding="utf-8"))
+    del saved["packages"]["satsgate"]["requires_dist"]
+    old.write_text(json.dumps(saved), encoding="utf-8")
+    code, out, _err = _go(root, Runner(), not_modified, _install(), versions, _args(check=True, json=True, no_files=True), environ=env)
+    body = json.loads(out)
+    assert code == 0
+    assert {item["name"]: item["action"] for item in body["packages"]}["satsgate-proxy"] == "none"
+
+
+def test_ghcr_failure_is_one_human_line(isolated) -> None:
+    root = isolated / "proj"
+    root.mkdir()
+    (root / "docker-compose.satsgate.yml").write_text(_compose("0.21.1"), encoding="utf-8")
+    (root / "fly.toml").write_text('image = "ghcr.io/mike-io-hash/satsgate-proxy:0.21.1"\n', encoding="utf-8")
+    current = {"satsgate": "0.16.0", "satsgate-sdk": "0.11.2", "satsgate-proxy": "0.21.2"}
+    line = "! Could not check the satsgate-proxy 0.21.2 image on GHCR. Run satsgate update again later."
+    code, human, _err = _go(root, Runner(), Fetch(ghcr=500), _install(), current, _args())
+    assert code == 0 and human.count(line) == 1
+    code, out, _err = _go(root, Runner(), Fetch(ghcr=500), _install(), current, _args(json=True))
+    body = json.loads(out)
+    assert len(body["files"]) == 2
+    assert {item["path"] for item in body["files"]} == {"docker-compose.satsgate.yml", "fly.toml"}

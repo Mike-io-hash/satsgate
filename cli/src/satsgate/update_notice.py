@@ -370,7 +370,9 @@ def lookup_package(name: str, *, timeout: float, fetch: Fetch | None = None, cac
     if result.status == 304:
         latest = cached.get("latest") if isinstance(cached.get("latest"), str) else None
         if latest and parse_xyz(latest) is not None:
-            return Release(latest=latest, etag=etag)
+            raw_dist = cached.get("requires_dist")
+            requires_dist = raw_dist if isinstance(raw_dist, list) and all(isinstance(item, str) for item in raw_dist) else None
+            return Release(latest=latest, etag=etag, requires_dist=requires_dist)
         return Release(error="pypi_error")
     if result.status == 429:
         return Release(error="rate_limited", retry_after=_retry_after(result.headers))
@@ -397,7 +399,10 @@ def remember(cache: dict, name: str, release: Release) -> None:
         return
     packages = cache.setdefault("packages", {})
     if isinstance(packages, dict):
-        packages[name] = {"latest": release.latest, "etag": release.etag or ""}
+        entry = {"latest": release.latest, "etag": release.etag or ""}
+        if name == "satsgate" and isinstance(release.requires_dist, list):
+            entry["requires_dist"] = [item for item in release.requires_dist if isinstance(item, str)]
+        packages[name] = entry
 
 
 def ghcr_tag(tag: str, *, timeout: float = 5, fetch: Fetch | None = None) -> str:

@@ -152,6 +152,39 @@ def test_exit_2_and_130_do_not_print(home) -> None:
     assert "0.16.0" in err
 
 
+def test_304_restores_requires_dist() -> None:
+    dist = ["satsgate-sdk>=0.11.2,<0.12", "satsgate-proxy>=0.21.1,<0.23"]
+    payload = {
+        "info": {"version": "0.16.1", "requires_python": ">=3.10", "requires_dist": dist, "yanked": False},
+        "releases": {"0.16.1": [{"yanked": False}]},
+    }
+
+    def fetch_200(request, timeout):
+        return notice.HttpResult(200, {"ETag": '"abc"'}, json.dumps(payload).encode())
+
+    first = notice.lookup_package("satsgate", timeout=1, fetch=fetch_200, cache={})
+    assert first.requires_dist == dist
+    cache: dict = {}
+    notice.remember(cache, "satsgate", first)
+    assert cache["packages"]["satsgate"]["requires_dist"] == dist
+
+    def fetch_304(request, timeout):
+        return notice.HttpResult(304, {}, b"")
+
+    again = notice.lookup_package("satsgate", timeout=1, fetch=fetch_304, cache=cache)
+    assert again.latest == "0.16.1" and again.requires_dist == dist
+
+
+def test_304_without_requires_dist_leaves_it_empty() -> None:
+    cache = {"packages": {"satsgate": {"latest": "0.16.1", "etag": "abc"}}}
+
+    def fetch(request, timeout):
+        return notice.HttpResult(304, {}, b"")
+
+    again = notice.lookup_package("satsgate", timeout=1, fetch=fetch, cache=cache)
+    assert again.error is None and again.latest == "0.16.1" and again.requires_dist is None
+
+
 def test_304_keeps_the_cached_latest(home) -> None:
     stale = _NOW - timedelta(hours=25)
     _seed(notice.cache_file(), latest="0.16.0", installed_checked=stale)

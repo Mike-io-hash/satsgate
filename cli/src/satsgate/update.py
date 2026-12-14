@@ -1032,9 +1032,11 @@ def _show_check(console: Console, install: Install, packages: list[dict[str, Any
         lines.append(f"A copy of each goes to .satsgate/backups/update-{stamp}/")
         lines.append("Your keys, .env and satsgate-proxy.yaml are not touched.")
         console.card("Files in this folder", lines)
+    shown: list[str] = []
     for item in files:
         sentence = _file_sentence(item)
-        if sentence:
+        if sentence and sentence not in shown:
+            shown.append(sentence)
             _say_block(console, sentence)
 
 
