@@ -15,6 +15,8 @@ from satsgate.price import PriceOptions, parse_change, run_price
 from satsgate.status import StatusOptions, run_status
 from satsgate.topup import TopupOptions, run_topup
 from satsgate.trial import TryOptions, run_try
+from satsgate.update import run as run_update
+from satsgate import update_notice
 from satsgate_proxy import __version__ as proxy_version
 from satsgate_sdk import __version__ as sdk_version
 
@@ -276,6 +278,14 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
         help="Step 2 of a USDC top-up: the signed PAYMENT-SIGNATURE value, read from this file, or from standard input when PATH is -.",
     )
     topup.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    update = sub.add_parser("update", help="Update Satsgate and the files init wrote to the newest version.")
+    update.add_argument("--check", action="store_true", help="Only check for a new version. Changes nothing.")
+    update.add_argument("--dry-run", action="store_true", help="Show the exact commands and file changes, and change nothing.")
+    update.add_argument("--yes", action="store_true", help="Update without asking.")
+    update.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    update.add_argument("--no-files", action="store_true", help="Update only the packages, not the files in this folder.")
+    update.add_argument("--finish", action="store_true", help=argparse.SUPPRESS)
+    update.add_argument("--stamp", default=None, help=argparse.SUPPRESS)
     help_cmd = sub.add_parser("help", help="List the satsgate commands and where to read more.")
     help_cmd.add_argument("--json", action="store_true", help="Print one JSON object.")
     return parser
@@ -388,11 +398,16 @@ def price_options_from(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 
 def run(argv: list[str] | None = None) -> int:
+    supplied = argv is not None
     tokens = list(sys.argv[1:] if argv is None else argv)
+    if tokens[:1] == ["upgrade"]:
+        tokens = ["update", *tokens[1:]]
+        supplied = True
     if tokens in ([], ["--json"]):
         return run_help(json_mode=False)
-    parser = build_parser(argv)
-    args = parser.parse_args(argv)
+    use = tokens if supplied else None
+    parser = build_parser(use)
+    args = parser.parse_args(use)
     if args.version:
         sys.stdout.write(version_line())
         return 0
@@ -408,6 +423,8 @@ def run(argv: list[str] | None = None) -> int:
         return run_referral(ReferralOptions(api_url=args.api_url, json_mode=bool(args.json), use=args.use))
     if args.command == "help":
         return run_help(json_mode=bool(args.json))
+    if args.command == "update":
+        return run_update(args)
     if args.command is None:
         return run_help(json_mode=False)
     if args.command != "init":
@@ -437,7 +454,20 @@ def run(argv: list[str] | None = None) -> int:
 def main(argv: list[str] | None = None) -> None:
     # Every command this run prints is spelled the way it was started (uvx, python -m, or satsgate on PATH).
     invocation.set_style(invocation.detect())
-    raise SystemExit(run(argv))
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    notice = update_notice.maybe_start(tokens)
+    try:
+        code = run(argv)
+    except SystemExit as exc:
+        status = exc.code
+        if status is None:
+            status = 0
+        elif not isinstance(status, int):
+            status = 1
+        update_notice.maybe_print(status, notice)
+        raise
+    update_notice.maybe_print(code, notice)
+    raise SystemExit(code)
 
 
 if __name__ == "__main__":

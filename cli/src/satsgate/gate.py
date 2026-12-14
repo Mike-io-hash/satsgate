@@ -1004,7 +1004,7 @@ def closing_lines(gate: dict, *, human: bool, found_free: int = 0) -> list[str]:
         if problem:
             return lines + problem
         lines += [
-            "Not live yet. Your server must check receipts. Install satsgate where your server runs (pip install satsgate), "
+            "Not live yet. Your server must check receipts. Install satsgate where your server runs (pip install -U satsgate), "
             "then add this to your app (FastAPI or Starlette), after you create app:",
             "",
             SNIPPET,

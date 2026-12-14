@@ -252,7 +252,7 @@ Option 2 (`pip`). The proxy reads `./.env` by itself (a variable already set in 
 python -m satsgate_proxy --config satsgate-proxy.yaml
 ```
 
-`satsgate` 0.15.1. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.21.1`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
+`satsgate` 0.16.0. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.21.1`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
 
 ## Inside a Python app
 
@@ -306,7 +306,15 @@ It never rewrites a `satsgate-proxy.yaml` you edited by hand: it stops with exit
 
 ## Update
 
-pip does not update a package that is already installed unless you add `-U`. Run the line that matches how you installed Satsgate:
+From `satsgate` 0.16.0 on, one command updates everything: the Satsgate packages, however you installed them (`pip`, `uv pip`, `uvx`, `uv tool` or `pipx`), and the version in the files `init` wrote in this folder.
+
+```bash
+python -m satsgate update
+```
+
+With uv: `uvx satsgate update`. It shows what will change and asks once. `--check` only looks, `--dry-run` shows the exact commands, `--yes` skips the question, `--json` is for agents, `--no-files` updates only the packages. It keeps a copy of each file it changes in `.satsgate/backups/` and never changes `.env`, `.satsgate/account.env` or `satsgate-proxy.yaml`. It does not restart or deploy anything: it prints the commands for that.
+
+If your version is older than 0.16.0, or the command says it cannot update this install, run the line that matches how you installed Satsgate:
 
 | You use | Update with |
 |---|---|
@@ -316,24 +324,16 @@ pip does not update a package that is already installed unless you add `-U`. Run
 | `uv tool install satsgate` | `uv tool upgrade satsgate` |
 | `pipx install satsgate` | `pipx upgrade satsgate` |
 
-`uvx` reuses the copy it cached the first time. `uvx satsgate@latest --version` fetches the newest version; after it, `uvx satsgate ...` uses that version. The proxy and the MCP server are separate tools for `uvx`: update them the same way (`uvx satsgate-proxy@latest --help`, `uvx satsgate-mcp@latest --version`).
+`uvx` reuses the copy it cached the first time; `uvx satsgate@latest --version` fetches the newest one. The proxy and the MCP server are separate tools for `uvx`: `uvx satsgate-proxy@latest --help`, `uvx satsgate-mcp@latest --version`. With pip, name the packages to update them all: `pip install -U satsgate satsgate-sdk satsgate-proxy` (add `satsgate-mcp` if you use it), then `python -m satsgate --version`.
 
-`pip install -U satsgate` also updates `satsgate-sdk` and `satsgate-proxy` when the new `satsgate` needs a newer one. To update them in any case, name them (add `satsgate-mcp` if you use it):
+After an update, restart the proxy or your app: a running process keeps the version it started with. By hand, the files `init` wrote move like this:
 
-```bash
-pip install -U satsgate satsgate-sdk satsgate-proxy
-python -m satsgate --version
-```
+- Docker: change the image tag in `docker-compose.satsgate.yml` to the `satsgate-proxy` version that `--version` prints, then run `docker compose -f docker-compose.satsgate.yml pull` and `docker compose -f docker-compose.satsgate.yml up -d`.
+- Fly: change the tag in the `image = "..."` line of `fly.toml`, then run `fly deploy --ha=false`.
+- Cloudflare: change `satsgate==...` in `pyproject.toml`, then run `uvx --from workers-py pywrangler deploy`.
+- Render, Railway and Cloud Run have no local file: change the tag of `ghcr.io/mike-io-hash/satsgate-proxy` where you set the image when you created the service, and redeploy. Cloud Run: `gcloud run services update my-proxy --image ghcr.io/mike-io-hash/satsgate-proxy:<version>`.
 
-`python -m satsgate --version` prints the installed versions of `satsgate`, `satsgate-sdk` and `satsgate-proxy`. After an update, restart the proxy or your app: a running process keeps the version it started with.
-
-The files `init` wrote keep the version they were written with. To move them to the new version:
-
-- Docker: in `docker-compose.satsgate.yml`, change the image tag (for example `ghcr.io/mike-io-hash/satsgate-proxy:0.21.1`) to the `satsgate-proxy` version that `--version` prints. Then run `docker compose -f docker-compose.satsgate.yml pull` and `docker compose -f docker-compose.satsgate.yml up -d`.
-- Fly: change the tag in the `image = "..."` line of `fly.toml` the same way, then run `fly deploy --ha=false`.
-- Cloudflare: in `pyproject.toml`, change `satsgate==...` to the new `satsgate` version, then run `uvx --from workers-py pywrangler deploy`.
-
-If `docker compose pull` says the tag is not found, the image for that version may not be published yet (it can come after the PyPI release): try again later. Updating does not change `.env`, `.satsgate/` or `satsgate-proxy.yaml`.
+The image for a new version can appear a few minutes after the PyPI release; `satsgate update` leaves the tag as it is until the image exists. On a terminal, once a day, Satsgate prints one line when a new version is out; `SATSGATE_NO_UPDATE_CHECK=1` turns it off.
 
 ## Contributors' note
 

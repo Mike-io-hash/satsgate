@@ -37,20 +37,23 @@ In the rest of this file, `satsgate ...` stands for `uvx satsgate ...` (Option 1
 
 ## Update
 
-Update before you set up a seller if Satsgate was installed earlier. Running these again when you are up to date changes nothing.
+Update before you set up a seller if Satsgate was installed earlier. From `satsgate` 0.16.0 on:
 
-Option 1 (`uv`): `uvx` reuses the copy it cached the first time. Run `uvx satsgate@latest --version` once, then use `uvx satsgate ...` as before. The proxy and the MCP server are separate tools: `uvx satsgate-proxy@latest --help`, `uvx satsgate-mcp@latest --version`.
+```bash
+python -m satsgate update --check --json
+python -m satsgate update --json
+```
 
-Option 2 (`pip`): without `-U`, pip keeps the version that is installed.
+`--check` changes nothing; `status` is `update_available` or `up_to_date` (exit 0 for both). `update --json` updates the packages and the version in `docker-compose.satsgate.yml`, `fly.toml` or a Cloudflare `pyproject.toml` in this folder, with a backup in `.satsgate/backups/`, without a question. It never restarts or deploys anything, and never changes `.env`, `.satsgate/account.env` or `satsgate-proxy.yaml`. What a person must still do (restart or redeploy) is in `action_required`: ask the owner before you restart or redeploy anything that serves buyers. Use `--no-files` if the owner does not want those files changed. Errors carry `error.code` and the exact `error.fix` command. With uv: `uvx satsgate update --json`.
+
+Older than 0.16.0 (no `update` command). Option 1 (`uv`): run `uvx satsgate@latest --version` once, then use `uvx satsgate ...` as before. The proxy and the MCP server are separate tools: `uvx satsgate-proxy@latest --help`, `uvx satsgate-mcp@latest --version`. Option 2 (`pip`):
 
 ```bash
 pip install -U satsgate satsgate-sdk satsgate-proxy
 python -m satsgate --version
 ```
 
-Add `satsgate-mcp` if it is installed. With `uv pip`, run `uv pip install -U ...`. For `uv tool install` use `uv tool upgrade satsgate`; for pipx use `pipx upgrade satsgate`.
-
-Files that `init` wrote keep the version they came with: the proxy image tag in `docker-compose.satsgate.yml` and `fly.toml`, and the `satsgate==` line in a Cloudflare `pyproject.toml`. Ask the owner before you edit them or restart or redeploy anything that serves buyers. Do not touch `.env` or `.satsgate/account.env`. The steps are in the [CLI guide](https://github.com/Mike-io-hash/satsgate/blob/main/cli/README.md#update).
+Add `satsgate-mcp` if it is installed. With `uv pip`, run `uv pip install -U ...`. For `uv tool install` use `uv tool upgrade satsgate`; for pipx use `pipx upgrade satsgate`. The steps for the files are in the [CLI guide](https://github.com/Mike-io-hash/satsgate/blob/main/cli/README.md#update).
 
 ## Secrets
 

@@ -139,6 +139,10 @@ Paste the output as the value of `SATSGATE_PROXY_YAML`.
 
 Run `satsgate price /route=SATS` (with pip: `python -m satsgate price /route=SATS`) on your machine, paste the updated `satsgate-proxy.yaml` into `SATSGATE_PROXY_YAML`, and redeploy.
 
+### Updating the proxy
+
+When a new `satsgate-proxy` is out, change the tag of `ghcr.io/mike-io-hash/satsgate-proxy` where you set the image in step 2, and redeploy. Your three variables stay as they are. Cloud Run: `gcloud run services update my-proxy --image ghcr.io/mike-io-hash/satsgate-proxy:<version>`. These platforms have no local file, so `satsgate update` cannot change this for you; it updates the CLI on your machine.
+
 ### Notes per platform
 
 - **Render.** The free compute plan spins down after 15 minutes without traffic and takes about a minute to wake; Render says not to use it for production. Use a paid compute plan to charge buyers. Optional: set the HTTP health check path to `/healthz`.
