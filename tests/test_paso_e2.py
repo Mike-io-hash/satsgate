@@ -298,7 +298,7 @@ def test_gate_flags_are_checked(world):
 
 def test_human_mode_question_has_the_gate_and_asks_url_and_name(world):
     core, origin, work = world
-    answers = Scripted(["4\n", "y\n", "https://shop.example.com\n", "\n", "n\n"], tty=True)  # the last: USDC on Base
+    answers = Scripted(["4\n", "y\n", "https://shop.example.com\n", "\n", "\n", "n\n"], tty=True)  # site name, price editor, USDC on Base
     code, body, out, err = invoke(work, core.transport, upstream=origin, json_mode=False, stdin=answers, stdout_tty=True, mode=None)
     assert code == 0, (out, err)
     assert "4) On the hosted gate" in out + err

@@ -109,7 +109,9 @@ def balance_text(balance_msat: Any = None, balance_sats: Any = None) -> str:
     return "not available" if msat is None else format_sats(msat)
 
 
-def record_mode(root: Path, mode: str, kind: str, prices_file: str | None, *, target: str | None = None) -> None:
+def record_mode(
+    root: Path, mode: str, kind: str, prices_file: str | None, *, target: str | None = None, pending: bool = False
+) -> None:
     directory = root / ".satsgate"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / MODE_FILE
@@ -123,6 +125,8 @@ def record_mode(root: Path, mode: str, kind: str, prices_file: str | None, *, ta
     payload: dict[str, Any] = {"mode": mode, "kind": kind, "prices_file": prices_file}
     if target:
         payload["target"] = target
+    if pending:
+        payload["pending"] = True
     path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
 
 

@@ -222,7 +222,7 @@ def _human(work, core, origin, lines):
 
 def test_person_who_types_the_mode_number_at_the_address_is_asked_again(world):
     core, origin, work = world
-    code, _body, out, err = _human(work, core, origin, ["4\n", "4\n", "merchant@pay.example\n", "y\n", "https://shop.example.com\n", "\n", "n\n"])
+    code, _body, out, err = _human(work, core, origin, ["4\n", "4\n", "merchant@pay.example\n", "y\n", "https://shop.example.com\n", "\n", "\n", "n\n"])
     assert code == 0, (out, err)
     text = out + err
     assert text.count("Lightning Address (Enter if you don't have one): ") == 2

@@ -232,10 +232,10 @@ def test_gate_json_and_human_closing(gate_world) -> None:
         accept_terms=True,
         json_mode=False,
         stdout_tty=True,
-        stdin=Scripted(["\n", "n\n"], tty=True),
+        stdin=Scripted(["\n", "\n", "n\n"], tty=True),
     )
     assert code == 0, out + err
-    assert "Ready." not in _nonempty(out)
+    assert any(line.startswith("Ready. Site ") for line in _nonempty(out))
     assert out.count("Wrote:") == 1
     assert out.index("Share Satsgate:") < out.index("Site ")
     assert _nonempty(out)[-1].startswith("Deploy it with two things:") or _nonempty(out)[-1].startswith("Live:") or _nonempty(out)[-1].startswith("Not live yet")

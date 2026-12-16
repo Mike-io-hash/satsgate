@@ -223,7 +223,8 @@ class _Console:
             self.closing.append(("plain", text.rstrip("\n")))
             return
         if not self.human or not self.ui.rich:
-            stream.write(text.rstrip("\n") + "\n")
+            plain = "\n".join(self.ui._plain_bad(row) for row in text.rstrip("\n").split("\n"))
+            stream.write(plain + "\n")
             return
         plain = invocation.localize(text.rstrip("\n"))
         self._write(stream, self._decorate(plain))
@@ -459,12 +460,24 @@ class _NoUpstream(httpx.BaseTransport):
         raise httpx.ConnectError("no upstream in this run", request=request)
 
 
+class _NoLnurl(httpx.BaseTransport):
+    """An injected transport without `lnurl` is not a provider. The answer is not LNURL-pay, so init is not stopped."""
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"status": "ERROR", "reason": "no LNURL server in this run"})
+
+
 def _lnurl_transport(transport: Any) -> Any:
-    """The address's own LNURL-pay server. An injected transport without `lnurl` never reaches a real one."""
+    """The address's own LNURL-pay server.
+
+    An injected transport without `lnurl` answers `not_lnurl_pay` (not checked, not a stop).
+    Production (`transport` is None) talks to the provider. Tests that need "no answer" inject
+    `lnurl=httpx.MockTransport(...)` that raises `ConnectError`.
+    """
     if transport is None:
         return None
     lnurl = getattr(transport, "lnurl", None)
-    return lnurl if lnurl is not None else _NoUpstream()
+    return lnurl if lnurl is not None else _NoLnurl()
 
 
 def _upstream_transport(transport: Any) -> Any:
@@ -505,6 +518,100 @@ def _fail(run: _Run, *, code: str, step: str, message: str, exit_code: int, stat
     run.error = {"code": code, "step": step, "message": message}
     if exit_code == 4:
         run.status = "rate_limited"
+
+
+def _absolute_http_url(url: str) -> bool:
+    """True for an absolute http or https URL that has a host. No other rule."""
+    parts = urlsplit((url or "").strip())
+    return parts.scheme in {"http", "https"} and bool(parts.hostname)
+
+
+def _upstream_example(options: InitOptions) -> str:
+    return _MCP_UPSTREAM if options.kind == "mcp" else _API_UPSTREAM
+
+
+def _command_with_upstream(options: InitOptions, example: str, *, human: bool, redetect: bool) -> str:
+    """The same init command, with `example` in place of any --upstream, and --redetect when asked.
+
+    `_rerun` drops the default addresses and never adds --redetect, so both are appended here.
+    The value that failed is never copied in.
+    """
+    command = _rerun(
+        dataclasses.replace(options, upstream=None),
+        human=human,
+        usdc=options.usdc,
+        accept_terms=options.accept_terms,
+    )
+    command += f" --upstream {example}"
+    if redetect:
+        command += " --redetect"
+    return command
+
+
+_NO_ANSWER_DETAILS = frozenset(
+    {
+        "nothing answered",
+        "the connection was refused",
+        "it timed out",
+        "the time limit was reached",
+        "no client",
+    }
+)
+
+
+def _catalog_reason(detail: str | None) -> str:
+    """`nothing answered` when no HTTP answer came back. Otherwise the detection detail, as worded."""
+    text = (detail or "").strip()
+    if not text or text in _NO_ANSWER_DETAILS:
+        return "nothing answered"
+    if text.isidentifier() and text[:1].isupper():
+        return "nothing answered"
+    return text
+
+
+def _empty_catalog_message(kind: str, url: str, reason: str) -> str:
+    if kind == "mcp":
+        return (
+            f"No tools found at {url} ({reason}). Your saved prices were not changed. "
+            "Start your MCP server, or pass --upstream with its address, and run the same command again."
+        )
+    return (
+        f"No routes found at {url} ({reason}). Your saved prices were not changed. "
+        "Start your API, or pass --upstream with its address, and run the same command again."
+    )
+
+
+def _fail_redetect(run: _Run, options: InitOptions, *, kind: str, url: str, reason: str, human: bool) -> None:
+    """--redetect found nothing and a saved table exists. Nothing is written."""
+    message = _empty_catalog_message(kind, url, reason)
+    _fail(run, code="catalog_not_detected", step="validate", message=message, exit_code=1, status="redetect_failed")
+    run.config_state = "kept"
+    run.fix = _command_with_upstream(options, _upstream_example(options), human=human, redetect=True)
+
+
+def _same_address(left: str | None, right: str | None) -> bool:
+    if not left or not right:
+        return False
+    return normalize_address(left).lower() == normalize_address(right).lower()
+
+
+def _last_check_address(root: Path) -> str:
+    """The address in `.satsgate/last-check.json`, or "" when the file is missing, unreadable, or not one."""
+    path = root / ".satsgate" / _LAST_CHECK
+    if path.is_symlink() or not path.is_file():
+        return ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    raw = data.get("lightning_address")
+    return normalize_address(raw) if isinstance(raw, str) else ""
+
+
+def _address_is_saved(address: str, stored: str, last_check: str) -> bool:
+    return _same_address(address, stored) or _same_address(address, last_check)
 
 
 def _payload(run: _Run) -> dict[str, Any]:
@@ -686,7 +793,8 @@ def _flush_closing(console: _Console, run: _Run) -> None:
     for role, text in items:
         buckets.setdefault(role, []).append(text)
     rows: list[str] = []
-    if run.mode != "gate" and run.status != "terms_required":
+    gate_live = run.mode == "gate" and bool((run.gate or {}).get("live"))
+    if run.status != "terms_required" and (run.mode != "gate" or gate_live):
         rows.extend(ui.stage("Ready", tone="green"))
 
     def emit_lines(texts: list[str]) -> None:
@@ -725,6 +833,7 @@ def _flush_closing(console: _Console, run: _Run) -> None:
             else:
                 body.append(loc.removeprefix("  "))
         emit_card("Share Satsgate", body)
+    emit_lines(buckets.get("gate_ready") or [])
     emit_card("Manage Satsgate", buckets.get("manage") or [], tone="cyan")
     emit_lines(buckets.get("ready") or [])
     emit_lines(buckets.get("live") or [])
@@ -1734,14 +1843,126 @@ def _warn_once(run: _Run, code: str) -> None:
         run.warnings.append(code)
 
 
-def _lud21_at_address(run: _Run, console: _Console, options: InitOptions, address: str, transport: Any) -> str:
+def _wallet_words(result: dict[str, Any]) -> str:
+    answer = result.get("answer")
+    if isinstance(answer, str) and answer:
+        return f'the wallet answered "{answer}"'
+    return "the wallet answered 404"
+
+
+def _not_found_message(address: str, result: dict[str, Any], *, again: bool) -> str:
+    tail = (
+        "Check the spelling and type it again."
+        if again
+        else "Check the spelling and pass the right address with --lightning-address."
+    )
+    return f"{address} does not exist ({_wallet_words(result)}). {tail}"
+
+
+def _unreachable_message(address: str, *, again: bool) -> str:
+    domain = address.partition("@")[2]
+    if again:
+        return f"{domain} did not respond. Try again in a minute, or type another address."
+    return f"{domain} did not respond. Try again in a minute, or pass another address with --lightning-address."
+
+
+def _rate_message(result: dict[str, Any]) -> str:
+    answer = result.get("answer")
+    quote = f' ("{answer}")' if isinstance(answer, str) and answer else ""
+    exists = "Your address exists. " if result.get("exists") else ""
+    return f"Your wallet provider is limiting requests right now{quote}. {exists}Wait a few minutes and run the same command again."
+
+
+def _address_blocks(result: dict[str, Any], address: str, stored: str, last_check: str) -> bool:
+    """address_not_found always. unreachable and rate_limited only for a new or changed address."""
+    reason = result.get("reason")
+    if reason == "address_not_found":
+        return True
+    if reason in {"unreachable", "rate_limited"} and not _address_is_saved(address, stored, last_check):
+        return True
+    return False
+
+
+def _stop_address(run: _Run, options: InitOptions, result: dict[str, Any], address: str, *, human: bool) -> None:
+    """The three probe results that stop. No lud21 object and no lud21_checked event."""
+    reason = result.get("reason")
+    if reason == "address_not_found":
+        fix = _address_fix(options, human=human)
+        if options.replace_lightning_address and "--replace-lightning-address" not in fix:
+            fix += " --replace-lightning-address"
+        _fail(
+            run,
+            code="lightning_address_not_found",
+            step="validate",
+            message=_not_found_message(address, result, again=False),
+            exit_code=2,
+            status="usage",
+        )
+        run.fix = fix
+        return
+    if reason == "rate_limited":
+        _fail(
+            run,
+            code="provider_rate_limited",
+            step="validate",
+            message=_rate_message(result),
+            exit_code=1,
+            status="failed",
+        )
+        seconds = result.get("retry_after_seconds")
+        if isinstance(seconds, int) and not isinstance(seconds, bool):
+            run.error["retry_after_seconds"] = seconds
+        run.fix = _rerun(options, human=human, usdc=options.usdc, accept_terms=options.accept_terms)
+        return
+    _fail(
+        run,
+        code="lightning_address_unreachable",
+        step="validate",
+        message=_unreachable_message(address, again=False),
+        exit_code=1,
+        status="failed",
+    )
+    run.fix = _rerun(options, human=human, usdc=options.usdc, accept_terms=options.accept_terms)
+
+
+def _lud21_at_address(
+    run: _Run,
+    console: _Console,
+    options: InitOptions,
+    address: str,
+    transport: Any,
+    *,
+    stored: str = "",
+    last_check: str = "",
+) -> str | None:
     """The LUD-21 check when the address is typed, before any account or route. Returns the address to use.
 
     A person sees the answer at once and can type another address. An agent gets a `lud21_checked` event.
-    Not checked (offline, timeout): nothing is said here; the check after the test 402 still runs (not on the gate)."""
-    tries = 0
+    None: this run already stopped (the address does not exist, or a new address got no answer or a rate limit).
+    For the address already saved, a provider that does not answer is not a stop."""
+    attempts = 0
     while True:
+        attempts += 1
         result = lud21_flow.probe(address, transport=_lnurl_transport(transport))
+        if _address_blocks(result, address, stored, last_check):
+            reason = result.get("reason")
+            if console.human and reason == "rate_limited":
+                console.say("! " + _rate_message(result))
+            elif console.human and reason != "rate_limited" and attempts < _MAX_ADDRESS_RETRIES:
+                if reason == "address_not_found":
+                    console.say("\u2717 " + _not_found_message(address, result, again=True))
+                else:
+                    console.say("! " + _unreachable_message(address, again=True))
+                new = _ask_address(console, "Lightning Address: ", "")
+                if not new:
+                    _stop_address(run, options, result, address, human=True)
+                    return None
+                if not looks_like_lightning_address(new):
+                    return new
+                address = new
+                continue
+            _stop_address(run, options, result, address, human=console.human)
+            return None
         state = result["supported"]
         for code in ("lud21_not_supported", "lud21_not_checked"):
             if code in run.warnings:
@@ -1774,7 +1995,7 @@ def _lud21_at_address(run: _Run, console: _Console, options: InitOptions, addres
                 console.say(line)
         run.lud21_shown = detail
         run.lud21_offered = True
-        if tries >= _MAX_ADDRESS_RETRIES:
+        if attempts >= _MAX_ADDRESS_RETRIES:
             return address
         answer = console.ask("Try another Lightning Address? [y/N] ")
         if answer.strip().lower() not in {"y", "yes"}:
@@ -1784,7 +2005,6 @@ def _lud21_at_address(run: _Run, console: _Console, options: InitOptions, addres
             console.say("That is not a user@domain name. The current address stays.")
             return address
         address = new
-        tries += 1
 
 
 @dataclass
@@ -2076,8 +2296,9 @@ def _finish_kept_edited(
         compose = _place_file(run, root, root / "docker-compose.satsgate.yml", console, render_compose(yaml_path, root), step="write_compose")
         if compose is None:
             return
-    if not _attach_fly_proxy(run, options, root, None):
-        return
+    if not (options.target == "fly" and run.terms is not None and not run.terms.get("can_charge")):
+        if not _attach_fly_proxy(run, options, root, None):
+            return
     _fill_next_steps(run, options, None, existing)
     # A person gets the exact command in "Action needed" and in the last line; the core text names other ways.
     if run.terms and run.terms.get("next_step") and not console.human:
@@ -2811,6 +3032,13 @@ def _finish_success(run: _Run, console: _Console) -> None:
                 _out(console, "ready", step)
                 continue
             if run.mode == "gate" and (seen_live or _live_line(step)):
+                if not seen_live and not (run.gate or {}).get("live"):
+                    slug = (run.gate or {}).get("site") or ""
+                    _out(
+                        console,
+                        "gate_ready",
+                        f"Ready. Site {slug} saved. It goes live once your server checks receipts.",
+                    )
                 seen_live = True
                 if _show_manage(run) and not manage_done:
                     _emit_manage(console)
@@ -2912,25 +3140,32 @@ def _check_prices(run: _Run, options: InitOptions, kind: str) -> bool:
 
 
 def _build_table(
-    run: _Run, options: InitOptions, console: _Console, existing: _Existing, transport: Any
+    run: _Run,
+    options: InitOptions,
+    console: _Console,
+    existing: _Existing,
+    transport: Any,
+    *,
+    detect_from: str | None = None,
 ) -> price_table.Catalog | None:
-    """The table for a new config (defaults + detection) or a kept one, with the --price flags on top."""
+    """The table for a new config (defaults + detection) or a kept one, with the --price flags on top.
+
+    `detect_from` is read instead of `options.upstream` (the hosted gate passes the public URL and does not
+    store it on `options.upstream`, so a later fix does not gain `--upstream`).
+    """
     kind = options.kind or "api"
     config = options.yaml_out or "satsgate-proxy.yaml"
     kept = existing.state == "own" and existing.table is not None
+    proxy_words = (options.mode or "proxy") == "proxy"
     if kept and not options.redetect and _has_listed_rows(existing.table):
         table = existing.table
         run.table_kept = True
         console.step(f"Prices: keeping the table in {config}. To read your API again, run satsgate init --redetect.")
     else:
-        if kept:
-            console.step(
-                f"Prices: {config} lists no routes yet, so init reads your API again."
-                if not options.redetect
-                else f"Prices: --redetect replaces the listed rows of {config} with what your API publishes now."
-            )
+        if kept and proxy_words and not options.redetect:
+            console.step(f"Prices: {config} lists no routes yet, so init reads your API again.")
         table = price_table.new_catalog(kind)
-        upstream = options.upstream or (_MCP_UPSTREAM if kind == "mcp" else _API_UPSTREAM)
+        upstream = detect_from or options.upstream or (_MCP_UPSTREAM if kind == "mcp" else _API_UPSTREAM)
         if kind == "mcp":
             url = upstream.rstrip("/") + options.mcp_path
             console.step(
@@ -2947,7 +3182,19 @@ def _build_table(
             found, detail = price_table.detect_openapi(upstream, _upstream_transport(transport))
             what = "routes"
             if _switch_to_detected_mcp(run, options, console, existing, transport, detail):
-                return _build_table(run, options, console, existing, transport)
+                return _build_table(run, options, console, existing, transport, detect_from=detect_from)
+        if kept and existing.table is not None and options.redetect and not found:
+            where = url if kind == "mcp" else upstream
+            raw_detail = detail.get("detail")
+            _fail_redetect(
+                run,
+                options,
+                kind=kind,
+                url=where,
+                reason=_catalog_reason(raw_detail if isinstance(raw_detail, str) else None),
+                human=console.human,
+            )
+            return None
         price_table.add_detected(table, found, spec_path=detail.get("spec_path"))
         detail.pop("tried", None)
         table.detection = detail
@@ -2958,6 +3205,10 @@ def _build_table(
                 run.table_kept = True
                 console.step(f"Prices: still no {what} found, so {config} stays as it is.")
             else:
+                if proxy_words and options.redetect:
+                    console.step(
+                        f"Prices: --redetect replaces the listed rows of {config} with what your API publishes now."
+                    )
                 run.config_state = "redetected"
                 _carry_prices(table, existing.table)
         if found:
@@ -3057,7 +3308,13 @@ def _reject_mode_flags(run: _Run, options: InitOptions, console: _Console) -> bo
     return True
 
 
-def _take_recorded_mode(options: InitOptions, run: _Run, root: Path) -> None:
+_MODE_REQUIRED = (
+    "This folder has a hosted gate setup that is not finished, and --mode was not passed. "
+    "Pass --mode gate to finish it, or --mode proxy, protect or sdk to set up another mode here."
+)
+
+
+def _take_recorded_mode(options: InitOptions, run: _Run, root: Path, console: _Console) -> None:
     """A previous protect or sdk run recorded the mode. A proxy folder is recognized from its YAML."""
     if options.mode is not None:
         return
@@ -3067,6 +3324,18 @@ def _take_recorded_mode(options: InitOptions, run: _Run, root: Path) -> None:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = None
+        if isinstance(data, dict) and data.get("mode") == "gate" and data.get("pending") is True and not console.human:
+            _fail(run, code="mode_required", step="validate", message=_MODE_REQUIRED, exit_code=2, status="usage")
+            fix = _rerun(
+                dataclasses.replace(options, mode="gate"),
+                human=False,
+                usdc=options.usdc,
+                accept_terms=options.accept_terms,
+            )
+            if not options.public_url:
+                fix += " --public-url https://api.example.com"
+            run.fix = fix
+            return
         if isinstance(data, dict) and data.get("mode") in modes.MODES:
             options.mode = str(data["mode"])
             if options.kind is None and data.get("kind") in {"api", "mcp"}:
@@ -3378,7 +3647,37 @@ def _remember_mode(run: _Run, root: Path, mode: str, kind: str, prices_file: str
     path = root / ".satsgate" / modes.MODE_FILE
     existed = path.exists() and not path.is_symlink()
     modes.record_mode(root, mode, kind, prices_file, target=target)
-    _mark(run, root, path, "updated" if existed else "created", restricted=True)
+    # A pending gate record written earlier in this run is still "created": the final write clears pending.
+    prior = run.files.get(_rel(root, path))
+    state = "created" if prior == "created" else ("updated" if existed else "created")
+    _mark(run, root, path, state, restricted=True)
+
+
+def _remember_pending_gate(run: _Run, root: Path, options: InitOptions) -> None:
+    """A gate attempt records the mode as soon as the account file exists, before the site does.
+
+    A later command without --mode then stays on the gate. A mode another setup already recorded is left alone.
+    """
+    if options.mode != "gate":
+        return
+    account = _account_path(root)
+    if not account.is_file() or account.is_symlink():
+        return
+    mode_path = root / ".satsgate" / modes.MODE_FILE
+    if mode_path.is_symlink():
+        return
+    if mode_path.is_file():
+        try:
+            data = json.loads(mode_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict) and data.get("mode") in modes.MODES:
+            return
+    yaml_path = _yaml_path(root, options)
+    if yaml_path.exists() and not yaml_path.is_symlink():
+        return
+    modes.record_mode(root, "gate", "api", gate_flow.GATE_FILE, pending=True)
+    _mark(run, root, mode_path, "created", restricted=True)
 
 
 def _cloudflare_steps(steps: list[str]) -> list[str]:
@@ -3468,8 +3767,19 @@ def _finish_in_app(
         run.catalog = price_table.to_json(table)
         run.detection = dict(table.detection)
     else:
-        table = _build_table(run, options, console, existing, transport)
+        probe_existing = existing
+        if (
+            kept_prices
+            and options.redetect
+            and kept_table is not None
+            and isinstance(kept_raw, dict)
+            and kept_raw.get("kind", "api") == (options.kind or "api")
+        ):
+            probe_existing = _Existing(state="own", table=kept_table, kind=kept_table.kind)
+        table = _build_table(run, options, console, probe_existing, transport)
         if table is None:
+            if run.status == "redetect_failed":
+                _mark(run, root, _prices_path(root, options), "unchanged", restricted=True)
             return
         if kept_prices and (options.redetect or not _has_listed_rows(kept_table)) and kept_raw.get("kind", "api") == table.kind:
             _carry_prices(table, price_table.from_prices(kept_raw))
@@ -3932,6 +4242,18 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     if problem:
         _fail(run, code="bad_api_url", step="validate", message=problem + "." + _API_URL_FIX, exit_code=2, status="usage")
         return
+    if options.upstream is not None and not _absolute_http_url(options.upstream):
+        example = _upstream_example(options)
+        _fail(
+            run,
+            code="invalid_upstream_url",
+            step="validate",
+            message=f"--upstream must be an http or https URL, for example --upstream {example}. Nothing was changed.",
+            exit_code=2,
+            status="usage",
+        )
+        run.fix = _command_with_upstream(options, example, human=console.human, redetect=options.redetect)
+        return
     run.explicit_public = options.public_url
     if not _reject_fly_flags(run, options):
         return
@@ -3947,7 +4269,9 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.kind_locked = True
     if not _reject_mode_flags(run, options, console):
         return
-    _take_recorded_mode(options, run, root)
+    _take_recorded_mode(options, run, root, console)
+    if run.exit_code != 0:
+        return
     if options.mode:
         run.mode = options.mode
     if not _reject_mode_flags(run, options, console):
@@ -4089,10 +4413,15 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         app_mode = True
     kind = options.kind
     _ask_cloudflare_upstream(console, options, root)
+    sniffed_upstream: str | None = None
     if options.target != "fly" and (options.upstream is None or (kind is None and console.human)):
         seen_kind, seen_upstream = _sniff_upstream(options, transport, kind)
-        if seen_upstream is not None and options.upstream is None:
+        if seen_upstream is not None and options.upstream is None and options.mode != "gate":
             options.upstream = seen_upstream
+        elif seen_upstream is not None and options.mode == "gate":
+            # The gate does not sell from a local port. Kind sniff still ran; the URL is kept only if
+            # this run leaves the gate (the offer below can switch to protect or the proxy).
+            sniffed_upstream = seen_upstream
         if kind is None and seen_kind == "mcp" and console.human:
             # The approved question of 0.6.0, asked only when something answered like an MCP server.
             url = (options.upstream or _API_UPSTREAM).rstrip("/") + (options.mcp_path or "/mcp")
@@ -4149,7 +4478,9 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 fix=fly_deploy.FIX_UPSTREAM,
             )
             return
-    if options.upstream is None:
+    if options.mode != "gate" and options.upstream is None and sniffed_upstream:
+        options.upstream = sniffed_upstream
+    if options.upstream is None and options.mode != "gate":
         options.upstream = _MCP_UPSTREAM if kind == "mcp" else _API_UPSTREAM
     address = normalize_address(options.lightning_address)
     account_file = _account_path(root)
@@ -4194,7 +4525,28 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.error["fix"] = _address_fix(options, human=console.human)
         return
     # LUD-21 right after the address, before any account, key, route or site (all modes and MCP).
-    address = _lud21_at_address(run, console, options, address, transport)
+    address = _lud21_at_address(
+        run,
+        console,
+        options,
+        address,
+        transport,
+        stored=stored_address,
+        last_check=_last_check_address(root),
+    )
+    if address is None or run.exit_code != 0:
+        return
+    if not looks_like_lightning_address(address):
+        _fail(
+            run,
+            code="invalid_lightning_address",
+            step="validate",
+            message="Lightning Address is not a user@domain name (one @, no spaces). Example: --lightning-address you@wallet.example.",
+            exit_code=2,
+            status="usage",
+        )
+        run.error["fix"] = _address_fix(options, human=console.human)
+        return
     options.lightning_address = options.lightning_address and address
     run.payee = address
     framework = options.framework or "none"
@@ -4270,6 +4622,8 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             return
         run.account_key = created
         run.reused_account = False
+
+    _remember_pending_gate(run, root, options)
 
     replace_payee = bool(options.replace_lightning_address)
     client = _client(raw_url, run.account_key, sdk_transport)
@@ -4351,6 +4705,8 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         else:
             table = _build_table(run, options, console, existing, transport)
             if table is None:
+                if run.status == "redetect_failed":
+                    _mark(run, root, _yaml_path(root, options), "unchanged", restricted=True)
                 return
             mode = _decide_usdc(
                 run, root, console, client, options, request, table.usdc, automatic=existing.state != "own" or request is not None
@@ -4389,6 +4745,18 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             run.usdc_mode = None
             run.usdc_status = "off"
         yaml_path = _yaml_path(root, options)
+        fly_proxy = options.target == "fly" and (options.mode or run.mode) == "proxy"
+        if fly_proxy:
+            # Terms before any Fly file. A "no" writes no satsgate-proxy.yaml, fly.toml, or .dockerignore.
+            _terms_point(run, options, console, peeked, sdk_transport, raw_url, "before_check")
+            if run.terms is not None and not run.terms.get("can_charge"):
+                _fill_next_steps(run, options, table, existing)
+                if run.terms.get("next_step") and not console.human:
+                    run.next_steps.insert(0, str(run.terms["next_step"]))
+                run.status = "terms_required"
+                _fill_actions(run, options, human=console.human)
+                _finish_success(run, console)
+                return
         _backup_local_yaml_for_fly(run, console, root, yaml_path, existing, options, yaml_text)
         yaml_path = _write_yaml(run, root, yaml_path, yaml_text)
         try:
@@ -4404,7 +4772,8 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             )
             return
         target = _probe_target(options, settings, table)
-        _terms_point(run, options, console, peeked, sdk_transport, raw_url, "before_check")
+        if not fly_proxy:
+            _terms_point(run, options, console, peeked, sdk_transport, raw_url, "before_check")
         # Without accepted terms a new account cannot charge: the setup is saved, the 402 check is skipped.
         charge_ok = run.terms is None or bool(run.terms["can_charge"])
         if charge_ok:

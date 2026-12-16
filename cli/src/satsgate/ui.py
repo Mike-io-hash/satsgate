@@ -216,9 +216,13 @@ class Ui:
         return rows
 
     def line(self, text: str) -> list[str]:
-        """One printed message (it may hold several lines) as the rows to write. Plain output: the text, untouched."""
+        """One printed message (it may hold several lines) as the rows to write. Plain output: the text, untouched.
+
+        A line that starts with "✗ " uses the bad glyph (red when there is color). Plain output prints that glyph,
+        which is "x " when the stream is ASCII-only.
+        """
         if not self.color:
-            return text.split("\n")
+            return [self._plain_bad(row) for row in text.split("\n")]
         rows: list[str] = []
         for raw in text.split("\n"):
             lead = ""
@@ -226,6 +230,9 @@ class Ui:
                 lead, hang = self.paint("green", self.ok) + " ", "  "
             elif raw.startswith(WARN_PREFIXES):
                 lead, hang = self.paint("yellow", self.warn) + " ", "  "
+            elif raw.startswith("\u2717 "):
+                lead, hang = self.paint("red", self.bad) + " ", "  "
+                raw = raw[2:]
             elif raw.startswith("! "):
                 lead, hang = self.paint("yellow", "!") + " ", "  "
                 raw = raw[2:]
@@ -239,6 +246,11 @@ class Ui:
             for index, piece in enumerate(pieces):
                 rows.append((lead if index == 0 else " " * indent) + self.inline(piece))
         return rows
+
+    def _plain_bad(self, raw: str) -> str:
+        if raw.startswith("\u2717 "):
+            return self.bad + " " + raw[2:]
+        return raw
 
     def prompt(self, text: str) -> str:
         """The question as typed to stderr: the [y/N] hint is dim. Same words."""

@@ -599,6 +599,44 @@ def _site_limit(sites: list[dict]) -> GateError:
     )
 
 
+def _gate_target(path: str) -> str:
+    """A gate route as a table row. `/prefix/*` is `/prefix/**` (the reverse of gate_path)."""
+    if path.endswith("/*") and not path.endswith("/**"):
+        return path[:-2] + "/**"
+    return path
+
+
+def _catalog_from_routes(routes: list[dict]) -> price_table.Catalog:
+    """The table a re-read carries prices from: each route the site sells now, at its price."""
+    table = price_table.new_catalog("api")
+    for route in routes:
+        path = str(route.get("path") or "")
+        price = route.get("price_sats")
+        if not path or not isinstance(price, int):
+            continue
+        target = _gate_target(path)
+        row = table.find(target)
+        if row is None:
+            table.rows.insert(price_table._insert_at(table), price_table.Row(target, price, "kept"))
+        else:
+            row.price = price
+            row.source = "kept"
+    return table
+
+
+def _detect_from(options: Any, current: dict | None) -> str | None:
+    """Where the gate reads routes: --upstream when it was passed, otherwise the public URL. Never a local default."""
+    upstream = getattr(options, "upstream", None)
+    if isinstance(upstream, str) and upstream.strip():
+        return upstream.strip()
+    if current is not None and current.get("origin_url"):
+        return str(current["origin_url"]).rstrip("/")
+    public = getattr(options, "public_url", None)
+    if isinstance(public, str) and public.strip():
+        return public.strip().rstrip("/")
+    return None
+
+
 def _table_plan(run: Any, options: Any, console: Any, transport: Any, current: dict | None, recorded: dict | None = None) -> Plan | None:
     """New site or --redetect: read the API and build the table. Re-run: the routes the gate sells now, plus --price."""
     from satsgate import init as setup
@@ -624,18 +662,25 @@ def _table_plan(run: Any, options: Any, console: Any, transport: Any, current: d
             "To read your API again, run satsgate init --mode gate --redetect."
         )
         return plan
-    table = setup._build_table(run, options, console, setup._Existing(), transport)
+    existing = setup._Existing()
+    if options.redetect and current is not None and current.get("routes"):
+        existing = setup._Existing(state="own", table=_catalog_from_routes(list(current["routes"])), kind="api")
+    table = setup._build_table(
+        run, options, console, existing, transport, detect_from=_detect_from(options, current)
+    )
     if table is None:
         return None
     run.catalog = price_table.to_json(table)
     run.detection = dict(table.detection)
-    plan = plan_routes(table)
-    if not plan.routes and console.human:
-        # A person adds a route here instead of a stop with exit 2 (agents get no_routes with the fix).
-        console.say(NO_ROUTES_REVIEW)
+    if console.human:
+        # A person always reviews. Agents pass --price and never see the editor.
+        if run.found_routes:
+            console.say("Prices: the hosted gate sells only the routes listed here, each at its own price.")
+        else:
+            console.say(NO_ROUTES_REVIEW)
         price_table.review(table, console.ask, console.say, can_toggle_usdc=False)
         run.catalog = price_table.to_json(table)
-        plan = plan_routes(table)
+    plan = plan_routes(table)
     plan.free_found = [price_table.to_glob(t) for t in run.found_routes if price_table.to_glob(t) in plan.free]
     return plan
 
@@ -783,6 +828,8 @@ def _finish(
         options.site = slug
     plan = _table_plan(run, options, console, transport, site, recorded)
     if plan is None:
+        if getattr(run, "status", None) == "redetect_failed" and (root / GATE_FILE).is_file():
+            setup._mark(run, root, root / GATE_FILE, "unchanged", restricted=True)
         return
     check_limit(plan)
     # USDC on Base: the same question and flags as the other modes, after the routes and before the second terms ask.

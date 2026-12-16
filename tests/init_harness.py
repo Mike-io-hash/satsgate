@@ -66,7 +66,8 @@ class Bound:
         self.proxy = getattr(sdk, "async_transport", None)
         # Detection reads the merchant upstream through this. None: nothing listens there.
         self.upstream = upstream
-        # The Lightning Address's own LNURL-pay server (the LUD-21 check at the address). None: nothing answers.
+        # The Lightning Address's own LNURL-pay server (the LUD-21 check at the address).
+        # None: not LNURL-pay ("not checked"), not a stop. Inject a transport that raises ConnectError for "no answer".
         self.lnurl = lnurl
 
 
