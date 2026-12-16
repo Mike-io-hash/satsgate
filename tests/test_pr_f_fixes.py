@@ -307,6 +307,8 @@ def test_a3_gate_redetect_keeps_prices_and_a_failure_does_not_write(world) -> No
     assert code == 1 and failed["status"] == "redetect_failed" and failed["config"] == "kept"
     assert (work / "satsgate-gate.json").read_bytes() == gate_file
     assert _site_writes(core) == writes
+    assert "--redetect" in failed["fix"] and "--upstream" not in failed["fix"]
+    assert "127.0.0.1:3000" not in failed["fix"] and DEAD not in failed["fix"]
 
 
 def test_a4_gate_detects_from_the_public_url_not_localhost(world) -> None:
@@ -521,6 +523,65 @@ def test_a6_status_and_price_in_a_pending_gate_folder_do_not_raise(world) -> Non
     assert price_body["status"] == "not_set_up"
 
 
+def test_b3_pending_gate_does_not_lock_a_finished_proxy_or_protect(core: Core, work: Path) -> None:
+    code, body, _o, _e = invoke(work, core.transport, mode="gate", accept_terms=True, usdc="off")
+    assert code == 2 and body["error"]["code"] == "missing_public_url"
+    assert json.loads((work / ".satsgate" / "mode.json").read_text(encoding="utf-8"))["pending"] is True
+    code, body, _o, _e = invoke(
+        work, core.transport, upstream=_openapi(SPEC), mode="proxy", accept_terms=True, usdc="off", prices=[("/weather", 17)]
+    )
+    assert code == 0, body
+    assert (work / "satsgate-proxy.yaml").is_file()
+    code, body, _o, _e = invoke(work, core.transport, upstream=_openapi(SPEC), usdc="off")
+    assert code == 0, body
+    assert body["mode"] == "proxy"
+    shown = _price_json(work)
+    assert shown["mode"] == "proxy"
+    assert any(item["target"] == "/weather" and item["price_sats"] == 17 for item in shown["catalog"])
+
+    protect = work.parent / "protect-after-gate"
+    protect.mkdir()
+    code, body, _o, _e = invoke(protect, core.transport, mode="gate", accept_terms=True, usdc="off")
+    assert code == 2 and body["error"]["code"] == "missing_public_url"
+    code, body, _o, _e = invoke(
+        protect,
+        core.transport,
+        upstream=_openapi(SPEC),
+        mode="protect",
+        accept_terms=True,
+        usdc="off",
+        prices=[("/weather", 17)],
+    )
+    assert code == 0, body
+    recorded = json.loads((protect / ".satsgate" / "mode.json").read_text(encoding="utf-8"))
+    assert recorded["mode"] == "protect" and "pending" not in recorded
+    code, body, _o, _e = invoke(protect, core.transport, upstream=_openapi(SPEC), usdc="off")
+    assert code == 0 and body["mode"] == "protect"
+    shown = _price_json(protect)
+    assert shown["mode"] == "protect"
+    assert any(item["target"] == "/weather" and item["price_sats"] == 17 for item in shown["catalog"])
+
+
+def _price_json(folder: Path) -> dict:
+    lines: list[str] = []
+
+    class _Buf:
+        def write(self, text: str) -> int:
+            lines.append(text)
+            return len(text)
+
+        def flush(self) -> None:
+            return None
+
+        def isatty(self) -> bool:
+            return False
+
+    code = run_price(PriceOptions(changes=[], json_mode=True, cwd=folder), stdout=_Buf(), stderr=_Buf())
+    body = json.loads("".join(lines))
+    assert code == 0, body
+    return body
+
+
 # ---------------------------------------------------------------- A7
 
 
@@ -610,6 +671,49 @@ def test_a7_probe_classifies_provider_answers() -> None:
     assert cleaned["reason"] == "address_not_found"
     assert len(cleaned["answer"]) == 80
     assert "\x00" not in cleaned["answer"] and "\x07" not in cleaned["answer"]
+
+    image = "A" * 40_000
+
+    def wide(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/.well-known/"):
+            metadata = json.dumps([["text/plain", "zeus"], ["image/png;base64", image]])
+            return httpx.Response(
+                200,
+                json={
+                    "tag": "payRequest",
+                    "callback": "https://zeuspay.com/cb",
+                    "minSendable": 1000,
+                    "maxSendable": 10**9,
+                    "metadata": metadata,
+                },
+            )
+        if request.url.path.startswith("/cb"):
+            return httpx.Response(200, json={"pr": "lnbc1wide", "routes": [], "verify": "https://zeuspay.com/v"})
+        return httpx.Response(200, json={"status": "OK", "settled": False, "pr": "lnbc1wide"})
+
+    wide_result = lud21.probe("zeus@zeuspay.com", transport=transport(wide))
+    assert wide_result == {"supported": True, "reason": None}
+
+    def described(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/.well-known/"):
+            blurb = "this invoice does not exist if you pay too many times " + ("x" * 3000)
+            return httpx.Response(
+                200,
+                json={
+                    "tag": "payRequest",
+                    "callback": "https://wallet.example/cb",
+                    "minSendable": 1000,
+                    "maxSendable": 10**9,
+                    "metadata": json.dumps([["text/plain", blurb]]),
+                },
+            )
+        if request.url.path.startswith("/cb"):
+            return httpx.Response(200, json={"pr": "lnbc1desc", "routes": [], "verify": "https://wallet.example/v"})
+        return httpx.Response(200, json={"status": "OK", "settled": False, "pr": "lnbc1desc"})
+
+    described_result = lud21.probe("long@wallet.example", transport=transport(described))
+    assert described_result["supported"] is True
+    assert described_result["reason"] not in {"address_not_found", "rate_limited"}
 
 
 def _missing(address: str = "ghost@wallet.example") -> httpx.MockTransport:
@@ -913,6 +1017,91 @@ def test_a7_fix_is_localized(core: Core, work: Path) -> None:
 # ---------------------------------------------------------------- A8
 
 
+def test_m1_an_address_without_lud21_is_offered_three_times(core: Core, work: Path) -> None:
+    def no_verify(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/.well-known/"):
+            return httpx.Response(
+                200,
+                json={
+                    "tag": "payRequest",
+                    "callback": f"https://{request.url.host}/cb",
+                    "minSendable": 1000,
+                    "maxSendable": 10**9,
+                    "metadata": "[]",
+                },
+            )
+        return httpx.Response(200, json={"pr": "lnbc1plain", "routes": []})
+
+    code, _body, out, err = invoke(
+        work,
+        core.transport,
+        lnurl=httpx.MockTransport(no_verify),
+        usdc="off",
+        kind="api",
+        mode="proxy",
+        framework="none",
+        json_mode=False,
+        lightning_address=None,
+        stdin=Scripted(
+            [
+                "one@wallet.example\n",
+                "y\n",
+                "two@wallet.example\n",
+                "y\n",
+                "three@wallet.example\n",
+                "y\n",
+                "four@wallet.example\n",
+                "\n",
+            ],
+            tty=True,
+        ),
+    )
+    text = out + err
+    assert code == 0, text
+    assert text.count("Try another Lightning Address?") == 3
+
+
+def test_m2_successful_redetect_says_replaces_before_reading_and_failure_does_not(core: Core, work: Path) -> None:
+    _setup(core, work, prices=[("/weather", 15)])
+    code, _body, out, err = invoke(
+        work,
+        core.transport,
+        upstream=_openapi(SPEC_MORE),
+        origin_url=EXAMPLE_API,
+        redetect=True,
+        usdc="off",
+        kind="api",
+        mode="proxy",
+        framework="none",
+        json_mode=False,
+        stdin=Scripted(["\n", "\n"], tty=True),
+    )
+    text = out + err
+    assert code == 0, text
+    assert text.index("Prices: --redetect replaces the listed rows") < text.index("Routes: reading the route list")
+    failed = work.parent / "failed-order"
+    failed.mkdir()
+    _setup(core, failed, prices=[("/weather", 15)])
+    code, _body, out, err = invoke(
+        failed,
+        core.transport,
+        upstream=_refused(),
+        origin_url=DEAD,
+        redetect=True,
+        usdc="off",
+        kind="api",
+        mode="proxy",
+        framework="none",
+        json_mode=False,
+        lightning_address=None,
+        stdin=Scripted(["\n"] * 4, tty=True),
+    )
+    text = out + err
+    assert code == 1, text
+    assert "replaces the listed rows" not in text
+    assert NOT_FOUND_LINE in text
+
+
 def test_a8_fly_files_wait_for_the_terms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from satsgate import fly as fly_deploy
 
@@ -938,6 +1127,14 @@ def test_a8_fly_files_wait_for_the_terms(tmp_path: Path, monkeypatch: pytest.Mon
         assert not (folder / "satsgate-proxy.yaml").exists()
         assert not (folder / ".dockerignore").exists()
         assert "fly.toml" not in body["files"] and "satsgate-proxy.yaml" not in body["files"]
+        assert [item["reason"] for item in body["action_required"]] == [
+            "terms_not_accepted",
+            "catalog_not_detected",
+            "origin_unprotected",
+        ]
+        steps = "\n".join(body["next_steps"])
+        assert "satsgate-proxy.yaml" not in steps and "fly.toml" not in steps and "Start the proxy" not in steps
+        assert steps.strip()
 
         local = tmp_path / "local"
         local.mkdir()
@@ -1001,6 +1198,8 @@ def test_a8_fly_files_wait_for_the_terms(tmp_path: Path, monkeypatch: pytest.Mon
         assert code == 0, out + err
         assert not (person / "fly.toml").exists()
         assert not (person / "satsgate-proxy.yaml").exists()
+        closing = out + err
+        assert "satsgate-proxy.yaml" not in closing and "fly.toml" not in closing and "Start the proxy" not in closing
     finally:
         core.close()
 

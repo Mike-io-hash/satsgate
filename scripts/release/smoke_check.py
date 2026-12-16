@@ -60,8 +60,8 @@ def check_pip(python: str) -> None:
 def init_probe(python: str, work: Path) -> None:
     """``satsgate init`` must fail before it writes a key.
 
-    The address is checked first. example.com answers 404 for that name, so init stops with
-    ``lightning_address_not_found`` (exit 2) and never calls the closed API port.
+    The address is checked first. ``wallet.invalid`` does not resolve (RFC 6761), so init stops with
+    ``lightning_address_unreachable`` (exit 1) and never calls the closed API port or a third-party server.
     """
     env = os.environ.copy()
     env.pop("SATSGATE_API_URL", None)
@@ -75,20 +75,20 @@ def init_probe(python: str, work: Path) -> None:
             "--api-url",
             "http://127.0.0.1:9",
             "--lightning-address",
-            "test@example.com",
+            "test@wallet.invalid",
         ],
         cwd=work,
         env=env,
     )
-    if proc.returncode != 2:
-        raise SmokeError(f"init exited {proc.returncode}, expected 2")
+    if proc.returncode != 1:
+        raise SmokeError(f"init exited {proc.returncode}, expected 1")
     try:
         body = json.loads(proc.stdout)
     except json.JSONDecodeError as exc:
         raise SmokeError("init did not print JSON") from exc
     error = body.get("error") or {}
-    if body.get("ok") is not False or error.get("code") != "lightning_address_not_found":
-        raise SmokeError("init did not refuse the missing Lightning Address")
+    if body.get("ok") is not False or error.get("code") != "lightning_address_unreachable":
+        raise SmokeError("init did not stop when the address provider did not answer")
     if (work / ".satsgate" / "account.env").exists():
         raise SmokeError("init wrote a key file")
 

@@ -100,7 +100,9 @@ def probe(address: str, *, transport: Any = None, timeout: float = TIMEOUT) -> d
             first = http.get(f"https://{domain}/.well-known/lnurlp/{quote(user, safe='')}")
             if first.status_code == 404:
                 return {"supported": None, "reason": "address_not_found"}
-            classified, offer = _classify_first(first, _read_limited(first))
+            # The payRequest is parsed from the whole body. The 2,000-byte cut is only for
+            # non-JSON text compared with the not-found and rate-limit regexes.
+            classified, offer = _classify_first(first)
             if classified is not None:
                 return classified
             if not isinstance(offer, dict):
@@ -137,9 +139,13 @@ def probe(address: str, *, transport: Any = None, timeout: float = TIMEOUT) -> d
         return {"supported": None, "reason": "unreachable"}
 
 
-def _classify_first(response: httpx.Response, raw: bytes) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """(result, None) when this answer is not a payRequest. (None, offer) when it is."""
-    text = _body_text(raw)
+def _classify_first(response: httpx.Response) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """(result, None) when this answer is not a payRequest. (None, offer) when it is.
+
+    A JSON body is parsed whole. The not-found and rate-limit regexes run on its ``reason`` only when
+    ``status`` is ``ERROR``. They never run on a payRequest. Non-JSON text is cut to 2,000 bytes first.
+    """
+    text = _body_text(response.content)
     stripped = text.lstrip()
     html = stripped.startswith("<")
     offer: Any = None
@@ -150,27 +156,34 @@ def _classify_first(response: httpx.Response, raw: bytes) -> tuple[dict[str, Any
             parsed = True
         except ValueError:
             parsed = False
-    reason = ""
-    if isinstance(offer, dict) and offer.get("status") == "ERROR" and isinstance(offer.get("reason"), str):
-        reason = offer["reason"]
-    rate_source = reason or ("" if html or parsed else text)
-    if response.status_code == 429 or (rate_source and _RATE.search(rate_source)):
-        words = reason or (None if html or parsed else text)
-        return _rate_limited(response, words, exists=False), None
-    if isinstance(offer, dict) and offer.get("status") == "ERROR" and reason and _NOT_FOUND.search(reason):
-        return _not_found_answer(reason), None
-    if not parsed and not html and text and _NOT_FOUND.search(text):
-        return _not_found_answer(text), None
+    if parsed:
+        if not isinstance(offer, dict):
+            return {"supported": None, "reason": "not_lnurl_pay"}, None
+        if offer.get("status") == "ERROR":
+            reason = offer.get("reason") if isinstance(offer.get("reason"), str) else ""
+            if response.status_code == 429 or (reason and _RATE.search(reason)):
+                return _rate_limited(response, reason or None, exists=False), None
+            if reason and _NOT_FOUND.search(reason):
+                return _not_found_answer(reason), None
+            if response.status_code >= 500:
+                return {"supported": None, "reason": "unreachable"}, None
+            return {"supported": None, "reason": "not_lnurl_pay"}, None
+        if response.status_code == 429:
+            return _rate_limited(response, None, exists=False), None
+        if response.status_code >= 500:
+            return {"supported": None, "reason": "unreachable"}, None
+        if response.status_code >= 400:
+            return {"supported": None, "reason": "not_lnurl_pay"}, None
+        if offer.get("tag") == "payRequest":
+            return None, offer
+        return {"supported": None, "reason": "not_lnurl_pay"}, None
+    snippet = "" if html else text[:_ANSWER_LIMIT]
+    if response.status_code == 429 or (snippet and _RATE.search(snippet)):
+        return _rate_limited(response, snippet or None, exists=False), None
+    if snippet and _NOT_FOUND.search(snippet):
+        return _not_found_answer(snippet), None
     if response.status_code >= 500:
         return {"supported": None, "reason": "unreachable"}, None
-    if response.status_code >= 400:
-        return {"supported": None, "reason": "not_lnurl_pay"}, None
-    if not parsed:
-        return {"supported": None, "reason": "not_lnurl_pay"}, None
-    if isinstance(offer, dict) and offer.get("status") == "ERROR":
-        return {"supported": None, "reason": "not_lnurl_pay"}, None
-    if isinstance(offer, dict) and offer.get("tag") == "payRequest":
-        return None, offer
     return {"supported": None, "reason": "not_lnurl_pay"}, None
 
 

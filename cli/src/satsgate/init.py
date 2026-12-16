@@ -581,12 +581,29 @@ def _empty_catalog_message(kind: str, url: str, reason: str) -> str:
     )
 
 
+def _redetect_fix(options: InitOptions, *, human: bool) -> str:
+    """The same command again with --redetect.
+
+    The hosted gate reads the public URL, so its fix never adds --upstream (a 127.0.0.1 example would
+    send the agent round the same failure). Other modes replace a bad or dead --upstream with the example.
+    """
+    if options.mode == "gate":
+        command = _rerun(
+            dataclasses.replace(options, upstream=None),
+            human=human,
+            usdc=options.usdc,
+            accept_terms=options.accept_terms,
+        )
+        return command + " --redetect"
+    return _command_with_upstream(options, _upstream_example(options), human=human, redetect=True)
+
+
 def _fail_redetect(run: _Run, options: InitOptions, *, kind: str, url: str, reason: str, human: bool) -> None:
     """--redetect found nothing and a saved table exists. Nothing is written."""
     message = _empty_catalog_message(kind, url, reason)
     _fail(run, code="catalog_not_detected", step="validate", message=message, exit_code=1, status="redetect_failed")
     run.config_state = "kept"
-    run.fix = _command_with_upstream(options, _upstream_example(options), human=human, redetect=True)
+    run.fix = _redetect_fix(options, human=human)
 
 
 def _same_address(left: str | None, right: str | None) -> bool:
@@ -1940,15 +1957,16 @@ def _lud21_at_address(
     A person sees the answer at once and can type another address. An agent gets a `lud21_checked` event.
     None: this run already stopped (the address does not exist, or a new address got no answer or a rate limit).
     For the address already saved, a provider that does not answer is not a stop."""
-    attempts = 0
+    failed = 0
+    offers = 0
     while True:
-        attempts += 1
         result = lud21_flow.probe(address, transport=_lnurl_transport(transport))
         if _address_blocks(result, address, stored, last_check):
+            failed += 1
             reason = result.get("reason")
             if console.human and reason == "rate_limited":
                 console.say("! " + _rate_message(result))
-            elif console.human and reason != "rate_limited" and attempts < _MAX_ADDRESS_RETRIES:
+            elif console.human and reason != "rate_limited" and failed < _MAX_ADDRESS_RETRIES:
                 if reason == "address_not_found":
                     console.say("\u2717 " + _not_found_message(address, result, again=True))
                 else:
@@ -1995,7 +2013,8 @@ def _lud21_at_address(
                 console.say(line)
         run.lud21_shown = detail
         run.lud21_offered = True
-        if attempts >= _MAX_ADDRESS_RETRIES:
+        # Three offers, as in 0.16.0. This counter is not the not-found retry count.
+        if offers >= _MAX_ADDRESS_RETRIES:
             return address
         answer = console.ask("Try another Lightning Address? [y/N] ")
         if answer.strip().lower() not in {"y", "yes"}:
@@ -2004,6 +2023,7 @@ def _lud21_at_address(
         if not looks_like_lightning_address(new):
             console.say("That is not a user@domain name. The current address stays.")
             return address
+        offers += 1
         address = new
 
 
@@ -3166,19 +3186,26 @@ def _build_table(
             console.step(f"Prices: {config} lists no routes yet, so init reads your API again.")
         table = price_table.new_catalog(kind)
         upstream = detect_from or options.upstream or (_MCP_UPSTREAM if kind == "mcp" else _API_UPSTREAM)
+        # A saved proxy table being re-read: say "replaces" before "reading", and only when the read finds
+        # something. A failure prints nothing extra; the error card already says the prices were kept.
+        redetect_saved = kept and proxy_words and options.redetect
         if kind == "mcp":
             url = upstream.rstrip("/") + options.mcp_path
-            console.step(
+            reading = (
                 f"Tools: reading tools/list from {url}, so you review prices instead of typing them. "
                 "Your MCP server must be running for this (or pass --upstream URL)."
             )
+            if not redetect_saved:
+                console.step(reading)
             found, detail = price_table.detect_tools(url, _upstream_transport(transport))
             what = "tools"
         else:
-            console.step(
+            reading = (
                 f"Routes: reading the route list your API publishes at {upstream}, so you review prices instead of typing them. "
                 "Your API must be running for this (or pass --upstream URL)."
             )
+            if not redetect_saved:
+                console.step(reading)
             found, detail = price_table.detect_openapi(upstream, _upstream_transport(transport))
             what = "routes"
             if _switch_to_detected_mcp(run, options, console, existing, transport, detail):
@@ -3195,6 +3222,9 @@ def _build_table(
                 human=console.human,
             )
             return None
+        if redetect_saved:
+            console.step(f"Prices: --redetect replaces the listed rows of {config} with what your API publishes now.")
+            console.step(reading)
         price_table.add_detected(table, found, spec_path=detail.get("spec_path"))
         detail.pop("tried", None)
         table.detection = detail
@@ -3205,10 +3235,6 @@ def _build_table(
                 run.table_kept = True
                 console.step(f"Prices: still no {what} found, so {config} stays as it is.")
             else:
-                if proxy_words and options.redetect:
-                    console.step(
-                        f"Prices: --redetect replaces the listed rows of {config} with what your API publishes now."
-                    )
                 run.config_state = "redetected"
                 _carry_prices(table, existing.table)
         if found:
@@ -3324,6 +3350,12 @@ def _take_recorded_mode(options: InitOptions, run: _Run, root: Path, console: _C
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = None
+        yaml_path = _yaml_path(root, options)
+        proxy_yaml = yaml_path.exists() and not yaml_path.is_symlink()
+        # A pending gate record never wins over a proxy config that is already here.
+        if isinstance(data, dict) and data.get("mode") == "gate" and data.get("pending") is True and proxy_yaml:
+            options.mode = "proxy"
+            return
         if isinstance(data, dict) and data.get("mode") == "gate" and data.get("pending") is True and not console.human:
             _fail(run, code="mode_required", step="validate", message=_MODE_REQUIRED, exit_code=2, status="usage")
             fix = _rerun(
@@ -4750,9 +4782,10 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             # Terms before any Fly file. A "no" writes no satsgate-proxy.yaml, fly.toml, or .dockerignore.
             _terms_point(run, options, console, peeked, sdk_transport, raw_url, "before_check")
             if run.terms is not None and not run.terms.get("can_charge"):
-                _fill_next_steps(run, options, table, existing)
-                if run.terms.get("next_step") and not console.human:
-                    run.next_steps.insert(0, str(run.terms["next_step"]))
+                # No proxy file was written, so the closing must not name one or tell anyone to start it.
+                # on_fly is set only so action_required still lists origin_unprotected, as in 0.16.0.
+                run.on_fly = True
+                run.next_steps = [str(run.terms["next_step"])] if (run.terms.get("next_step") and not console.human) else []
                 run.status = "terms_required"
                 _fill_actions(run, options, human=console.human)
                 _finish_success(run, console)

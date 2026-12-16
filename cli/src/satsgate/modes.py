@@ -136,6 +136,11 @@ def read_mode(root: Path, config: str = "satsgate-proxy.yaml") -> dict[str, Any]
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict) and data.get("mode") in MODES:
+            # A pending gate note does not describe a folder that already has a proxy config.
+            config_path = root / config
+            pending_gate = data.get("mode") == "gate" and data.get("pending") is True
+            if pending_gate and config_path.exists() and not config_path.is_symlink():
+                return {"mode": "proxy", "kind": "api", "prices_file": None}
             return {"mode": data["mode"], "kind": data.get("kind") or "api", "prices_file": data.get("prices_file")}
     except (OSError, ValueError):
         pass
