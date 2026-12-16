@@ -58,7 +58,11 @@ def check_pip(python: str) -> None:
 
 
 def init_probe(python: str, work: Path) -> None:
-    """``satsgate init`` against a closed port must fail before it writes a key."""
+    """``satsgate init`` must fail before it writes a key.
+
+    The address is checked first. ``wallet.invalid`` does not resolve (RFC 6761), so init stops with
+    ``lightning_address_unreachable`` (exit 1) and never calls the closed API port or a third-party server.
+    """
     env = os.environ.copy()
     env.pop("SATSGATE_API_URL", None)
     proc = _run(
@@ -71,7 +75,7 @@ def init_probe(python: str, work: Path) -> None:
             "--api-url",
             "http://127.0.0.1:9",
             "--lightning-address",
-            "test@example.com",
+            "test@wallet.invalid",
         ],
         cwd=work,
         env=env,
@@ -83,8 +87,8 @@ def init_probe(python: str, work: Path) -> None:
     except json.JSONDecodeError as exc:
         raise SmokeError("init did not print JSON") from exc
     error = body.get("error") or {}
-    if body.get("ok") is not False or error.get("code") != "network":
-        raise SmokeError("init was not a network error")
+    if body.get("ok") is not False or error.get("code") != "lightning_address_unreachable":
+        raise SmokeError("init did not stop when the address provider did not answer")
     if (work / ".satsgate" / "account.env").exists():
         raise SmokeError("init wrote a key file")
 

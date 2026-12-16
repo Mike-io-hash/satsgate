@@ -456,7 +456,7 @@ def test_fly_cloudflare_and_gate_closing_lines(tmp_path: Path, monkeypatch: pyte
             prices=[("/weather", 15)],
             usdc="off",
             upstream=origin,
-            stdin=Scripted(["n\n"], tty=True),
+            stdin=Scripted(["\n"], tty=True),
         )
         assert code == 0, out + err
         assert detail in out

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-16
+
+`satsgate` 0.16.1 (CLI). Pins unchanged: `satsgate-sdk>=0.11.2,<0.12`, `satsgate-proxy>=0.21.1,<0.22`, extra `mcp`: `satsgate-mcp>=0.15.1,<0.16`. No new dependency. `satsgate-sdk`, `satsgate-proxy` and `satsgate-mcp` are unchanged: no new image.
+
+### Fixed
+- `init --redetect` never erases your saved prices. When it finds no routes or tools (the API or MCP server does not answer, the URL is wrong, or the list is empty), it changes nothing and says so; `--json` returns `status: "redetect_failed"`, `error.code` `catalog_not_detected`, exit 1, and a `fix`. A bad `--upstream` (not an http or https URL) stops before anything is written (`invalid_upstream_url`, exit 2), so `satsgate-proxy.yaml` is never left invalid.
+- Hosted gate: `init --mode gate --redetect` keeps the price of every route that is still published. The first install reads the routes from your public URL (or `--upstream` when you pass it), not from `http://127.0.0.1:3000`. A person always gets the price editor and a Ready line.
+- Hosted gate: the first `init --mode gate` attempt records the mode, so a later command without `--mode` never falls back to the proxy. An agent in an unfinished gate folder gets `mode_required` (exit 2) with the full command.
+- `init --target fly` writes `fly.toml` and the Fly `satsgate-proxy.yaml` only after the terms are accepted.
+
+### Changed
+- A new or changed Lightning Address is checked with its provider before anything is saved. An address that does not exist is refused (`lightning_address_not_found`, exit 2); a provider that does not answer (`lightning_address_unreachable`) or is limiting requests (`provider_rate_limited`, with `retry_after_seconds` when it says) stops with exit 1 and nothing changed. A person can type another address. The address already saved on the account is not blocked when its provider is down.
+
 ## [0.16.0] - 2026-12-13
 
 `satsgate` 0.16.0 (CLI). Pins unchanged: `satsgate-sdk>=0.11.2,<0.12`, `satsgate-proxy>=0.21.1,<0.22`, extra `mcp`: `satsgate-mcp>=0.15.1,<0.16`. No new dependency. `satsgate-sdk`, `satsgate-proxy` and `satsgate-mcp` are unchanged: no new image.

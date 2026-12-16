@@ -109,7 +109,9 @@ def balance_text(balance_msat: Any = None, balance_sats: Any = None) -> str:
     return "not available" if msat is None else format_sats(msat)
 
 
-def record_mode(root: Path, mode: str, kind: str, prices_file: str | None, *, target: str | None = None) -> None:
+def record_mode(
+    root: Path, mode: str, kind: str, prices_file: str | None, *, target: str | None = None, pending: bool = False
+) -> None:
     directory = root / ".satsgate"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / MODE_FILE
@@ -123,6 +125,8 @@ def record_mode(root: Path, mode: str, kind: str, prices_file: str | None, *, ta
     payload: dict[str, Any] = {"mode": mode, "kind": kind, "prices_file": prices_file}
     if target:
         payload["target"] = target
+    if pending:
+        payload["pending"] = True
     path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
 
 
@@ -132,6 +136,11 @@ def read_mode(root: Path, config: str = "satsgate-proxy.yaml") -> dict[str, Any]
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict) and data.get("mode") in MODES:
+            # A pending gate note does not describe a folder that already has a proxy config.
+            config_path = root / config
+            pending_gate = data.get("mode") == "gate" and data.get("pending") is True
+            if pending_gate and config_path.exists() and not config_path.is_symlink():
+                return {"mode": "proxy", "kind": "api", "prices_file": None}
             return {"mode": data["mode"], "kind": data.get("kind") or "api", "prices_file": data.get("prices_file")}
     except (OSError, ValueError):
         pass

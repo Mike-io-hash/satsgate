@@ -87,7 +87,7 @@ def test_probe_uses_the_smallest_whole_sat_amount_and_never_stops() -> None:
     def odd(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=b"<html>")
 
-    assert lud21.probe(GOOD, transport=httpx.MockTransport(odd)) == {"supported": None, "reason": "unreachable"}
+    assert lud21.probe(GOOD, transport=httpx.MockTransport(odd)) == {"supported": None, "reason": "not_lnurl_pay"}
 
 
 # ---- a person: the answer right after typing, another address before any account
