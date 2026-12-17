@@ -453,7 +453,11 @@ def test_account_cap_still_applies_and_sends_retry_after(tmp_path):
         api_key = _buy_client(http)
         assert _challenge(http, api_key, resource="api/1", buyer_ip="203.0.113.1").status_code == 200
         assert _challenge(http, api_key, resource="api/2", buyer_ip="203.0.113.1").status_code == 200
-        blocked = _challenge(http, api_key, resource="api/3", buyer_ip="198.51.100.8")
+        still_open = _challenge(http, api_key, resource="api/3", buyer_ip="198.51.100.8")
+        assert still_open.status_code == 200, still_open.text
+        assert _challenge(http, api_key, resource="api/bare-1").status_code == 200
+        assert _challenge(http, api_key, resource="api/bare-2").status_code == 200
+        blocked = _challenge(http, api_key, resource="api/bare-3")
         assert blocked.status_code == 429
         assert blocked.json()["error"] == "too_many_open_challenges"
         assert blocked.headers["retry-after"] == str(blocked.json()["retry_after_seconds"])
@@ -739,7 +743,7 @@ def test_migration_adds_the_hash_column_and_leaves_old_rows_unlimited(tmp_path):
         conn.execute("UPDATE clients SET balance_msat = credits * 2000")
         conn.commit()
     with TestClient(module.app) as http:
-        assert http.get("/health").json()["version"] == "0.21.2"
+        assert http.get("/health").json()["version"] == "0.21.3"
         balance = http.get("/v1/balance", headers={"X-Api-Key": legacy_key})
         assert balance.status_code == 200
         assert balance.json()["balance_msat"] == 14_000
@@ -851,7 +855,7 @@ def test_sdk_sends_the_buyer_header(tmp_path):
         sys.path.insert(0, str(sdk_root))
     from satsgate_sdk import SatsgateClient, __version__
 
-    assert __version__ == "0.11.2"
+    assert __version__ == "0.11.3"
     with TestClient(module.app) as http:
         account = _buy_client(http)
         sg = SatsgateClient(base_url="http://testserver", api_key=account)

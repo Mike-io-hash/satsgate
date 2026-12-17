@@ -187,6 +187,7 @@ def _reject(fields: dict, *, now: int, reason: str | None = None) -> None:
         nonce=fields["nonce"],
         state="rejected",
         now=now,
+        expect=("pending",),
     )
     raise x402.X402Error("x402_rejected", reason=reason)
 
@@ -219,10 +220,77 @@ def _replay_if_granted(row) -> None:
         raise x402.X402Error("x402_replay", status=409)
 
 
+def _same_topup(row, offer: dict, fields: dict, sig: str) -> bool:
+    if row is None or row["state"] != "settled" or int(row["credit_charged"] or 0) != 0 or not row["tx_hash"]:
+        return False
+    if row["offer_id"] != offer["id"] or str(row["value_atomic"]) != fields["value"] or row["pay_to"] != fields["pay_to"]:
+        return False
+    stored = row["signature_sha256"]
+    return stored is None or stored == sig
+
+
+def _finish_grant(*, client_id: int, plan: Plan, offer: dict, fields: dict, tx: str, now: int) -> dict:
+    try:
+        granted = db_x402.grant_topup_credits(
+            config.DB_PATH,
+            network=fields["network"],
+            asset=fields["asset"],
+            payer=fields["payer"],
+            nonce=fields["nonce"],
+            tx_hash=tx,
+            client_id=client_id,
+            offer_id=offer["id"],
+            plan_id=plan.id,
+            credits=int(offer["grant_credits"]),
+            sats=int(offer["amount_sats"] or plan.price_sats),
+            amount_usd_atomic=int(offer["amount_usd_atomic"]),
+            pay_to=fields["pay_to"],
+            expires_at=int(offer["expires_at"]),
+            now=now,
+        )
+    except x402.X402Error:
+        raise
+    except Exception:
+        log.error(
+            "x402 topup grant pending client_id=%s network=%s tx=%s",
+            client_id,
+            fields["network"],
+            tx,
+        )
+        raise x402.X402Error("topup_grant_pending", status=502, retry_after=5) from None
+    if str(fields["network"]) == "eip155:8453":
+        from . import referrals
+
+        referrals.on_paid_topup(int(client_id), str(tx), int(offer["amount_sats"] or plan.price_sats))
+    return {
+        "ok": True,
+        "rail": "x402",
+        "plan": plan.to_dict(),
+        "credits_added": granted["credits_added"],
+        "credits": granted["credits"],
+        "tx": granted["tx_hash"],
+        "transaction": granted["tx_hash"],
+        "network": fields["network"],
+        "testing": x402.mode_labels(fields["network"])["testing"],
+        "x402_mode": x402.mode_labels(fields["network"])["x402_mode"],
+        "amount_usd_atomic": int(offer["amount_usd_atomic"]),
+        "msat_added": granted.get("msat_added"),
+        "balance_msat": granted.get("balance_msat"),
+        "payment_response": x402.payment_response_b64(
+            tx=granted["tx_hash"],
+            payer=fields["payer"],
+            network=fields["network"],
+        ),
+    }
+
+
 def settle(*, client_id: int, plan: Plan, encoded: str) -> dict:
     """Verify, settle, then grant. A failed settle adds no credits."""
+    from . import db_receipts
+
     now = int(time.time())
     payload, offer, fields = _bind(encoded, client_id=client_id, plan_id=plan.id)
+    sig = db_receipts.signature_sha256(encoded)
     state = db_x402.insert_pending(
         config.DB_PATH,
         network=fields["network"],
@@ -233,6 +301,7 @@ def settle(*, client_id: int, plan: Plan, encoded: str) -> dict:
         value=fields["value"],
         pay_to=fields["pay_to"],
         now=now,
+        signature_sha256=sig,
     )
     if state == "rejected":
         raise x402.X402Error("x402_rejected")
@@ -241,6 +310,8 @@ def settle(*, client_id: int, plan: Plan, encoded: str) -> dict:
         if row["offer_id"] != offer["id"] or str(row["value_atomic"]) != fields["value"] or row["pay_to"] != fields["pay_to"]:
             raise x402.X402Error("x402_replay", status=409)
     _replay_if_granted(row)
+    if _same_topup(row, offer, fields, sig):
+        return _finish_grant(client_id=client_id, plan=plan, offer=offer, fields=fields, tx=str(row["tx_hash"]), now=now)
     if state == "settled":
         raise x402.X402Error("x402_replay", status=409)
     if state == "pending":
@@ -273,6 +344,7 @@ def settle(*, client_id: int, plan: Plan, encoded: str) -> dict:
             nonce=fields["nonce"],
             state="verified",
             now=now,
+            expect=("pending",),
         )
 
     locked = db_x402.set_authorization_state(
@@ -315,47 +387,16 @@ def settle(*, client_id: int, plan: Plan, encoded: str) -> dict:
         _back_to_verified(fields)
         log.warning("x402 topup settle failed offer=%s reason=payer_mismatch", offer["id"])
         raise x402.X402Error("x402_rejected", reason="payer_mismatch")
-    granted = db_x402.grant_topup_credits(
+    db_x402.record_settled_tx(
         config.DB_PATH,
         network=fields["network"],
         asset=fields["asset"],
         payer=fields["payer"],
         nonce=fields["nonce"],
         tx_hash=tx,
-        client_id=client_id,
-        offer_id=offer["id"],
-        plan_id=plan.id,
-        credits=int(offer["grant_credits"]),
-        sats=int(offer["amount_sats"] or plan.price_sats),
-        amount_usd_atomic=int(offer["amount_usd_atomic"]),
-        pay_to=fields["pay_to"],
-        expires_at=int(offer["expires_at"]),
         now=now,
     )
-    if str(fields["network"]) == "eip155:8453":
-        from . import referrals
-
-        referrals.on_paid_topup(int(client_id), str(tx), int(offer["amount_sats"] or plan.price_sats))
-    return {
-        "ok": True,
-        "rail": "x402",
-        "plan": plan.to_dict(),
-        "credits_added": granted["credits_added"],
-        "credits": granted["credits"],
-        "tx": granted["tx_hash"],
-        "transaction": granted["tx_hash"],
-        "network": fields["network"],
-        "testing": x402.mode_labels(fields["network"])["testing"],
-        "x402_mode": x402.mode_labels(fields["network"])["x402_mode"],
-        "amount_usd_atomic": int(offer["amount_usd_atomic"]),
-        "msat_added": granted.get("msat_added"),
-        "balance_msat": granted.get("balance_msat"),
-        "payment_response": x402.payment_response_b64(
-            tx=granted["tx_hash"],
-            payer=fields["payer"],
-            network=fields["network"],
-        ),
-    }
+    return _finish_grant(client_id=client_id, plan=plan, offer=offer, fields=fields, tx=tx, now=now)
 
 
 def issue_amount(*, client_id: int, usd_atomic: int, resource_url: str) -> dict:

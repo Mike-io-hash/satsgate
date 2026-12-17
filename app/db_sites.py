@@ -781,11 +781,13 @@ def update_site(
             conn.execute("ROLLBACK")
             raise ValueError(blocked)
         origin_changed = new_origin is not None and new_origin != row["origin_url"]
+        demote = bool(origin_changed and config.SITES_AUTO_APPROVE and row["status"] == "approved")
         conn.execute(
             """
             UPDATE sites
             SET display_name = ?, description = ?, origin_url = ?, listed = ?,
                 rail_lightning = ?, rail_x402 = ?, x402_mode = ?, updated_at = ?,
+                status = CASE WHEN ? THEN 'pending' ELSE status END,
                 x402_paused_at = CASE WHEN ? THEN NULL ELSE x402_paused_at END,
                 origin_verified_at = CASE WHEN ? THEN NULL ELSE origin_verified_at END,
                 terms_version = CASE WHEN ? THEN ? ELSE terms_version END,
@@ -801,6 +803,7 @@ def update_site(
                 next_x402,
                 next_mode,
                 now,
+                1 if demote else 0,
                 1 if rail_x402 is not None else 0,
                 1 if origin_changed else 0,
                 1 if accept_terms else 0,

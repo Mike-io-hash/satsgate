@@ -2401,7 +2401,12 @@ def v1_topup_usdc(
         try:
             return x402_topup.settle_amount(client_id=client.id, encoded=payment_signature)
         except x402_mod.X402Error as exc:
-            return JSONResponse(status_code=exc.status, content={"ok": False, "error": exc.code})
+            content: dict[str, object] = {"ok": False, "error": exc.code}
+            headers: dict[str, str] = {}
+            if exc.retry_after:
+                content["retry_after_seconds"] = exc.retry_after
+                headers["Retry-After"] = str(exc.retry_after)
+            return JSONResponse(status_code=exc.status, content=content, headers=headers)
     blocked = _geoblock_quote(request, "topup_usdc", client.id)
     if blocked is not None:
         return blocked
@@ -3088,6 +3093,7 @@ def _issue_paywall_challenge(
     auth: db_keys.Principal,
     x_satsgate_buyer_ip: str | None,
     test_mode: bool = False,
+    gate: bool = False,
 ):
     """Create a challenge for a principal the caller already authenticated.
 
@@ -3190,6 +3196,11 @@ def _issue_paywall_challenge(
     created_at = int(time.time())
 
     if buyer_hash and config.CHALLENGE_REUSE_SECONDS > 0:
+        reuse_seconds = (
+            max(config.CHALLENGE_REUSE_SECONDS, x402_mod.offer_timeout_seconds())
+            if gate
+            else config.CHALLENGE_REUSE_SECONDS
+        )
         existing = db.find_reusable_paywall_challenge(
             config.DB_PATH,
             client_id=client.id,
@@ -3200,7 +3211,7 @@ def _issue_paywall_challenge(
             max_uses=body.max_uses,
             access_seconds=body.access_seconds,
             api_key_id=auth.api_key_id,
-            reuse_seconds=config.CHALLENGE_REUSE_SECONDS,
+            reuse_seconds=reuse_seconds,
             now=created_at,
         )
         if existing is not None:
@@ -3460,7 +3471,14 @@ def _unlock_paywall(
 
         try:
             secret = db_sites.load_origin_secret(config.DB_PATH, site_id=int(receipt_site["id"]))
-            early = existing_body(token_hash, secret=secret, aud=receipt_site["slug"], now=int(time.time()))
+            early = existing_body(
+                token_hash,
+                secret=secret,
+                aud=receipt_site["slug"],
+                now=int(time.time()),
+                site_id=int(receipt_site["id"]),
+                client_id=int(client.id),
+            )
         except ReceiptIssueError as exc:
             return JSONResponse(status_code=exc.status, content={"ok": False, "error": exc.code, **exc.extra})
         if early is not None:
@@ -3524,7 +3542,7 @@ def _unlock_paywall(
                     payment_hash=token_hash,
                     amount_sats=int(row["amount_sats"]),
                     now=now,
-                    test_mode=str(receipt_site.get("x402_mode") or "") == "test",
+                    test_mode=bool(int(row["test_mode"] or 0)),
                 )
             except ReceiptIssueError as exc:
                 return JSONResponse(status_code=exc.status, content={"ok": False, "error": exc.code, **exc.extra})
@@ -3849,10 +3867,14 @@ def _paywall_x402(
                 require_credit=not test_offer,
             )
     except x402_mod.X402Error as exc:
-        content: dict[str, object] = {"ok": False, "error": exc.code}
+        content = {"ok": False, "error": exc.code}
+        headers = {"Cache-Control": "no-store"}
         if exc.reason:
             content["reason"] = exc.reason
-        return JSONResponse(status_code=exc.status, content=content, headers={"Cache-Control": "no-store"})
+        if exc.retry_after:
+            content["retry_after_seconds"] = exc.retry_after
+            headers["Retry-After"] = str(exc.retry_after)
+        return JSONResponse(status_code=exc.status, content=content, headers=headers)
     except ValueError as exc:
         return JSONResponse(
             status_code=402,
@@ -3861,6 +3883,12 @@ def _paywall_x402(
                 "error": str(exc),
                 "hint": "Top up with POST /v1/topup/lightning or POST /v1/topup/usdc.",
             },
+            headers={"Cache-Control": "no-store"},
+        )
+    if settle and result.get("replay") is True:
+        return JSONResponse(
+            status_code=409,
+            content={"ok": False, "error": "x402_replay"},
             headers={"Cache-Control": "no-store"},
         )
     response = JSONResponse(content=result, headers={"Cache-Control": "no-store"})

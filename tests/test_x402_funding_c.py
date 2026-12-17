@@ -148,7 +148,7 @@ def test_t_c_6_3_replaying_a_test_signature_does_not_record_twice(tmp_path, monk
             before = _free(core, merchant)
             rows = _ledger_count()
             second = proxy.get("/blog/a", headers=headers)
-            assert second.status_code == 402, second.text
+            assert second.status_code == 409, second.text
             assert second.json()["error"] == "x402_replay"
         assert _free(core, merchant) == before
         assert _ledger_count() == rows

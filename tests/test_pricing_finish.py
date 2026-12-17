@@ -584,8 +584,8 @@ def test_test_mode_issues_with_no_balance_and_no_quota(tmp_path, monkeypatch):
             conn.execute("UPDATE sites SET x402_mode = 'test' WHERE slug = 'trial-shop'")
         before = http.get("/v1/balance", headers={"X-Api-Key": key}).json()["balance_msat"]
         issued = _gate(http, "POST", "/internal/gate/challenge", json={"slug": "trial-shop", "path": "/post"})
-        assert issued.status_code == 200, issued.text
-        assert issued.json().get("invoice") or issued.json().get("macaroon")
+        assert issued.status_code == 409, issued.text
+        assert issued.json()["error"] == "insufficient_balance"
         after = http.get("/v1/balance", headers={"X-Api-Key": key}).json()["balance_msat"]
         assert after == before == 0
         with sqlite3.connect(module.config.DB_PATH) as conn:

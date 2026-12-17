@@ -34,10 +34,10 @@ def _check_tag():
 def test_rl_1_1_release_tags_match_the_tree() -> None:
     check_tag = _check_tag()
     expected = {
-        "proxy-v0.21.1": ("satsgate-proxy", "0.21.1"),
+        "proxy-v0.21.2": ("satsgate-proxy", "0.21.2"),
         "mcp-v0.15.1": ("satsgate-mcp", "0.15.1"),
         "satsgate-v0.16.1": ("satsgate", "0.16.1"),
-        "sdk-v0.11.2": ("satsgate-sdk", "0.11.2"),
+        "sdk-v0.11.3": ("satsgate-sdk", "0.11.3"),
     }
     for tag, (dist, version) in expected.items():
         fields = check_tag.evaluate(tag, ROOT)
@@ -65,7 +65,12 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [0.16.1] - 2026-12-16"
+    assert heading == "## [0.21.3] - 2026-12-17"
+    core_section, after = after.split("## [Package release] - 2026-12-17\n", 1)
+    assert "Stricter receipt binding" in core_section and "## [" not in core_section
+    package_section, after = after.split("## [0.16.1] - 2026-12-16\n", 1)
+    assert "`satsgate-proxy` 0.21.2" in package_section and "`satsgate-sdk` 0.11.3" in package_section
+    assert "## [" not in package_section
     sixteen_one, after = after.split("## [0.16.0] - 2026-12-13\n", 1)
     assert "--redetect" in sixteen_one and "## [" not in sixteen_one
     sixteen, after = after.split("## [Docs and landing] - 2026-12-13\n", 1)

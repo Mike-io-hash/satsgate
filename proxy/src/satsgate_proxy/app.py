@@ -315,6 +315,8 @@ def _x402_failure(result: CoreResult, notice: _Notice | None = None) -> Response
         extra: dict[str, object] = {}
         if result.reason:
             extra["reason"] = result.reason
+        if status == 409 and result.retry_after:
+            extra["retry_after_seconds"] = int(result.retry_after)
         return _json(status, code, notice, **extra)
     return _json(502, "paywall_unavailable", notice)
 

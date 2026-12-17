@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-17
+
+Core 0.21.3 and hosted gate 0.15.8. Hardening and concurrency fixes. No new environment variable, no new dependency. The database migration adds nullable columns and indexes and rewrites the key of stored USDC receipts to the new format; it is safe to run more than once.
+
+### Changed
+- Stricter receipt binding: a USDC receipt is keyed by network, payer and nonce, and it is only issued for the site, account and route that settled that payment. Anything else is 409 `receipt_conflict`.
+- x402 verify and settle are deterministic under repeated and concurrent requests with one `PAYMENT-SIGNATURE`: 409 `x402_in_progress` (retry the same signature after `retry_after_seconds`), 409 `x402_replay` (already settled, it does not unlock again; verify answered 402 before) and 409 `x402_nonce_conflict` (the nonce is in use with a different signature; sign a new authorization). One payment serves one request at a time. A settle of an already settled payment answers 409 `x402_replay` instead of 200.
+- USDC top-ups use a collision-free key. If crediting fails after the payment settled, the answer is 502 `topup_grant_pending` with `retry_after_seconds`; sending the same request again credits the payment exactly once.
+- Every Lightning unlock on the hosted gate takes the normal service fee and counts toward the free monthly unlocks, also on sites whose USDC rail is in test mode.
+- Hosted gate: changing `origin_url` of an approved site puts it back to `pending` until `POST /v1/sites/{slug}/verify-origin` passes for the new origin; then it is approved again by itself. `activation.reasons` says `origin_not_verified` meanwhile.
+- Fairer buyer limits: quotes that carry a buyer address no longer count toward the account cap of open challenges, and one buyer address bucket (IPv4 /24, IPv6 /64) can create at most 30 quotes per window across all sellers (429 `buyer_rate_limited`). Hosted-gate Lightning quotes reuse the buyer's open invoice for the whole offer window.
+- A suspended account's hosted-gate route answers 403 `account_suspended` on a new quote too, as it already did on receipts.
+- Hosted gate 0.15.8: buyer limits count per IPv4 /24 and IPv6 /64 and run before the site lookup; requests that carry a payment do not count toward the per-site limit; a 409 from core keeps its `retry_after_seconds` and `Retry-After`.
+
+## [Package release] - 2026-12-17
+
+`satsgate-proxy` 0.21.2 and `satsgate-sdk` 0.11.3. `satsgate` 0.16.1 and `satsgate-mcp` 0.15.1 are unchanged and pick them up through their pins. No new dependency. Publish `satsgate-sdk`, then `satsgate-proxy` (PyPI, then the GHCR image once `verify-pypi` is green, as in `docs/publishing.md`).
+
+### Changed
+- `satsgate-proxy` 0.21.2: a settle answer marked `replay: true` is not a fresh settlement; the origin response is dropped and the buyer gets 409 `x402_replay`. A 409 from core keeps its `retry_after_seconds` and `Retry-After`.
+- `satsgate-sdk` 0.11.3: `MemoryReceiptStore` keeps a receipt's use count for 300 seconds after the receipt expires, so the count holds for the whole verification leeway.
+
 ## [0.16.1] - 2026-12-16
 
 `satsgate` 0.16.1 (CLI). Pins unchanged: `satsgate-sdk>=0.11.2,<0.12`, `satsgate-proxy>=0.21.1,<0.22`, extra `mcp`: `satsgate-mcp>=0.15.1,<0.16`. No new dependency. `satsgate-sdk`, `satsgate-proxy` and `satsgate-mcp` are unchanged: no new image.

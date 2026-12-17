@@ -424,8 +424,8 @@ def test_x402_receipt_survives_an_expired_offer(tmp_path, monkeypatch):
 
         with sqlite3.connect(module.config.DB_PATH) as conn:
             conn.execute(
-                "UPDATE gate_receipts SET exp = 1 WHERE payment_hash = ?",
-                (f"x402:{paid_body['payment_hash']}",),
+                "UPDATE gate_receipts SET exp = 1 WHERE payment_hash LIKE ?",
+                (f"%:{paid_body['payment_hash']}",),
             )
         stale = _gate(
             http,
@@ -733,14 +733,14 @@ def test_expired_offer_recovery_rejects_a_forged_nonce(tmp_path, monkeypatch):
         stale = int(time.time()) - int(module.config.X402_RECEIPT_RECOVERY_SECONDS) - 5
         with sqlite3.connect(module.config.DB_PATH) as conn:
             conn.execute(
-                "UPDATE gate_receipts SET settled_at = ? WHERE payment_hash = ?",
-                (stale, f"x402:{paid_body['payment_hash']}"),
+                "UPDATE gate_receipts SET settled_at = ? WHERE payment_hash LIKE ?",
+                (stale, f"%:{paid_body['payment_hash']}"),
             )
         _assert_expired(recover(encoded))
         with sqlite3.connect(module.config.DB_PATH) as conn:
             conn.execute(
-                "UPDATE gate_receipts SET signature_sha256 = NULL, settled_at = ? WHERE payment_hash = ?",
-                (int(time.time()), f"x402:{paid_body['payment_hash']}"),
+                "UPDATE gate_receipts SET signature_sha256 = NULL, settled_at = ? WHERE payment_hash LIKE ?",
+                (int(time.time()), f"%:{paid_body['payment_hash']}"),
             )
         _assert_expired(recover(encoded))
         assert _settle_count(calls) == settles
@@ -1098,9 +1098,13 @@ def test_incoherent_settlement_is_unavailable_without_another_payment(tmp_path, 
                     clone_offer(conn, new_id, **changes)
             before = snapshot()
             denied = recover()
-            assert denied.status_code == 502
             body = denied.json()
-            assert body.get("error") == "paywall_unavailable"
+            if kind == "sql" and "network" in str(payload):
+                assert denied.status_code == 402
+                assert body.get("error") == "expired"
+            else:
+                assert denied.status_code == 502
+                assert body.get("error") == "paywall_unavailable"
             assert "receipt" not in body
             assert "payment_response" not in body
             assert "payment-response" not in denied.headers
@@ -1241,9 +1245,11 @@ def test_test_mode_rate_limits_do_not_apply_to_other_sites():
             assert buyer.status_code == 429, buyer.text
             assert buyer.json()["error"] == "rate_limited"
             for index in range(49):
-                ok = http.get("/shop-test/blog/post", headers={"X-Forwarded-For": f"203.0.113.{20 + index}"})
+                ok = http.get("/shop-test/blog/post", headers={"X-Forwarded-For": f"198.51.{index}.1"})
                 assert ok.status_code != 429, ok.text
-            site = http.get("/shop-test/blog/post", headers={"X-Forwarded-For": "203.0.113.250"})
+            more = http.get("/shop-test/blog/post", headers={"X-Forwarded-For": "198.51.100.1"})
+            assert more.status_code != 429, more.text
+            site = http.get("/shop-test/blog/post", headers={"X-Forwarded-For": "198.51.101.1"})
             assert site.status_code == 429, site.text
             still = http.get("/shop-live/blog/post", headers={"X-Forwarded-For": "203.0.113.1"})
             assert still.status_code != 429, still.text

@@ -17,7 +17,7 @@ from starlette.routing import Route
 
 from satsgate_gate import __version__
 from satsgate_gate.cache import CachedSite, SiteCache
-from satsgate_gate.client_ip import buyer_ip_for_core
+from satsgate_gate.client_ip import buyer_bucket, buyer_ip_for_core
 from satsgate_gate.config import Settings, load_settings
 from satsgate_gate.core_client import (
     CoreResult,
@@ -211,6 +211,8 @@ def _failure(result: CoreResult, settings: Settings) -> JSONResponse:
         extra: dict[str, object] = {}
         if result.reason:
             extra["reason"] = result.reason
+        if result.http_status == 409 and result.retry_after:
+            extra["retry_after_seconds"] = int(result.retry_after)
         if result.http_status == 402 and settings.abuse_contact:
             extra["abuse_contact"] = settings.abuse_contact
         return _json(result.http_status, result.error, **extra)
@@ -224,18 +226,26 @@ def _head_if_402(response: Response, *, head: bool) -> Response:
     return response
 
 
-def _rate_limited(request: Request, slug: str, buyer_ip: str | None, *, test_mode: bool) -> JSONResponse | None:
+def _buyer_limited(request: Request, buyer_ip: str | None, *, test_mode: bool) -> JSONResponse | None:
     settings: Settings = request.app.state.settings
-    per_site = settings.rl_test_per_site if test_mode else settings.rl_per_site
     per_buyer = settings.rl_test_per_buyer if test_mode else settings.rl_per_buyer
-    site_limiter = request.app.state.test_site_limiter if test_mode else request.app.state.site_limiter
     buyer_limiter = request.app.state.test_buyer_limiter if test_mode else request.app.state.buyer_limiter
-    if per_site > 0:
-        allowed, retry = site_limiter.allow(f"site:{slug}")
+    if per_buyer > 0:
+        bucket = buyer_bucket(buyer_ip, _peer(request))
+        allowed, retry = buyer_limiter.allow(f"buyer:{bucket}")
         if not allowed:
             return _json(429, "rate_limited", retry_after_seconds=retry)
-    if per_buyer > 0:
-        allowed, retry = buyer_limiter.allow(f"buyer:{buyer_ip or _peer(request)}")
+    return None
+
+
+def _site_limited(request: Request, slug: str, *, test_mode: bool, paid: bool) -> JSONResponse | None:
+    if paid:
+        return None
+    settings: Settings = request.app.state.settings
+    per_site = settings.rl_test_per_site if test_mode else settings.rl_per_site
+    site_limiter = request.app.state.test_site_limiter if test_mode else request.app.state.site_limiter
+    if per_site > 0:
+        allowed, retry = site_limiter.allow(f"site:{slug}")
         if not allowed:
             return _json(429, "rate_limited", retry_after_seconds=retry)
     return None
@@ -333,10 +343,19 @@ async def handle(request: Request) -> Response:
         forwarded_for=request.headers.get("x-forwarded-for"),
         trusted_proxies=settings.trusted_proxies,
     )
+    limited = _buyer_limited(request, buyer_ip, test_mode=False)
+    if limited is not None:
+        return limited
     site = await _load_site(request, slug)
     if isinstance(site, Response):
         return site
-    limited = _rate_limited(request, slug, buyer_ip, test_mode=site.x402_mode == "test")
+    test_mode = site.x402_mode == "test"
+    if test_mode:
+        limited = _buyer_limited(request, buyer_ip, test_mode=True)
+        if limited is not None:
+            return limited
+    paid = _payment_signature(request) is not None or _l402_authorization(request) is not None
+    limited = _site_limited(request, slug, test_mode=test_mode, paid=paid)
     if limited is not None:
         return limited
     route = site.route(route_path)

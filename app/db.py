@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import secrets
 import sqlite3
 import time
 from dataclasses import dataclass
+
+log = logging.getLogger("satsgate.db")
 
 
 @dataclass(frozen=True)
@@ -435,6 +438,7 @@ def _migrate_x402_topup(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE ledger ADD COLUMN network TEXT")
     if "amount_usd_atomic" not in ledger_cols:
         conn.execute("ALTER TABLE ledger ADD COLUMN amount_usd_atomic INTEGER")
+    _migrate_x402_binding(conn)
     _migrate_receipts(conn)
 
 
@@ -498,7 +502,80 @@ def _migrate_receipts(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_origin_checks_site ON origin_check_attempts(site_id, created_at)"
     )
+    _migrate_receipt_keys(conn)
     _migrate_webhooks(conn)
+
+
+def _migrate_x402_binding(conn: sqlite3.Connection) -> None:
+    """Nullable binding columns and buyer-bucket indexes. Existing rows stay valid."""
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(x402_authorizations)").fetchall()}
+    if "signature_sha256" not in cols:
+        conn.execute("ALTER TABLE x402_authorizations ADD COLUMN signature_sha256 TEXT")
+    if "serve_lease_until" not in cols:
+        conn.execute("ALTER TABLE x402_authorizations ADD COLUMN serve_lease_until INTEGER")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_challenges_buyer_global ON paywall_challenges(buyer_ip_hash, created_at)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_offers_buyer_global ON payment_offers(buyer_ip_hash, created_at)"
+    )
+
+
+def _migrate_receipt_keys(conn: sqlite3.Connection) -> None:
+    """Rewrite an old nonce-only x402 receipt key when exactly one settled payer matches.
+
+    A second run finds no old-format row, or only rows that were left in place,
+    and changes nothing. Rows already in the new format are not read for update.
+    """
+    from .db_receipts import x402_key
+
+    rows = conn.execute(
+        """
+        SELECT rid, payment_hash, network
+        FROM gate_receipts
+        WHERE rail = 'x402' AND payment_hash LIKE 'x402:%'
+        """
+    ).fetchall()
+    old_rows = []
+    for row in rows:
+        rest = str(row["payment_hash"])[len("x402:") :]
+        if ":" not in rest:
+            old_rows.append(row)
+    if not old_rows:
+        return
+    rewritten = 0
+    skipped = 0
+    for row in old_rows:
+        old = str(row["payment_hash"])
+        hex_nonce = old[len("x402:") :].lower()
+        network = row["network"]
+        payers = conn.execute(
+            """
+            SELECT DISTINCT payer FROM x402_authorizations
+            WHERE network = ? AND lower(nonce) = ? AND state = 'settled'
+            """,
+            (network, "0x" + hex_nonce),
+        ).fetchall()
+        if len(payers) != 1 or not isinstance(network, str) or not network:
+            skipped += 1
+            continue
+        new_key = x402_key(network=network, payer=str(payers[0]["payer"]), nonce=hex_nonce)
+        held = conn.execute(
+            "SELECT 1 FROM gate_receipts WHERE payment_hash = ?",
+            (new_key,),
+        ).fetchone()
+        if held is not None:
+            skipped += 1
+            continue
+        cur = conn.execute(
+            "UPDATE gate_receipts SET payment_hash = ? WHERE rid = ? AND payment_hash = ?",
+            (new_key, row["rid"], old),
+        )
+        if cur.rowcount == 1:
+            rewritten += 1
+        else:
+            skipped += 1
+    log.info("receipt key migration rewritten=%d skipped=%d", rewritten, skipped)
 
 
 def _migrate_webhooks(conn: sqlite3.Connection) -> None:
@@ -1416,7 +1493,35 @@ def enforce_challenge_capacity(
     longer. Paying it, or checking LUD-21, still uses the real invoice expiry.
     Retry-After is the soonest slot end of the rows that still count.
     The per-minute rate still counts recent creates on both rails together.
+    Quotes that carry a buyer address do not count toward the account cap.
+    One buyer bucket is also capped across every seller.
     """
+    if buyer_ip_hash:
+        from . import config
+
+        window = max(1, int(buyer_rate_window_seconds))
+        since = int(now) - window
+        challenge_rows = conn.execute(
+            """
+            SELECT COUNT(*), MIN(created_at)
+            FROM paywall_challenges
+            WHERE buyer_ip_hash = ? AND created_at > ?
+            """,
+            (buyer_ip_hash, since),
+        ).fetchone()
+        offer_rows = conn.execute(
+            """
+            SELECT COUNT(*), MIN(created_at)
+            FROM payment_offers
+            WHERE buyer_ip_hash = ? AND created_at > ?
+              AND payment_hash IS NULL
+            """,
+            (buyer_ip_hash, since),
+        ).fetchone()
+        total, earliest = _sum_counts(challenge_rows or (0, None), offer_rows or (0, None))
+        if total >= int(config.BUYER_GLOBAL_QUOTE_MAX):
+            raise ChallengeLimit("buyer_rate_limited", _retry_after((earliest or now) + window, now))
+
     if buyer_ip_hash and int(buyer_rate_max) > 0:
         window = max(1, int(buyer_rate_window_seconds))
         rate = _buyer_rate_row(
@@ -1473,7 +1578,7 @@ def enforce_challenge_capacity(
         SELECT COUNT(*),
                MIN(CASE WHEN expires_at < created_at + ? THEN expires_at ELSE created_at + ? END)
         FROM paywall_challenges
-        WHERE client_id = ? AND settled_at IS NULL AND expires_at > ? AND created_at + ? > ?
+        WHERE client_id = ? AND buyer_ip_hash IS NULL AND settled_at IS NULL AND expires_at > ? AND created_at + ? > ?
         """,
         (slot_seconds, slot_seconds, int(client_id), int(now), slot_seconds, int(now)),
     ).fetchone()
@@ -1481,7 +1586,7 @@ def enforce_challenge_capacity(
         """
         SELECT COUNT(*), MIN(expires_at)
         FROM payment_offers
-        WHERE client_id = ? AND payment_hash IS NULL AND expires_at > ?
+        WHERE client_id = ? AND buyer_ip_hash IS NULL AND payment_hash IS NULL AND expires_at > ?
           AND NOT EXISTS (
             SELECT 1 FROM x402_authorizations
             WHERE offer_id = payment_offers.id AND credit_charged = 1

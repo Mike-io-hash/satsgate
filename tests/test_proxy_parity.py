@@ -190,6 +190,15 @@ def test_proxy_x402_charges_once_and_records_the_ledger(tmp_path, monkeypatch):
             assert origin.requests[0].headers["authorization"] == "Bearer buyer"
             state["status"] = 200
             state["body"] = b"origin-ok"
+            held = proxy.get(
+                "/blog/a",
+                headers={"PAYMENT-SIGNATURE": signature, "Authorization": "Bearer buyer"},
+            )
+            assert held.status_code == 409, held.text
+            assert held.json()["error"] == "x402_in_progress"
+            assert int(held.json()["retry_after_seconds"]) >= 1
+            with sqlite3.connect(os.environ["SATSGATE_DB_PATH"]) as conn:
+                conn.execute("UPDATE x402_authorizations SET serve_lease_until = 0")
             served = proxy.get(
                 "/blog/a",
                 headers={"PAYMENT-SIGNATURE": signature, "Authorization": "Bearer buyer"},

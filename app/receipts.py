@@ -80,7 +80,7 @@ def claims_from_row(row: dict, *, iss: str, aud: str) -> dict:
         amount = {"network": row["network"], "usd_atomic": int(row["amount_usd_atomic"])}
     ph = row["payment_hash"]
     if isinstance(ph, str) and ph.startswith("x402:"):
-        ph = ph.removeprefix("x402:")
+        ph = ph.rsplit(":", 1)[-1]
     return {
         "amt": amount,
         "aud": aud,
