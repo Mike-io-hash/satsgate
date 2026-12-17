@@ -127,6 +127,51 @@ def test_lightning_unlock_counts_toward_free_unlocks_on_usdc_test_sites(tmp_path
         assert after == before - 1
 
 
+def test_sats_priced_x402_test_mode_keeps_the_offer_when_lightning_cannot_be_issued(tmp_path, monkeypatch) -> None:
+    """A sats-priced test-mode route still returns the x402 offer when Lightning cannot be issued."""
+    module = _load_app(tmp_path, SATSGATE_FREE_QUOTA="0")
+    _patch_dns(monkeypatch, module)
+    owner = Account.create()
+    with TestClient(module.app) as http:
+        from test_x402 import _buy
+
+        key = _buy(http)
+        _verify_payee(http, key, owner)
+        http.post(
+            "/v1/client/payee",
+            headers={"X-Api-Key": key},
+            json={"payee_lightning_address": "merchant@pay.example"},
+        )
+        created = http.post(
+            "/v1/sites",
+            headers={"X-Api-Key": key},
+            json={"slug": "trial-shop", "display_name": "Trial", "origin_url": "https://origin.example", "listed": False},
+        )
+        assert created.status_code == 200, created.text
+        route = http.post(
+            "/v1/sites/trial-shop/routes",
+            headers={"X-Api-Key": key},
+            json={"path": "/paid", "price_sats": 21},
+        )
+        assert route.status_code == 200, route.text
+        approved = http.post("/v1/admin/sites/trial-shop/approve", headers={"X-Admin-Token": "test-admin-token"})
+        assert approved.status_code == 200, approved.text
+        updated = http.patch(
+            "/v1/sites/trial-shop",
+            headers={"X-Api-Key": key},
+            json={"rail_x402": True, "rail_lightning": True, "x402_mode": "test"},
+        )
+        assert updated.status_code == 200, updated.text
+        with sqlite3.connect(module.config.DB_PATH) as conn:
+            conn.execute("UPDATE clients SET balance_msat = 0")
+        issued = _gate(http, "POST", "/internal/gate/challenge", json={"slug": "trial-shop", "path": "/paid"})
+        assert issued.status_code == 200, issued.text
+        assert issued.headers["payment-required"]
+        body = issued.json()
+        assert body["payment_required"]
+        assert "invoice" not in body
+
+
 def test_usdc_test_mode_receipts_still_do_not_debit(tmp_path, monkeypatch) -> None:
     module = _load_app(tmp_path, SATSGATE_FREE_QUOTA="0")
     _patch_dns(monkeypatch, module)

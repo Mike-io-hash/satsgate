@@ -352,8 +352,13 @@ def internal_challenge(
         )
         if isinstance(issued, JSONResponse):
             # A limit applies to the whole request. A failed derived invoice
-            # still leaves the main x402 price available.
-            if issued.status_code == 429 or plan["price_currency"] == "sats" or plan["x402_atomic"] is None:
+            # still leaves the main x402 price available. A sats-priced route
+            # in x402 test mode also keeps that test offer when Lightning
+            # cannot be issued for a reason other than a limit.
+            test_offer_only = test_mode and bool(plan.get("x402_atomic"))
+            if issued.status_code == 429 or (
+                not test_offer_only and (plan["price_currency"] == "sats" or plan["x402_atomic"] is None)
+            ):
                 issued.headers["Cache-Control"] = "no-store"
                 return issued
         else:

@@ -379,17 +379,18 @@ def _x402(tmp_path, monkeypatch, module, core, account, origin_port: int, state:
                 body,
                 {"MCP-Protocol-Version": "2025-11-25", "PAYMENT-SIGNATURE": signature},
             )
-            if "x402_in_progress" in held.text:
-                with sqlite3.connect(module.config.DB_PATH) as conn:
-                    conn.execute("UPDATE x402_authorizations SET serve_lease_until = 0")
-                served = _post(
-                    buyer,
-                    url,
-                    body,
-                    {"MCP-Protocol-Version": "2025-11-25", "PAYMENT-SIGNATURE": signature},
-                )
-            else:
-                served = held
+            assert held.status_code == 409, held.text
+            assert held.json()["error"] == "x402_in_progress"
+            assert int(held.json()["retry_after_seconds"]) >= 1
+            assert held.headers["retry-after"] == str(held.json()["retry_after_seconds"])
+            with sqlite3.connect(module.config.DB_PATH) as conn:
+                conn.execute("UPDATE x402_authorizations SET serve_lease_until = 0")
+            served = _post(
+                buyer,
+                url,
+                body,
+                {"MCP-Protocol-Version": "2025-11-25", "PAYMENT-SIGNATURE": signature},
+            )
             assert served.status_code == 200, served.text
             assert served.headers.get("payment-response")
             assert sum(1 for url_item, _body in calls if url_item.endswith("/settle")) == 1

@@ -1514,6 +1514,7 @@ def enforce_challenge_capacity(
             SELECT COUNT(*), MIN(created_at)
             FROM payment_offers
             WHERE buyer_ip_hash = ? AND created_at > ?
+              AND payment_hash IS NULL
             """,
             (buyer_ip_hash, since),
         ).fetchone()
