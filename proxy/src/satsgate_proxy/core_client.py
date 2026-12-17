@@ -664,6 +664,9 @@ def _x402_outcome(response: httpx.Response, *, settle: bool) -> CoreResult:
             return CoreResult(action="unavailable", error="paywall_unavailable")
         return CoreResult(action="serve", payment_hash=nonce, amount_usd_atomic=amount)
     if status == 200 and settle:
+        if body.get("replay") is True:
+            log.info("x402 settle answered replay")
+            return CoreResult(action="rejected", error="x402_replay", http_status=409)
         header = response.headers.get("payment-response")
         encoded = header.strip() if isinstance(header, str) and header.strip() else body.get("payment_response")
         if not isinstance(encoded, str) or not encoded.strip() or any(char in encoded for char in "\r\n"):
@@ -675,7 +678,8 @@ def _x402_outcome(response: httpx.Response, *, settle: bool) -> CoreResult:
         reason = ""
     if status in {400, 402, 409} and _PUBLIC_CODE.fullmatch(error):
         log.info("x402 core rejected http %s error %s", status, error)
-        return CoreResult(action="rejected", error=error, reason=reason, http_status=status)
+        retry_after = _retry_after(response, body, 1) if "retry_after_seconds" in body else None
+        return CoreResult(action="rejected", error=error, reason=reason, http_status=status, retry_after=retry_after)
     log.warning("x402 core unavailable http %s error %s", status, error or "unavailable")
     return CoreResult(action="unavailable", error="paywall_unavailable")
 

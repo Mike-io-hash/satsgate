@@ -10,11 +10,12 @@ from __future__ import annotations
 import logging
 import time
 
-from . import config, db, db_x402, rates, x402, x402_facilitator
+from . import config, db, db_receipts, db_x402, rates, x402, x402_facilitator
 
 log = logging.getLogger("satsgate.x402")
 _COST = 1
 _LOCK_SECONDS = 15
+_SERVE_LEASE_SECONDS = 30
 
 
 def quote_plan(site: dict, route: dict) -> dict:
@@ -286,6 +287,71 @@ def _require_model_b(client_id: int, offer: dict) -> None:
         raise ValueError("insufficient balance")
 
 
+def _lock_retry(now: int, updated_at: int) -> int:
+    return max(1, _LOCK_SECONDS - (int(now) - int(updated_at)))
+
+
+def _auth_row(fields: dict):
+    return db_x402.authorization_row(
+        config.DB_PATH,
+        network=fields["network"],
+        asset=fields["asset"],
+        payer=fields["payer"],
+        nonce=fields["nonce"],
+    )
+
+
+def _rules_before_lease(row, *, sig: str, now: int) -> None:
+    """Rules 1–4. Return when the row can still be served or verified."""
+    if row is None:
+        return
+    if int(row["credit_charged"] or 0) == 1 or row["state"] == "settled":
+        raise x402.X402Error("x402_replay", status=409)
+    if row["state"] == "rejected":
+        raise x402.X402Error("x402_rejected")
+    stored = row["signature_sha256"]
+    if stored is None or stored != sig:
+        raise x402.X402Error("x402_nonce_conflict", status=409)
+    if row["state"] == "settling":
+        raise x402.X402Error("x402_in_progress", status=409, retry_after=_lock_retry(now, row["updated_at"]))
+
+
+def _claim_or_wait(fields: dict, offer: dict, *, sig: str, now: int) -> dict:
+    """Rule 5. One verified payment serves one request until the lease ends."""
+    until = int(now) + _SERVE_LEASE_SECONDS
+    claimed = db_x402.claim_serve_lease(
+        config.DB_PATH,
+        network=fields["network"],
+        asset=fields["asset"],
+        payer=fields["payer"],
+        nonce=fields["nonce"],
+        now=now,
+        until=until,
+    )
+    if claimed:
+        return _serve(offer, fields["payer"], nonce=fields["nonce"])
+    again = _auth_row(fields)
+    _rules_before_lease(again, sig=sig, now=now)
+    wait = 1
+    if again is not None and again["serve_lease_until"] is not None:
+        wait = max(1, int(again["serve_lease_until"]) - int(now))
+    raise x402.X402Error("x402_in_progress", status=409, retry_after=wait)
+
+
+def _apply_existing(row, offer: dict, fields: dict, *, sig: str, now: int) -> dict | None:
+    """Decide an existing authorization. None means a pending row may be verified."""
+    if row is None:
+        raise x402.X402Error("x402_in_progress", status=409, retry_after=1)
+    _rules_before_lease(row, sig=sig, now=now)
+    if row["state"] == "verified":
+        return _claim_or_wait(fields, offer, sig=sig, now=now)
+    if row["state"] == "pending" and int(now) - int(row["updated_at"]) < _LOCK_SECONDS:
+        raise x402.X402Error("x402_in_progress", status=409, retry_after=_lock_retry(now, row["updated_at"]))
+    if row["state"] == "pending":
+        return None
+    raise x402.X402Error("x402_in_progress", status=409, retry_after=1)
+
+
 def verify_payment(
     *,
     client_id: int,
@@ -302,6 +368,7 @@ def verify_payment(
     payload, offer, fields = _bind(encoded, client_id=client_id, resource=resource, resource_url=url)
     if require_credit:
         _require_model_b(client_id, offer)
+    sig = db_receipts.signature_sha256(encoded)
     state = db_x402.insert_pending(
         config.DB_PATH,
         network=fields["network"],
@@ -312,25 +379,12 @@ def verify_payment(
         value=fields["value"],
         pay_to=fields["pay_to"],
         now=now,
+        signature_sha256=sig,
     )
-    if state == "rejected":
-        raise x402.X402Error("x402_rejected")
-    if state == "settled":
-        raise x402.X402Error("x402_replay")
-    if state == "verified":
-        return _serve(offer, fields["payer"], nonce=fields["nonce"])
-    if state == "pending":
-        row = db_x402.authorization_row(
-            config.DB_PATH,
-            network=fields["network"],
-            asset=fields["asset"],
-            payer=fields["payer"],
-            nonce=fields["nonce"],
-        )
-        if row is not None and now - int(row["updated_at"]) < _LOCK_SECONDS:
-            raise x402.X402Error("x402_in_progress", status=409)
-    elif state not in {"inserted", "settling"}:
-        raise x402.X402Error("x402_in_progress", status=409)
+    if state != "inserted":
+        decided = _apply_existing(_auth_row(fields), offer, fields, sig=sig, now=now)
+        if decided is not None:
+            return decided
 
     try:
         result = x402_facilitator.verify(payload, x402.facilitator_requirements(offer["requirements"], payload))
@@ -345,6 +399,7 @@ def verify_payment(
             nonce=fields["nonce"],
             state="rejected",
             now=now,
+            expect=("pending",),
         )
         reason = x402.public_reason(result.get("invalidReason"))
         log.warning("x402 verify rejected offer=%s reason=%s", offer["id"], reason or "")
@@ -362,9 +417,10 @@ def verify_payment(
             nonce=fields["nonce"],
             state="rejected",
             now=now,
+            expect=("pending",),
         )
         raise x402.X402Error("x402_rejected", reason="payer_mismatch")
-    db_x402.set_authorization_state(
+    changed = db_x402.set_authorization_state(
         config.DB_PATH,
         network=fields["network"],
         asset=fields["asset"],
@@ -372,7 +428,15 @@ def verify_payment(
         nonce=fields["nonce"],
         state="verified",
         now=now,
+        expect=("pending",),
+        lease_until=now + _SERVE_LEASE_SECONDS,
     )
+    if not changed:
+        again = _auth_row(fields)
+        _rules_before_lease(again, sig=sig, now=now)
+        if again is not None and again["state"] == "verified":
+            return _claim_or_wait(fields, offer, sig=sig, now=now)
+        raise x402.X402Error("x402_in_progress", status=409, retry_after=1)
     return _serve(offer, payer, nonce=fields["nonce"])
 
 
@@ -423,6 +487,10 @@ def settle_payment(
     )
     if row is None:
         raise x402.X402Error("bad_signature")
+    presented = db_receipts.signature_sha256(encoded)
+    stored_sig = row["signature_sha256"]
+    if stored_sig is not None and stored_sig != presented:
+        raise x402.X402Error("x402_nonce_conflict", status=409)
     if row["offer_id"] != offer["id"]:
         bound = db_x402.get_offer(config.DB_PATH, row["offer_id"])
         if bound is None:
@@ -478,7 +546,11 @@ def settle_payment(
         if again is not None and int(again["credit_charged"] or 0) == 1:
             return _replay(again, offer, fields["payer"], client_id)
         if again is not None and again["state"] == "settling" and now - int(again["updated_at"]) < _LOCK_SECONDS:
-            raise x402.X402Error("x402_in_progress", status=409)
+            raise x402.X402Error(
+                "x402_in_progress",
+                status=409,
+                retry_after=_lock_retry(now, again["updated_at"]),
+            )
     try:
         result = x402_facilitator.settle(payload, x402.facilitator_requirements(offer["requirements"], payload))
     except x402_facilitator.FacilitatorError as exc:
@@ -559,8 +631,6 @@ def settle_payment(
 
 
 def _replay(row, offer: dict, payer: str, client_id: int) -> dict:
-    from . import db_receipts
-
     tx = row["tx_hash"] or ""
     credits = db_x402.client_credits(config.DB_PATH, client_id)
     body = {
@@ -577,8 +647,11 @@ def _replay(row, offer: dict, payer: str, client_id: int) -> dict:
         ),
         "offer_id": offer["id"],
     }
-    stored = db_receipts.get_receipt(config.DB_PATH, db_receipts.x402_key(str(row["nonce"])))
-    if stored is not None:
+    stored = db_receipts.get_receipt(
+        config.DB_PATH,
+        db_receipts.x402_key(network=str(row["network"]), payer=str(row["payer"]), nonce=str(row["nonce"])),
+    )
+    if stored is not None and int(stored["client_id"]) == int(client_id):
         body["receipt_stored"] = True
         body["expires_at"] = int(stored["exp"])
         body["uses"] = int(stored["uses"])

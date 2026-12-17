@@ -856,6 +856,7 @@ def insert_pending(
     value: str,
     pay_to: str,
     now: int,
+    signature_sha256: str | None = None,
 ) -> str:
     """Insert a pending nonce. Returns the resulting state if the row already exists."""
     with _connect(db_path) as conn:
@@ -874,10 +875,10 @@ def insert_pending(
             """
             INSERT INTO x402_authorizations(
               network, asset, payer, nonce, offer_id, value_atomic, pay_to, state,
-              credit_charged, uses_consumed, updated_at
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?)
+              credit_charged, uses_consumed, updated_at, signature_sha256
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?)
             """,
-            (network, asset, payer, nonce, offer_id, value, pay_to, int(now)),
+            (network, asset, payer, nonce, offer_id, value, pay_to, int(now), signature_sha256),
         )
         conn.execute("COMMIT")
     return "inserted"
@@ -892,7 +893,8 @@ def set_authorization_state(
     nonce: str,
     state: str,
     now: int,
-    expect: tuple[str, ...] | None = None,
+    expect: tuple[str, ...],
+    lease_until: int | None = None,
 ) -> bool:
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -905,39 +907,148 @@ def set_authorization_state(
             payer=payer,
             nonce=nonce,
             expect=expect,
+            lease_until=lease_until,
         )
         changed = cur.rowcount == 1
         conn.execute("COMMIT")
     return changed
 
 
-def _update_state(conn, *, state: str, now: int, network: str, asset: str, payer: str, nonce: str, expect: tuple[str, ...] | None):
-    if expect is None:
+def claim_serve_lease(
+    db_path: str,
+    *,
+    network: str,
+    asset: str,
+    payer: str,
+    nonce: str,
+    now: int,
+    until: int,
+) -> bool:
+    """One verified authorization serves one request until ``until``."""
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            """
+            UPDATE x402_authorizations
+            SET serve_lease_until = ?, updated_at = ?
+            WHERE network = ? AND asset = ? AND payer = ? AND nonce = ?
+              AND state = 'verified' AND credit_charged = 0
+              AND (serve_lease_until IS NULL OR serve_lease_until <= ?)
+            """,
+            (int(until), int(now), network, asset, payer, nonce, int(now)),
+        )
+        changed = cur.rowcount == 1
+        conn.execute("COMMIT")
+    return changed
+
+
+def record_settled_tx(
+    db_path: str,
+    *,
+    network: str,
+    asset: str,
+    payer: str,
+    nonce: str,
+    tx_hash: str,
+    now: int,
+) -> bool:
+    """Store the settled transaction before credits are granted. One commit of its own."""
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            """
+            UPDATE x402_authorizations
+            SET state = 'settled', tx_hash = ?, settled_at = COALESCE(settled_at, ?), updated_at = ?
+            WHERE network = ? AND asset = ? AND payer = ? AND nonce = ?
+              AND state = 'settling' AND credit_charged = 0
+            """,
+            (tx_hash, int(now), int(now), network, asset, payer, nonce),
+        )
+        changed = cur.rowcount == 1
+        conn.execute("COMMIT")
+    return changed
+
+
+def _update_state(
+    conn,
+    *,
+    state: str,
+    now: int,
+    network: str,
+    asset: str,
+    payer: str,
+    nonce: str,
+    expect: tuple[str, ...],
+    lease_until: int | None = None,
+):
+    key = (network, asset, payer, nonce)
+    stamp = int(now)
+    clear_lease = state == "verified" and expect == ("settling",)
+    if expect == ("pending",):
+        if clear_lease:
+            return conn.execute(
+                """
+                UPDATE x402_authorizations
+                SET state = ?, updated_at = ?, serve_lease_until = NULL
+                WHERE network = ? AND asset = ? AND payer = ? AND nonce = ?
+                  AND state = 'pending' AND credit_charged = 0
+                """,
+                (state, stamp, *key),
+            )
+        if lease_until is not None:
+            return conn.execute(
+                """
+                UPDATE x402_authorizations
+                SET state = ?, updated_at = ?, serve_lease_until = ?
+                WHERE network = ? AND asset = ? AND payer = ? AND nonce = ?
+                  AND state = 'pending' AND credit_charged = 0
+                """,
+                (state, stamp, int(lease_until), *key),
+            )
         return conn.execute(
             """
             UPDATE x402_authorizations
             SET state = ?, updated_at = ?
             WHERE network = ? AND asset = ? AND payer = ? AND nonce = ?
+              AND state = 'pending' AND credit_charged = 0
             """,
-            (state, int(now), network, asset, payer, nonce),
+            (state, stamp, *key),
         )
     if expect == ("verified",):
+        if lease_until is not None:
+            return conn.execute(
+                """
+                UPDATE x402_authorizations
+                SET state = ?, updated_at = ?, serve_lease_until = ?
+                WHERE network = ? AND asset = ? AND payer = ? AND nonce = ? AND state = 'verified'
+                """,
+                (state, stamp, int(lease_until), *key),
+            )
         return conn.execute(
             """
             UPDATE x402_authorizations
             SET state = ?, updated_at = ?
             WHERE network = ? AND asset = ? AND payer = ? AND nonce = ? AND state = 'verified'
             """,
-            (state, int(now), network, asset, payer, nonce),
+            (state, stamp, *key),
         )
     if expect == ("settling",):
+        if clear_lease:
+            return conn.execute(
+                """
+                UPDATE x402_authorizations
+                SET state = ?, updated_at = ?, serve_lease_until = NULL
+                WHERE network = ? AND asset = ? AND payer = ? AND nonce = ? AND state = 'settling'
+                """,
+                (state, stamp, *key),
+            )
         return conn.execute(
             """
             UPDATE x402_authorizations
             SET state = ?, updated_at = ?
             WHERE network = ? AND asset = ? AND payer = ? AND nonce = ? AND state = 'settling'
             """,
-            (state, int(now), network, asset, payer, nonce),
+            (state, stamp, *key),
         )
     raise ValueError("invalid_state")
 
@@ -1132,7 +1243,9 @@ def grant_topup_credits(
     The ledger row, the top-up row, and credit_charged commit together.
     """
     now = int(now)
-    payment_hash = str(nonce).removeprefix("0x").lower()
+    from .db_receipts import x402_key
+
+    payment_hash = x402_key(network=network, payer=payer, nonce=nonce)
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(

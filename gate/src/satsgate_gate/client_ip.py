@@ -79,6 +79,24 @@ def resolve_client_ip(*, peer: str | None, forwarded_for: str | None, trusted_pr
     return peer_text
 
 
+def buyer_bucket(ip: str | None, peer: str) -> str:
+    """Buyer limiter key. IPv4 shares a /24, IPv6 a /64. An unparseable value stays the peer text."""
+    text = ip if ip else peer
+    try:
+        addr = ipaddress.ip_address(text)
+    except ValueError:
+        return peer
+    mapped = getattr(addr, "ipv4_mapped", None)
+    if mapped is not None:
+        addr = mapped
+    if isinstance(addr, ipaddress.IPv4Address):
+        octets = str(addr).split(".")
+        octets[3] = "0"
+        return f"v4:{'.'.join(octets)}/24"
+    network = ipaddress.IPv6Network(f"{addr}/64", strict=False)
+    return f"v6:{network.network_address}/64"
+
+
 def buyer_ip_for_core(*, peer: str | None, forwarded_for: str | None, trusted_proxies: str) -> str | None:
     resolved = resolve_client_ip(peer=peer, forwarded_for=forwarded_for, trusted_proxies=trusted_proxies)
     try:

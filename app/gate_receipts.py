@@ -70,10 +70,20 @@ def public_body(row: dict, *, secret: str, aud: str) -> dict:
     }
 
 
-def existing_body(payment_hash: str, *, secret: str, aud: str, now: int) -> dict | None:
+def existing_body(
+    payment_hash: str,
+    *,
+    secret: str,
+    aud: str,
+    now: int,
+    site_id: int,
+    client_id: int,
+) -> dict | None:
     row = db_receipts.get_receipt(config.DB_PATH, payment_hash)
     if row is None:
         return None
+    if int(row["site_id"]) != int(site_id) or int(row["client_id"]) != int(client_id):
+        raise ReceiptIssueError("receipt_conflict", 409)
     if now >= int(row["exp"]):
         raise ReceiptIssueError(
             "token_expired",
@@ -97,7 +107,14 @@ def mint_lightning(
 ) -> dict:
     _suspended(client_id)
     secret = db_sites.load_origin_secret(config.DB_PATH, site_id=int(site["id"]))
-    found = existing_body(payment_hash, secret=secret, aud=site["slug"], now=now)
+    found = existing_body(
+        payment_hash,
+        secret=secret,
+        aud=site["slug"],
+        now=now,
+        site_id=int(site["id"]),
+        client_id=int(client_id),
+    )
     if found is not None:
         return found
     iat, exp = _window(route, now)

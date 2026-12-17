@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 from pathlib import Path
 
 import httpx
@@ -372,12 +373,23 @@ def _x402(tmp_path, monkeypatch, module, core, account, origin_port: int, state:
             assert not any(item[0].endswith("/settle") for item in calls)
             assert _balance(core, account)["balance_msat"] == before["balance_msat"]
             state["fail"] = False
-            served = _post(
+            held = _post(
                 buyer,
                 url,
                 body,
                 {"MCP-Protocol-Version": "2025-11-25", "PAYMENT-SIGNATURE": signature},
             )
+            if "x402_in_progress" in held.text:
+                with sqlite3.connect(module.config.DB_PATH) as conn:
+                    conn.execute("UPDATE x402_authorizations SET serve_lease_until = 0")
+                served = _post(
+                    buyer,
+                    url,
+                    body,
+                    {"MCP-Protocol-Version": "2025-11-25", "PAYMENT-SIGNATURE": signature},
+                )
+            else:
+                served = held
             assert served.status_code == 200, served.text
             assert served.headers.get("payment-response")
             assert sum(1 for url_item, _body in calls if url_item.endswith("/settle")) == 1

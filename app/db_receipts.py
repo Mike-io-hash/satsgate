@@ -1,7 +1,7 @@
 """Stored receipt claims. The JWT itself is not stored.
 
-``payment_hash`` is the Lightning payment hash, or ``x402:`` plus the EIP-3009
-nonce. ``charged`` is 0 for an x402 test-mode receipt that did not debit.
+``payment_hash`` is the Lightning payment hash, or an x402 key of network,
+payer, and nonce. ``charged`` is 0 for an x402 test-mode receipt that did not debit.
 """
 
 from __future__ import annotations
@@ -21,16 +21,18 @@ def signature_sha256(encoded: str) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def x402_key(nonce: str) -> str:
+def x402_key(*, network: str, payer: str, nonce: str) -> str:
+    """Key a USDC receipt or top-up by network, payer, and nonce."""
     text = nonce.strip().lower()
     if text.startswith("0x"):
         text = text[2:]
-    return f"x402:{text}"
+    return f"x402:{network}:{payer.lower()}:{text}"
 
 
 def public_ph(payment_hash: str) -> str:
+    """Buyer-facing id. An x402 key contributes only its last segment, the nonce."""
     if payment_hash.startswith("x402:"):
-        return payment_hash.removeprefix("x402:")
+        return payment_hash.rsplit(":", 1)[-1]
     return payment_hash
 
 

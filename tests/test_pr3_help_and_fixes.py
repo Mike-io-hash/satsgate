@@ -596,11 +596,11 @@ def test_qr_block_has_no_ansi_on_a_pty(tmp_path: Path, monkeypatch: pytest.Monke
 
 def test_docs_name_the_current_versions_and_drop_env_file() -> None:
     anywhere = (ROOT / "docs" / "deploy-anywhere.md").read_text(encoding="utf-8")
-    assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.1" in anywhere
+    assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.2" in anywhere
     assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.0" not in anywhere
-    assert '"version":"0.21.1"' in anywhere
+    assert '"version":"0.21.2"' in anywhere
     api = (ROOT / "docs" / "api.md").read_text(encoding="utf-8")
-    assert "satsgate-gate` (version 0.15.7" in api
+    assert "satsgate-gate` (version 0.15.8" in api
     assert "satsgate-mcp is 0.15.1" in api
     assert "satsgate-mcp` (version 0.15.1" in api
     assert "The MCP package is 0.15.1." in api

@@ -264,6 +264,8 @@ def internal_challenge(
     from . import x402
     from . import x402_service
 
+    if db.client_is_suspended(config.DB_PATH, client_id=client.id):
+        return JSONResponse(status_code=403, content={"ok": False, "error": "account_suspended"}, headers=_NO_STORE)
     if payee_flags.paid_service_paused(client.id):
         return JSONResponse(
             status_code=503,
@@ -346,7 +348,7 @@ def internal_challenge(
             request,
             _owner_principal(client),
             x_satsgate_buyer_ip,
-            test_mode=str(site.get("x402_mode") or "") == "test",
+            gate=True,
         )
         if isinstance(issued, JSONResponse):
             # A limit applies to the whole request. A failed derived invoice
@@ -757,16 +759,20 @@ def _x402_receipt_after_expired_offer(
         payload = x402.decode_payment_signature(encoded)
     except x402.X402Error:
         return None
-    inner = payload.get("payload")
-    authorization = inner.get("authorization") if isinstance(inner, dict) else None
-    nonce = authorization.get("nonce") if isinstance(authorization, dict) else None
-    if not isinstance(nonce, str) or not x402._BYTES32.fullmatch(nonce):
+    lookup = _settlement_lookup_key(payload)
+    if lookup is None:
         return None
-    payment_key = db_receipts.x402_key(nonce)
+    network, _asset, payer, nonce = lookup
+    payment_key = db_receipts.x402_key(network=network, payer=payer, nonce=nonce)
     row = db_receipts.get_receipt(config.DB_PATH, payment_key)
     if row is None:
         return None
-    if int(row["client_id"]) != int(client_id) or int(row["site_id"]) != int(site_id) or row["path"] != path:
+    if (
+        int(row["client_id"]) != int(client_id)
+        or int(row["site_id"]) != int(site_id)
+        or row["path"] != path
+        or row.get("network") != network
+    ):
         log.warning(
             "x402 expired offer ignored stored receipt client_id=%s site_id=%s path=%s row_client_id=%s row_site_id=%s row_path=%s",
             client_id,
@@ -804,7 +810,14 @@ def _x402_receipt_after_expired_offer(
         return None
     secret = db_sites.load_origin_secret(config.DB_PATH, site_id=int(site_id))
     if now >= int(row["exp"]):
-        return existing_body(payment_key, secret=secret, aud=aud, now=now)
+        return existing_body(
+            payment_key,
+            secret=secret,
+            aud=aud,
+            now=now,
+            site_id=int(site_id),
+            client_id=int(client_id),
+        )
     header = _persisted_payment_response(
         row,
         payload,
@@ -813,7 +826,14 @@ def _x402_receipt_after_expired_offer(
         path=path,
         payment_key=payment_key,
     )
-    issued = existing_body(payment_key, secret=secret, aud=aud, now=now)
+    issued = existing_body(
+        payment_key,
+        secret=secret,
+        aud=aud,
+        now=now,
+        site_id=int(site_id),
+        client_id=int(client_id),
+    )
     if issued is None:
         return None
     issued["payment_response"] = header
@@ -987,7 +1007,11 @@ def internal_x402_receipt(
             if issued is None:
                 raise
             return _json_with_payment_response(issued)
-        payment_key = db_receipts.x402_key(fields["nonce"])
+        payment_key = db_receipts.x402_key(
+            network=fields["network"],
+            payer=fields["payer"],
+            nonce=fields["nonce"],
+        )
         now = int(time.time())
         try:
             secret = db_sites.load_origin_secret(config.DB_PATH, site_id=int(site["id"]))
@@ -1045,6 +1069,19 @@ def internal_x402_receipt(
         stored = db_receipts.get_receipt(config.DB_PATH, payment_key)
         if stored is None:
             raise ReceiptIssueError("paywall_unavailable", 502)
+        if (
+            int(stored["site_id"]) != int(pending["site_id"])
+            or int(stored["client_id"]) != int(pending["client_id"])
+            or stored["path"] != pending["path"]
+            or stored.get("network") != pending["network"]
+        ):
+            log.warning(
+                "x402 receipt conflict site_id=%s client_id=%s path=%s",
+                pending["site_id"],
+                pending["client_id"],
+                pending["path"],
+            )
+            raise ReceiptIssueError("receipt_conflict", 409)
         if now >= int(stored["exp"]):
             raise ReceiptIssueError("token_expired", 401, payment_hash=db_receipts.public_ph(payment_key))
         secret = db_sites.load_origin_secret(config.DB_PATH, site_id=int(site["id"]))
@@ -1053,10 +1090,14 @@ def internal_x402_receipt(
         if isinstance(response_header, str) and response_header:
             issued["payment_response"] = response_header
     except x402.X402Error as exc:
-        content = {"ok": False, "error": exc.code}
+        content: dict[str, object] = {"ok": False, "error": exc.code}
+        headers = {"Cache-Control": "no-store"}
         if exc.reason:
             content["reason"] = exc.reason
-        return JSONResponse(status_code=exc.status, content=content, headers=_NO_STORE)
+        if exc.retry_after:
+            content["retry_after_seconds"] = exc.retry_after
+            headers["Retry-After"] = str(exc.retry_after)
+        return JSONResponse(status_code=exc.status, content=content, headers=headers)
     except ReceiptIssueError as exc:
         return JSONResponse(
             status_code=exc.status,

@@ -806,7 +806,17 @@ def _receipt_result(response: httpx.Response, *, default_retry: int) -> CoreResu
         )
     if status in {400, 401, 402, 403, 409} and _PUBLIC_CODE.fullmatch(error):
         reason = body.get("reason") if isinstance(body.get("reason"), str) else ""
-        return CoreResult(action="rejected", error=error, reason=reason, http_status=status, receipt=body)
+        retry_after = None
+        if status == 409 and "retry_after_seconds" in body:
+            retry_after = _retry_after(response, body, 1)
+        return CoreResult(
+            action="rejected",
+            error=error,
+            reason=reason,
+            http_status=status,
+            receipt=body,
+            retry_after=retry_after,
+        )
     log.warning("core receipt unavailable http %s error %s", status, error or "unavailable")
     return CoreResult(action="unavailable", error="paywall_unavailable")
 

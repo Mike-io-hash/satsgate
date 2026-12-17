@@ -62,7 +62,7 @@ Compose builds this directory and does not publish a port. Caddy is the only pub
 | `SATSGATE_ABUSE_CONTACT` | empty | Bare email included on `GET /`. |
 | `SATSGATE_TERMS_URL` | empty | https URL included on the 402 when set. |
 
-`GET /healthz` returns `{"ok": true, "component": "satsgate-gate", "version": "0.15.7"}`.
+`GET /healthz` returns `{"ok": true, "component": "satsgate-gate", "version": "0.15.8"}`.
 
 ## Turn on x402
 

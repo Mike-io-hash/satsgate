@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 # Load env vars from .env if present. Existing process env wins.
 load_dotenv()
 
-APP_VERSION = "0.21.2"
+APP_VERSION = "0.21.3"
 
 # production is the safe default. Local mock/dev only runs when this is explicit.
 SATSGATE_ENV = os.environ.get("SATSGATE_ENV", "production").strip().lower() or "production"
@@ -162,6 +162,8 @@ MAX_OPEN_CHALLENGES_PER_CLIENT = int(os.environ.get("SATSGATE_MAX_OPEN_CHALLENGE
 # Scope "client" shares a buyer's budget across the account's keys. "key"
 # gives each restricted key (and the account key) its own budget.
 BUYER_CHALLENGE_MAX = _optional_int("SATSGATE_BUYER_CHALLENGE_MAX", 10, minimum=0, maximum=100_000)
+# Quotes that carry a buyer address, across every seller, per rate window.
+BUYER_GLOBAL_QUOTE_MAX = 30
 BUYER_MAX_OPEN_CHALLENGES = _optional_int(
     "SATSGATE_BUYER_MAX_OPEN_CHALLENGES",
     5,

@@ -23,6 +23,7 @@ from typing import Protocol
 
 _PATH = re.compile(r"^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$")
 _DEFAULT_ISS = "https://gate.satsgate.org"
+RECEIPT_STORE_RETAIN_SECONDS = 300
 
 
 class ReceiptError(Exception):
@@ -196,7 +197,11 @@ class MemoryReceiptStore:
     def reserve(self, jti: str, uses: int, exp: int) -> Reservation:
         now = int(time.time())
         with self._lock:
-            stale = [key for key, row in self._rows.items() if int(row["exp"]) <= now and not row["reserved"]]
+            stale = [
+                key
+                for key, row in self._rows.items()
+                if int(row["exp"]) + RECEIPT_STORE_RETAIN_SECONDS <= now and not row["reserved"]
+            ]
             for key in stale:
                 del self._rows[key]
             row = self._rows.get(jti)
