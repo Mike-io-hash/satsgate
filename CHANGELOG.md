@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-18
 
+CLI `satsgate` 0.17.1, `satsgate-proxy` 0.21.4, core 0.22.1 and connect page 0.18.5. Clarity and visual fixes from a real Windows test. No API, database, SDK, hosted gate, or MCP changes; no new dependencies or environment variables.
+
+### Changed
+- The interactive main menu uses the same visual identity as `satsgate help` (cards, cyan commands) on a color terminal. Plain output is unchanged.
+- `satsgate status` spells every command the way the CLI was started, also on a color terminal.
+- `satsgate status` shows the Lightning Address (LUD-21) warning once, in the order problem, impact, fix, with a readable check date such as `checked on 15 Dec 2026`.
+- `satsgate status` shows the "proxy is not running" advice once, and no longer prints a doubled `!` before `Status:`.
+- `satsgate status` says `Status: OK. Lightning Address not checked yet.` when the address has not been checked.
+- `satsgate status` and `satsgate referral` explain that referral credit needs the newer terms, instead of seeming to contradict `Terms: accepted`.
+- Terms grace dates are shown as `31 Dec 2026 (UTC)`.
+- `satsgate email <address>` says it is waiting for confirmation instead of `Ready.`, and lists the alerts that are actually sent.
+- `satsgate site` with no sites shows how to set one up.
+- The `usage:` line of `--help` and argument errors uses the way the CLI was started.
+- The connect page `/connect/confirm-email` has its own screen for confirming an alert email, without the wallet warnings, and tells a network problem apart from an invalid link.
+- Security alert emails and pages describe the full set of alerts, and balance emails point to `python -m satsgate topup`.
+- `satsgate` 0.17.1 requires `satsgate-sdk>=0.11.3` and `satsgate-proxy>=0.21.4`, so one upgrade brings everything.
+
+### Fixed
+- `satsgate-proxy` 0.21.4 prints the full command to use another port when the port is already in use.
+- `satsgate init` in a proxy folder that is already set up no longer ends with `Unexpected error (AttributeError)` after the check.
+
+## [Package release] - 2026-12-18
+
 CLI `satsgate` 0.17.0 and `satsgate-proxy` 0.21.3. No core, hosted gate, SDK, or MCP changes; no new dependencies or environment variables.
 
 ### Added

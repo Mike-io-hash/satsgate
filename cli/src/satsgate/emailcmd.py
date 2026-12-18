@@ -57,7 +57,10 @@ def _emit(console: _Console, body: dict[str, Any], *, human: bool, stdout: TextI
     if human and body["exit_code"] == 0:
         for line in body.get("_lines") or []:
             console.say(line)
-        console.say("Ready." if body["status"] != "removed" else "Ready. Alert email removed.")
+        if body["status"] == "removed":
+            console.say("Ready. Alert email removed.")
+        else:
+            console.say("! Waiting for confirmation.")
         emit_menu(console)
         return 0
     if human:
@@ -175,9 +178,16 @@ def run_email(
     saved = address
     if isinstance(data, dict) and isinstance(data.get("email"), str):
         saved = data["email"]
-    line = (
-        "Alerts for low or zero balance, payout address changes, key rotation, referral rewards and terms deadlines. "
-        f"We sent a link to {saved}; open it to confirm."
-    )
-    body = _body(ok=True, exit_code=0, status="pending_confirmation", email=saved, _lines=[line])
+    lines = [
+        "Alerts for low or zero balance, payout address changes, account key rotation, alert email changes, referral rewards and webhook problems.",
+        (
+            f"We sent a confirmation link to {saved}. Open it within 24 hours to turn alerts on. "
+            "Until then, no alerts are sent to this address."
+        ),
+    ]
+    if isinstance(data, dict) and data.get("alert_email"):
+        lines.append("Your current alert email keeps receiving alerts until the new one is confirmed.")
+    body = _body(ok=True, exit_code=0, status="pending_confirmation", email=saved, _lines=lines)
+    body["confirmed"] = False
+    body["next_step"] = f"Open the confirmation link sent to {saved} within 24 hours."
     return _emit(console, body, human=human, stdout=stdout)

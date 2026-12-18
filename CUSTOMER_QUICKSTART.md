@@ -19,6 +19,8 @@ python -m satsgate init
 
 `python -m satsgate ...` works the same on Windows, macOS and Linux and needs nothing on your `PATH`. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows). Below, `satsgate ...` stands for `uvx satsgate ...` (Option 1) or `python -m satsgate ...` (Option 2): use the one you started with.
 
+On Windows, pip may warn: "The script satsgate.exe is installed in ... which is not on PATH". This is expected and nothing is broken: use python -m satsgate instead of satsgate. If you prefer to type satsgate, add that Scripts folder to your PATH and open a new PowerShell window.
+
 This is the path to integrate **Satsgate** as a *customer* (agent operator).
 
 Notes:
@@ -78,7 +80,7 @@ To set the USDC address, create a one-time link with `POST /v1/client/payee/evm/
 
 A different address turns USDC off on the sites that had it on. On the confirm step, a "USDC on your sites" card appears when a new address would turn USDC off, or when USDC is already off from an earlier change. Its box is ticked. Leave it ticked and the same signature turns those sites on. Untick it and USDC stays off. The alert email says which of those happened: turned back on, turned off with the two steps to open a new link, or left as it was. Signing is free and moves no funds.
 
-Add an alert email (recommended) on the connect page or with `PUT /v1/client/alert-email`, and confirm it from your inbox. You'll get an email whenever a payout address changes. Remove it with `DELETE /v1/client/alert-email`. The address is optional. Satsgate does not use it for marketing.
+Add an alert email (recommended) on the connect page or with `PUT /v1/client/alert-email`, and confirm it from your inbox. You'll get an email about security events such as payout address changes, a low balance, or account key rotation. Remove it with `DELETE /v1/client/alert-email`. The address is optional. Satsgate does not use it for marketing.
 
 ## Rotate the account key
 

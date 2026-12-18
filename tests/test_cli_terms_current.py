@@ -26,7 +26,7 @@ ENV = {
     "SATSGATE_TERMS_GRACE_UNTIL": "2099-01-01",
     "SATSGATE_REFERRALS": "1",
 }
-LINE = "To receive referral credit, accept the current terms: uvx satsgate status --accept-terms"
+LINE = "Referral credit needs the newer terms. Accept them: uvx satsgate status --accept-terms"
 
 
 def _core(tmp_path: Path, **extra: str) -> Core:

@@ -63,7 +63,9 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
                 raise SystemExit(2)
             super().error(message)
 
-    parser = _Parser(prog="satsgate", description="Try, set up, and check a self-hosted satsgate paywall.")
+    # No style (library use, or a test that builds the parser directly): keep the historical prog.
+    prog = "satsgate" if invocation.style() is None else invocation.cli()
+    parser = _Parser(prog=prog, description="Try, set up, and check a self-hosted satsgate paywall.")
     parser.add_argument("--version", action="store_true", help="Print the satsgate, SDK, and proxy versions.")
     sub = parser.add_subparsers(dest="command", parser_class=_Parser)
     init = sub.add_parser("init", help="Write a paywall config for a Lightning Address.")

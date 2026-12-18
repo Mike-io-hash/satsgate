@@ -2371,7 +2371,7 @@ def _terms_event(run: _Run, options: InitOptions, console: _Console, point: str)
     terms = run.terms or {}
     command = _rerun(options, human=console.human, accept_terms=True)
     if terms.get("can_charge") and terms.get("grace_until"):
-        effect = f"Charging continues through {terms['grace_until']} UTC. Accept before then to keep charging."
+        effect = f"{terms_flow.grace_sentence(terms['grace_until'])} Accept before then to keep charging."
     else:
         effect = "Nothing is charged until the owner accepts."
     event = {
@@ -4416,26 +4416,57 @@ def _in_home(root: Path) -> bool:
         return False
 
 
+def _literal_route_path(route: Any) -> str | None:
+    """A concrete HTTP path, or None for a wildcard or a path_regex route."""
+    compiled = getattr(route, "pattern", None)
+    pattern = getattr(compiled, "pattern", None)
+    if not isinstance(pattern, str) or not pattern.startswith("^/") or not pattern.endswith("$"):
+        return None
+    if any(token in pattern for token in ("[^/]", "(?:", ".*", "[", "?", "*")):
+        return None
+    text = re.sub(r"\\(.)", r"\1", pattern[1:-1])
+    if not text.startswith("/") or any(mark in text for mark in "*?["):
+        return None
+    return text
+
+
 def _proxy_route_rows(settings: Settings) -> list[dict[str, Any]]:
+    """Route rows for the live-price check. ``Route`` has no ``path`` field; wildcards are skipped."""
     rows: list[dict[str, Any]] = []
-    for route in settings.routes:
-        if getattr(route, "mcp", None) is not None:
-            rows.append({"kind": "mcp", "path": route.path})
-        else:
-            rows.append({"kind": "api", "path": route.path, "price_sats": int(route.price_sats or 0)})
+    for route in getattr(settings, "routes", ()) or ():
+        policy = getattr(route, "mcp", None)
+        if policy is not None:
+            path = getattr(policy, "literal_path", None)
+            if isinstance(path, str) and path.startswith("/") and not any(mark in path for mark in "*?["):
+                rows.append({"kind": "mcp", "path": path})
+            continue
+        path = _literal_route_path(route)
+        if path is None:
+            continue
+        row: dict[str, Any] = {"kind": "api", "path": path}
+        price = getattr(route, "price_sats", None)
+        if isinstance(price, int) and not isinstance(price, bool):
+            row["price_sats"] = price
+        rows.append(row)
     return rows
 
 
 def _note_running_price(run: _Run, console: _Console, settings: Settings, transport: Any) -> None:
-    """Warn when a proxy that is already running still charges the old price. Best-effort."""
-    if transport is not None and not hasattr(transport, "health"):
+    """Warn when a proxy that is already running still charges the old price. Best-effort.
+
+    A warning never fails the command that asked. Any problem here is ignored.
+    """
+    try:
+        if transport is not None and not hasattr(transport, "health"):
+            return
+        health = None if transport is None else getattr(transport, "health")
+        note = liveprice.note_mismatch(
+            run.warnings, _proxy_route_rows(settings), settings.host, int(settings.port), transport=health
+        )
+        if note:
+            console.step(note)
+    except Exception:
         return
-    health = None if transport is None else getattr(transport, "health")
-    note = liveprice.note_mismatch(
-        run.warnings, _proxy_route_rows(settings), settings.host, int(settings.port), transport=health
-    )
-    if note:
-        console.step(note)
 
 
 def _folder_configured(root: Path, options: InitOptions, existing: _Existing) -> bool:

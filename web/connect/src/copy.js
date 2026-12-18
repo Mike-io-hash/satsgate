@@ -48,18 +48,25 @@ export const COPY = {
   checking: 'Checking the signature on Base…',
   contractWallet: 'This is a smart-contract wallet on Base. USDC on other networks sent to this address may not be recoverable.',
   emailLabel: 'Email for security alerts (recommended)',
-  emailHelp: 'We email you only when your payout address or this email changes. No marketing. Optional.',
+  emailHelp: 'We email you about security events on your account, such as payout address changes or a low balance. No marketing. Optional.',
   emailSaved: 'Check your inbox to confirm. Alerts start after you confirm.',
-  emailRemind: 'Without an alert email, nobody will tell you if your payout address changes.',
+  emailRemind: 'Without an alert email, nobody will tell you if your payout address changes or your balance runs low.',
   addEmail: 'Add email',
   emailDifferent: 'Use a different email',
-  confirmedEmail: "Confirmed ✓. You'll get an email if your payout address changes.",
-  emailLinkInvalid: 'This link is missing, expired, or already used. Ask for a new one with PUT /v1/client/alert-email.',
+  confirmedEmail:
+    "✓ Email confirmed. You'll get an email about low or zero balance, payout address changes, account key rotation, alert email changes, referral rewards and webhook problems.",
+  emailLinkInvalid: 'This link is missing, expired, or already used.',
+  emailLinkNext: 'To get a new one, run: python -m satsgate email you@example.com',
+  emailConfirmHeading: 'Confirm your alert email',
+  emailConfirmButton: 'Confirm email',
+  emailConfirmNote: 'If you did not ask for this, close this page. Nothing changes until you confirm.',
+  emailConfirmRetry: 'We could not confirm right now. Try again in a minute.',
+  emailConfirmTitle: 'Confirm alert email — Satsgate',
 }
 
 export function emailSaveFailed(reason) {
   const text = String(reason || '').replace(/[.。]+$/u, '')
-  return `We couldn't save the email: ${text}. You can add it later with the API.`
+  return `We couldn't save the email: ${text}. You can add it later with python -m satsgate email you@example.com.`
 }
 
 export function confirmEmailSentence(masked, clientId) {

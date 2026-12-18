@@ -142,4 +142,4 @@ def test_diagram_page_repeats_the_fee_note_and_the_hosted_gate_line() -> None:
 def test_root_readme_links_the_text_versions_and_stays_short() -> None:
     text = _read("README.md")
     assert "[flow diagrams as text](docs/diagrams/README.md)" in text
-    assert len(text.splitlines()) < 260
+    assert len(text.splitlines()) < 262

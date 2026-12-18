@@ -1,4 +1,4 @@
-"""CLI 0.17.0 and proxy 0.21.3: menu, sub-flows, email, site, and a busy listen port."""
+"""CLI 0.17.1 and proxy 0.21.4: menu, sub-flows, email, site, and a busy listen port."""
 
 from __future__ import annotations
 
@@ -223,8 +223,9 @@ def test_email_sets_and_removes(tmp_path: Path) -> None:
         stderr=_Stream(tty=True),
     )
     assert code == 0
-    assert "We sent a link to merchant@pay.example" in human_out.getvalue()
-    assert "Ready." in human_out.getvalue()
+    assert "We sent a confirmation link to merchant@pay.example" in human_out.getvalue()
+    assert "Waiting for confirmation." in human_out.getvalue()
+    assert "Ready." not in human_out.getvalue()
     removed = _Stream()
     code = run_email(
         EmailOptions(remove=True, json_mode=True, cwd=tmp_path, api_url="https://api.test"),

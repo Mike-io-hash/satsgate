@@ -10,7 +10,6 @@ import json
 import os
 import sys
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import quote
@@ -611,6 +610,7 @@ def _account_line(line: str) -> bool:
             "Lightning Address:",
             "Terms:",
             "To receive referral credit",
+            "Referral credit needs",
             "Paid service:",
             "LUD-21:",
             "Free unlocks left this month:",
@@ -688,10 +688,15 @@ def _proxy_card_title(body: dict[str, Any]) -> str:
     return "Proxy and routes"
 
 
+def _shown(line: str) -> str:
+    """Spell commands the way this CLI was started, before any color is applied."""
+    return invocation.localize(line)
+
+
 def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) -> list[str]:
     sections = _human_sections(body, has_referral=has_referral)
     if sections["error"]:
-        return ui.card("Error", [str(sections["error"][0])], tone="red", icon=ui.bad)
+        return ui.card("Error", [_shown(str(sections["error"][0]))], tone="red", icon=ui.bad)
     rows: list[str] = []
 
     def add(block: list[str]) -> None:
@@ -704,20 +709,21 @@ def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) 
     if sections["account"]:
         marked = []
         for line in sections["account"]:
+            line = _shown(line)
             if line.startswith("Terms: accepted") or line.startswith("LUD-21: advertises LUD-21 verify"):
                 marked.append(f"{ui.ok} {line}")
             else:
                 marked.append(line)
         add(ui.card("Account", marked))
     if sections["proxy"]:
-        add(ui.card(_proxy_card_title(body), sections["proxy"]))
+        add(ui.card(_proxy_card_title(body), [_shown(line) for line in sections["proxy"]]))
     for line in sections["extra"]:
-        add(ui.line(line))
+        add(ui.line(_shown(line)))
     for line in sections["warnings"]:
-        add(ui.card("! Warning", [line], tone="yellow"))
+        add(ui.card("! Warning", [_shown(line)], tone="yellow"))
     if sections["status"]:
-        status = str(sections["status"])
-        if sections["warnings"]:
+        status = _shown(str(sections["status"]))
+        if sections["warnings"] and not status.startswith("! "):
             add([ui.paint("yellow", ui.warn) + " " + ui.inline(status)])
         else:
             add(ui.line(status))
@@ -738,20 +744,23 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
         if terms["accepted"]:
             lines.append(f"Terms: accepted (version {terms['version']})")
             if has_referral and terms.get("referral_needs_terms") is True:
-                lines.append(f"To receive referral credit, accept the current terms: {invocation.cli()} status --accept-terms")
+                lines.append(f"Referral credit needs the newer terms. Accept them: {invocation.cli()} status --accept-terms")
         elif terms["can_charge"]:
-            lines.append(f"Terms: not accepted yet (version {terms['version']}). Charging continues through {terms['grace_until']} UTC.")
+            lines.append(
+                f"Terms: not accepted yet (version {terms['version']}). {terms_flow.grace_sentence(terms['grace_until'])}"
+            )
         else:
             lines.append(f"Terms: not accepted (version {terms['version']}). Buyers cannot pay until you accept.")
     if (body.get("usdc") or {}).get("payee_flagged"):
         lines.append("Paid service: paused for this account (Lightning and USDC).")
     lud21 = body["lud21"]
     if lud21 is not None:
-        state = {True: "advertises LUD-21 verify", False: "does not advertise LUD-21 verify", None: "not checked"}[
-            lud21["supported"]
-        ]
-        when = f" (checked {lud21['checked_at']})" if lud21.get("checked_at") else ""
-        lines.append(f"LUD-21: {state}{when}")
+        if lud21["supported"] is False:
+            lines.append("LUD-21: not supported by your Lightning Address")
+        else:
+            state = {True: "advertises LUD-21 verify", None: "not checked"}[lud21["supported"]]
+            when = _checked_phrase(lud21.get("checked_at"))
+            lines.append(f"LUD-21: {state}{when}")
     quota = body["quota"] or {}
     lines.append(f"Free unlocks left this month: {quota.get('free_unlocks_left')} ({_reset_phrase(quota.get('resets_at'))})")
     lines.append(_balance_line(body))
@@ -818,9 +827,22 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
                 lines.append(
                     f"  {item['slug']}: not live yet. {why.get('detail') or f'Ask for the reason with {invocation.cli()} status --json.'}"
                 )
-    lines.extend(body["next_steps"])
+    lud21_unsupported = bool(lud21 and lud21.get("supported") is False)
+    guide_fix = guide.guide_step("init", replace=True)
+    for step in body["next_steps"]:
+        if lud21_unsupported and step == guide_fix:
+            continue
+        if _proxy_down(body) and str(step).startswith("The proxy is not answering."):
+            continue
+        lines.append(step)
+    lud21_said = False
     for code in body.get("warnings") or []:
         if not code:
+            continue
+        if str(code) == "lud21_not_supported":
+            if not lud21_said:
+                lines.extend(_lud21_fix_lines())
+                lud21_said = True
             continue
         sentence = _warning_sentence(str(code), body)
         if sentence and sentence not in lines:
@@ -829,17 +851,47 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
     return lines
 
 
-_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-
-
 def _reset_phrase(raw: Any) -> str:
-    if not isinstance(raw, str) or len(raw) < 10:
+    day = terms_flow.human_day(raw)
+    if day is None:
         return f"resets {raw}"
-    try:
-        moment = datetime.strptime(raw[:10], "%Y-%m-%d")
-    except ValueError:
-        return f"resets {raw}"
-    return f"resets on {moment.day} {_MONTHS[moment.month - 1]} {moment.year}"
+    return f"resets on {day}"
+
+
+def _checked_phrase(raw: Any) -> str:
+    day = terms_flow.human_day(raw)
+    if day is None:
+        return ""
+    return f" (checked on {day})"
+
+
+def _proxy_down(body: dict[str, Any]) -> bool:
+    mode = body.get("mode")
+    proxy = body.get("proxy") if isinstance(body.get("proxy"), dict) else None
+    return mode not in {"protect", "sdk", "gate"} and proxy is not None and proxy.get("running") is False
+
+
+def _lud21_fix_lines() -> list[str]:
+    data = guide.providers()
+    names = ", ".join(data["providers"])
+    command = (
+        f"{invocation.cli()} init --lightning-address YOUR_NEW_LIGHTNING_ADDRESS --replace-lightning-address"
+    )
+    return [
+        (
+            "! Your Lightning Address does not support automatic payment checks (LUD-21). "
+            "Buyers can still pay, but agents must send the payment proof (preimage) by hand."
+        ),
+        f"To fix it: get a Lightning Address that supports LUD-21, then run: {command}",
+        (
+            f"Providers that supported it on {data['checked_on']}: {names}. "
+            "Satsgate checks your own address, and that check is what counts."
+        ),
+    ]
+
+
+def _address_not_checked(body: dict[str, Any]) -> bool:
+    return any(str(step).startswith("Run satsgate status --check-address") for step in body.get("next_steps") or [])
 
 
 def _balance_line(body: dict[str, Any]) -> str:
@@ -898,4 +950,6 @@ def _status_line(body: dict[str, Any]) -> str:
     gate = body.get("gate") if isinstance(body.get("gate"), dict) else None
     if mode == "gate" and (not gate or not gate.get("live") or (sites and sites.get("live") == 0 and sites.get("count"))):
         return "! Status: site not live yet"
+    if _address_not_checked(body):
+        return "Status: OK. Lightning Address not checked yet."
     return "Status: OK."

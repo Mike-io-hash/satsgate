@@ -7,7 +7,7 @@ import { getAddress } from 'ethers'
 import { ApiError, getConfig, getEmailPreview, getSession, postAlertEmail, postChallenge, postEmailConfirm, postVerify } from './api.js'
 import { formatAddressBlocks } from './address.js'
 import { cardView } from './card-view.js'
-import { confirmView, renderConfirmScreen } from './confirm-email.js'
+import { confirmView, emailConfirmFailure, renderEmailPage } from './confirm-email.js'
 import {
   BASE_USDC_URL,
   COPY,
@@ -401,10 +401,7 @@ function renderProblem() {
 }
 
 function renderEmailConfirm() {
-  const view = confirmView(state.confirm)
-  const panel = h('section', {}, [])
-  renderConfirmScreen(document, panel, view, () => submitEmailConfirm())
-  shell(panel)
+  renderEmailPage(document, root, confirmView(state.confirm), () => submitEmailConfirm())
 }
 
 function render() {
@@ -599,8 +596,8 @@ async function loadEmailConfirm() {
   try {
     const preview = await getEmailPreview(state.emailToken)
     state.confirm = { pending: preview.alert_email_pending, clientId: preview.client_id }
-  } catch {
-    state.confirm = { invalid: true }
+  } catch (error) {
+    state.confirm = emailConfirmFailure(error, state.confirm)
   }
   render()
 }
@@ -610,10 +607,11 @@ async function submitEmailConfirm() {
   state.busy = true
   render()
   try {
-    await postEmailConfirm(state.emailToken)
-    state.confirm = { done: true }
-  } catch {
-    state.confirm = { invalid: true }
+    const confirmed = await postEmailConfirm(state.emailToken)
+    const clientId = (confirmed && confirmed.client_id) || (state.confirm && state.confirm.clientId)
+    state.confirm = { done: true, clientId }
+  } catch (error) {
+    state.confirm = emailConfirmFailure(error, state.confirm)
   } finally {
     state.busy = false
     render()

@@ -246,7 +246,12 @@ def run_site(
                 "routes": _routes(site),
             }
         )
-    lines = [_line(site) for site in sites] or ["No hosted gate sites on this account."]
+    lines = [_line(site) for site in sites]
+    if not lines:
+        lines = [
+            "No hosted gate sites on this account.",
+            f"To set one up: {invocation.cli()} init --mode gate",
+        ]
     return _emit(
         console,
         _body(ok=True, exit_code=0, status="shown", count=len(public), sites=public),
