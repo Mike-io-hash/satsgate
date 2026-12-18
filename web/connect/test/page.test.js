@@ -79,6 +79,9 @@ describe('error copy', () => {
       smart_wallet_not_on_base: 'This smart wallet is not on Base. Deploy it on Base, or use another wallet.',
       smart_wallet_check_unavailable:
         'We could not reach Base to check this wallet. Nothing changed. Try again in a minute.',
+      alert_email_already_set: 'Change it with python -m satsgate email you@example.com.',
+      email_unavailable:
+        'Alert email is not available on this server. You can add it later with python -m satsgate email you@example.com.',
       connect_link_invalid:
         'This link is missing, expired, or already used. Ask for a new one with POST /v1/client/payee/evm/connect using your account key.',
       rate_limited: 'Too many attempts. Wait a minute and try again.',

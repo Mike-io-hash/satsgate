@@ -4417,14 +4417,37 @@ def _in_home(root: Path) -> bool:
 
 
 def _literal_route_path(route: Any) -> str | None:
-    """A concrete HTTP path, or None for a wildcard or a path_regex route."""
+    """A concrete HTTP path, or None for a wildcard or a path_regex route.
+
+    A glob compiled by the proxy escapes a literal ``+ ( | {`` and never writes a
+    shorthand such as ``\\d``. A hand-written ``path_regex`` that still has those
+    marks is not a single path, so it is skipped.
+    """
     compiled = getattr(route, "pattern", None)
     pattern = getattr(compiled, "pattern", None)
     if not isinstance(pattern, str) or not pattern.startswith("^/") or not pattern.endswith("$"):
         return None
     if any(token in pattern for token in ("[^/]", "(?:", ".*", "[", "?", "*")):
         return None
-    text = re.sub(r"\\(.)", r"\1", pattern[1:-1])
+    body = pattern[1:-1]
+    out: list[str] = []
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char == "\\":
+            if index + 1 >= len(body):
+                return None
+            escaped = body[index + 1]
+            if escaped in "dwsDWS":
+                return None
+            out.append(escaped)
+            index += 2
+            continue
+        if char in "+(|{":
+            return None
+        out.append(char)
+        index += 1
+    text = "".join(out)
     if not text.startswith("/") or any(mark in text for mark in "*?["):
         return None
     return text

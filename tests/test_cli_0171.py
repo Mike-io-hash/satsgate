@@ -19,7 +19,7 @@ import pytest
 from init_harness import API, Bound, Scripted, invoke, options
 from satsgate import __version__, guide, invocation
 from satsgate.helpcmd import menu_rows, run_help, run_menu
-from satsgate.init import InitOptions, _proxy_route_rows, run_init
+from satsgate.init import InitOptions, _literal_route_path, _proxy_route_rows, run_init
 from satsgate.status import StatusOptions, _human_lines, _render_status, run_status
 from satsgate.ui import Ui, strip_ansi
 from test_init_proxy import _close, _core
@@ -677,6 +677,43 @@ def test_route_rows_skip_wildcards_and_keep_mcp() -> None:
         {"kind": "mcp", "path": "/mcp"},
         {"kind": "api", "path": "/weather", "price_sats": 15},
     ]
+
+
+def test_literal_route_path_keeps_globs_and_skips_regex() -> None:
+    from satsgate_proxy.match import compile_glob
+
+    class _Route:
+        def __init__(self, pattern: str) -> None:
+            self.pattern = compile_glob(pattern) if pattern.startswith("/") else type("P", (), {"pattern": pattern})()
+            self.mcp = None
+            self.price_sats = 10
+
+    def path_of(pattern: str) -> str | None:
+        if pattern.startswith("/"):
+            route = _Route(pattern)
+        else:
+            route = type("R", (), {"pattern": type("P", (), {"pattern": pattern})(), "mcp": None})()
+        return _literal_route_path(route)
+
+    assert path_of("/weather") == "/weather"
+    assert path_of("/v1.0") == "/v1.0"
+    assert path_of("/a+b") == "/a+b"
+    assert path_of("/foo(bar)") == "/foo(bar)"
+    assert path_of("/a|b") == "/a|b"
+    assert path_of("/a{b}") == "/a{b}"
+    assert path_of("/file\\d") == "/file\\d"
+    assert path_of("/paid/**") is None
+    assert path_of("/weather/*") is None
+    assert path_of(r"^/v1/items/\d+$") is None
+    assert path_of(r"^/v1/items/\w+$") is None
+    assert path_of(r"^/v1/items/\s+$") is None
+    assert path_of(r"^/v1/items/\D+$") is None
+    assert path_of(r"^/v1/items/\W+$") is None
+    assert path_of(r"^/v1/items/\S+$") is None
+    assert path_of(r"^/v1/items/.+$") is None
+    assert path_of(r"^/a|b$") is None
+    assert path_of(r"^/a(b)$") is None
+    assert path_of(r"^/a{2}$") is None
 
 
 def test_init_rerun_in_a_configured_proxy_folder_finishes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

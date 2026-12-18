@@ -47,17 +47,17 @@
   "allowlist": [
     {
       "file": "web/connect/test/page.test.js",
-      "line": 130,
+      "line": 133,
       "reason": "Locale identifier on a date-format assertion."
     },
     {
       "file": "web/connect/test/page.test.js",
-      "line": 94,
+      "line": 97,
       "reason": "Negative check that connect copy does not use a retired word."
     },
     {
       "file": "web/connect/test/page.test.js",
-      "line": 218,
+      "line": 221,
       "reason": "Negative check that connect copy does not use a retired word."
     },
     {
