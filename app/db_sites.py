@@ -595,11 +595,17 @@ def _routes_for(conn, site_id: int) -> list[dict]:
     return [_route_public(row) for row in rows]
 
 
-def _owned(conn, *, client_id: int, slug: str):
-    return conn.execute(
+def _owned(conn, *, client_id: int, slug: str, project_id: int | None = None):
+    row = conn.execute(
         "SELECT * FROM sites WHERE slug = ? AND client_id = ?",
         (slug, int(client_id)),
     ).fetchone()
+    if row is None or project_id is None:
+        return row
+    stored = row["project_id"]
+    if stored is None or int(stored) != int(project_id):
+        return None
+    return row
 
 
 def create_site(
@@ -614,6 +620,7 @@ def create_site(
     max_sites: int,
     terms_version: str | None = None,
     resolver=None,
+    project_id: int | None = None,
 ) -> dict:
     slug = clean_slug(slug)
     display_name = clean_display_name(display_name)
@@ -638,8 +645,8 @@ def create_site(
                 INSERT INTO sites(
                   client_id, slug, display_name, description, origin_url, status, listed,
                   origin_secret_ciphertext, secret_fingerprint, created_at, updated_at, approved_at,
-                  terms_version, terms_accepted_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  terms_version, terms_accepted_at, project_id
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     int(client_id),
@@ -656,6 +663,7 @@ def create_site(
                     approved_at,
                     accepted,
                     now if accepted else None,
+                    int(project_id) if project_id is not None else None,
                 ),
             )
         except Exception as exc:  # noqa: BLE001
@@ -673,22 +681,28 @@ def create_site(
     return public
 
 
-def list_sites_for_client(db_path: str, *, client_id: int) -> list[dict]:
+def list_sites_for_client(db_path: str, *, client_id: int, project_id: int | None = None) -> list[dict]:
     with _connect(db_path) as conn:
-        rows = conn.execute(
-            "SELECT * FROM sites WHERE client_id = ? ORDER BY slug",
-            (int(client_id),),
-        ).fetchall()
+        if project_id is None:
+            rows = conn.execute(
+                "SELECT * FROM sites WHERE client_id = ? ORDER BY slug",
+                (int(client_id),),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM sites WHERE client_id = ? AND project_id = ? ORDER BY slug",
+                (int(client_id), int(project_id)),
+            ).fetchall()
         return [_site_owner(row, _routes_for(conn, int(row["id"]))) for row in rows]
 
 
-def get_site_for_client(db_path: str, *, client_id: int, slug: str) -> dict | None:
+def get_site_for_client(db_path: str, *, client_id: int, slug: str, project_id: int | None = None) -> dict | None:
     try:
         slug = clean_slug(slug)
     except ValueError:
         return None
     with _connect(db_path) as conn:
-        row = _owned(conn, client_id=client_id, slug=slug)
+        row = _owned(conn, client_id=client_id, slug=slug, project_id=project_id)
         if row is None:
             return None
         return _site_owner(row, _routes_for(conn, int(row["id"])))
@@ -710,6 +724,7 @@ def update_site(
     set_x402_mode: bool = False,
     accept_terms: str | None = None,
     resolver=None,
+    project_id: int | None = None,
 ) -> dict | None:
     slug = clean_slug(slug)
     if (
@@ -744,7 +759,7 @@ def update_site(
     now = int(time.time())
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = _owned(conn, client_id=client_id, slug=slug)
+        row = _owned(conn, client_id=client_id, slug=slug, project_id=project_id)
         if row is None:
             conn.execute("ROLLBACK")
             return None
@@ -814,7 +829,7 @@ def update_site(
                 int(client_id),
             ),
         )
-        updated = _owned(conn, client_id=client_id, slug=slug)
+        updated = _owned(conn, client_id=client_id, slug=slug, project_id=project_id)
         public = _site_owner(updated, _routes_for(conn, int(updated["id"])))
         conn.execute("COMMIT")
     approved = maybe_auto_approve(db_path, slug=slug)
@@ -886,14 +901,14 @@ def record_origin_attempt(db_path: str, *, site_id: int, now: int) -> bool:
     return True
 
 
-def delete_site(db_path: str, *, client_id: int, slug: str) -> bool:
+def delete_site(db_path: str, *, client_id: int, slug: str, project_id: int | None = None) -> bool:
     try:
         slug = clean_slug(slug)
     except ValueError:
         return False
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = _owned(conn, client_id=client_id, slug=slug)
+        row = _owned(conn, client_id=client_id, slug=slug, project_id=project_id)
         if row is None:
             conn.execute("ROLLBACK")
             return False
@@ -902,13 +917,13 @@ def delete_site(db_path: str, *, client_id: int, slug: str) -> bool:
     return True
 
 
-def rotate_site_secret(db_path: str, *, client_id: int, slug: str) -> dict | None:
+def rotate_site_secret(db_path: str, *, client_id: int, slug: str, project_id: int | None = None) -> dict | None:
     slug = clean_slug(slug)
     secret, blob, fingerprint = _new_origin_secret()
     now = int(time.time())
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = _owned(conn, client_id=client_id, slug=slug)
+        row = _owned(conn, client_id=client_id, slug=slug, project_id=project_id)
         if row is None:
             conn.execute("ROLLBACK")
             return None
@@ -921,7 +936,7 @@ def rotate_site_secret(db_path: str, *, client_id: int, slug: str) -> dict | Non
             """,
             (blob, fingerprint, now, int(row["id"])),
         )
-        updated = _owned(conn, client_id=client_id, slug=slug)
+        updated = _owned(conn, client_id=client_id, slug=slug, project_id=project_id)
         public = _site_owner(updated, _routes_for(conn, int(updated["id"])))
         conn.execute("COMMIT")
     public["origin_secret"] = secret
@@ -951,6 +966,7 @@ def add_route(
     max_routes: int,
     price_currency: str = "sats",
     price_usd_atomic: int | None = None,
+    project_id: int | None = None,
 ) -> dict:
     slug = clean_slug(slug)
     path = require_route_pattern(clean_path(path_pattern))
@@ -959,7 +975,7 @@ def add_route(
     now = int(time.time())
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        site = _owned(conn, client_id=client_id, slug=slug)
+        site = _owned(conn, client_id=client_id, slug=slug, project_id=project_id)
         if site is None:
             conn.execute("ROLLBACK")
             raise ValueError("site_not_found")
@@ -1008,6 +1024,7 @@ def update_route(
     price_currency: str | None = None,
     price_usd_atomic: int | None = None,
     set_price: bool = False,
+    project_id: int | None = None,
 ) -> dict | None:
     slug = clean_slug(slug)
     if (
@@ -1027,7 +1044,7 @@ def update_route(
     now = int(time.time())
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        site = _owned(conn, client_id=client_id, slug=slug)
+        site = _owned(conn, client_id=client_id, slug=slug, project_id=project_id)
         if site is None:
             conn.execute("ROLLBACK")
             return None
@@ -1091,7 +1108,7 @@ def update_route(
     return public
 
 
-def delete_route(db_path: str, *, client_id: int, slug: str, route_id: int) -> bool:
+def delete_route(db_path: str, *, client_id: int, slug: str, route_id: int, project_id: int | None = None) -> bool:
     try:
         slug = clean_slug(slug)
     except ValueError:
@@ -1099,7 +1116,7 @@ def delete_route(db_path: str, *, client_id: int, slug: str, route_id: int) -> b
     now = int(time.time())
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        site = _owned(conn, client_id=client_id, slug=slug)
+        site = _owned(conn, client_id=client_id, slug=slug, project_id=project_id)
         if site is None:
             conn.execute("ROLLBACK")
             return False

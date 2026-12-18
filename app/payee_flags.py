@@ -259,6 +259,22 @@ def startup_pass(*, now: int | None = None) -> str:
             address = row["payee_evm_address"]
             if isinstance(address, str) and address and ofac.listed_without_screening(address):
                 block_address(conn, client_id=int(row["id"]), address=address, source="startup", now=now)
+        project_rows = conn.execute(
+            """
+            SELECT p.client_id, p.payee_evm_address
+            FROM projects p
+            JOIN clients c ON c.id = p.client_id
+            WHERE c.payee_flagged_at IS NOT NULL
+              AND p.deleted_at IS NULL
+              AND p.payee_evm_verified_at IS NOT NULL
+              AND p.payee_evm_address IS NOT NULL
+            ORDER BY p.id
+            """
+        ).fetchall()
+        for row in project_rows:
+            address = row["payee_evm_address"]
+            if isinstance(address, str) and address and ofac.listed_without_screening(address):
+                block_address(conn, client_id=int(row["client_id"]), address=address, source="startup", now=now)
         conn.execute(
             "INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
             (STARTUP_PASS, int(now)),

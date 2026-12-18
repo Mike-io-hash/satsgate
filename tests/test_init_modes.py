@@ -127,7 +127,7 @@ def test_human_picks_protect_or_sdk_and_an_invalid_answer_is_asked_again(core: C
     summary = modes.prices_summary(loaded, "satsgate-prices.json", "off")
     _closing(out, modes.closing_lines("protect", "api", summary))
     assert not (protect_dir / "satsgate-proxy.yaml").exists()
-    sdk_in = Scripted(["3\n", "\n", "merchant@pay.example\n", "n\n", "\n", "n\n"], tty=True)
+    sdk_in = Scripted(["3\n", "\n", "shop@pay.example\n", "n\n", "\n", "n\n"], tty=True)
     code, _body, out, err = invoke(
         sdk_dir,
         core.transport,

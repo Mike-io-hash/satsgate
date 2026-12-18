@@ -11,6 +11,11 @@ from .ledger import take_live_fee
 def _spend_locked(conn, *, client_id: int, payment_hash: str, cost: int, resource, api_key_id, now: int) -> dict:
     """Debit the locked formula fee, or nothing in test mode. ``charged`` is 0 or 1."""
     fee, test_mode = resolve_fee(conn, payment_hash, int(cost))
+    challenge = conn.execute(
+        "SELECT project_id FROM paywall_challenges WHERE payment_hash = ?",
+        (payment_hash,),
+    ).fetchone()
+    project_id = None if challenge is None or challenge["project_id"] is None else int(challenge["project_id"])
     spent = take_live_fee(
         conn,
         client_id=int(client_id),
@@ -21,6 +26,7 @@ def _spend_locked(conn, *, client_id: int, payment_hash: str, cost: int, resourc
         api_key_id=api_key_id,
         now=int(now),
         test_mode=test_mode,
+        project_id=project_id,
     )
     charged_msat = int(spent["charged_msat"])
     return {

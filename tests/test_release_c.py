@@ -98,7 +98,7 @@ def test_t_c_1_4_versions_match() -> None:
     assert '__version__ = "0.11.3"' in _text(ROOT / "sdk" / "python" / "src" / "satsgate_sdk" / "__init__.py")
     assert projects[ROOT / "proxy" / "pyproject.toml"]["version"] == "0.21.2"
     assert '__version__ = "0.21.2"' in _text(ROOT / "proxy" / "src" / "satsgate_proxy" / "__init__.py")
-    assert 'APP_VERSION = "0.21.3"' in _text(ROOT / "app" / "config.py")
+    assert 'APP_VERSION = "0.22.0"' in _text(ROOT / "app" / "config.py")
     assert '__version__ = "0.15.8"' in _text(ROOT / "gate" / "src" / "satsgate_gate" / "__init__.py")
     assert projects[ROOT / "mcp" / "pyproject.toml"]["version"] == "0.15.1"
     assert '__version__ = "0.15.1"' in _text(ROOT / "mcp" / "src" / "satsgate_mcp" / "__init__.py")

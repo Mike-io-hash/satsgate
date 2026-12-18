@@ -160,7 +160,7 @@ def test_erc6492_wrapper_deploys_through_the_pinned_validator(tmp_path):
     # The signed message really is what encode_defunct hashes. A wrong key
     # wrapped the same way is rejected by the wallet the validator deploys.
     stranger = Account.create()
-    module = _load_app(tmp_path)
+    module = _load_app(tmp_path / "second")
     importlib.import_module("app.evm_rpc").poster = _tester_poster(tester, sender)
     with TestClient(module.app) as http:
         key = _buy(http)

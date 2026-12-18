@@ -1,8 +1,10 @@
 """Monthly free quota. Remaining is ``max(0, quota - used)`` for the UTC month.
 
-Used counts live on the bucket, not as a decremented remainder. A payee change
-moves this account's own used count from the old bucket to the new one (sum,
-not max). The slot is committed only when a live unlock succeeds.
+Each account has its own bucket, ``acct:<client_id>``. Projects under that
+account share it. Used counts live on the bucket, not as a decremented
+remainder. When an account's bucket id changes, ``sync_membership`` moves that
+account's own used count onto the new bucket (sum, not max). The slot is
+committed only when a live unlock succeeds.
 """
 
 from __future__ import annotations
@@ -54,29 +56,16 @@ def reset_displays(now: int, tz_name: str | None = None) -> tuple[str, str]:
 
 
 def bucket_id_for(conn: sqlite3.Connection, client_id: int) -> str:
-    """One bucket. Verified EVM payee, else Lightning Address, else the client id.
+    """One bucket per account. Projects under the account share it.
 
-    An account with both payees shares the EVM bucket. That is the verified
-    payout. Lightning-only accounts that use the same address share a different
-    bucket. Documented in the pricing notes.
+    A payee change does not move the account onto another account's quota.
+    ``sync_membership`` still carries this account's own used count forward
+    when an older ``evm:``, ``ln:``, or ``client:`` bucket is replaced.
     """
-    row = conn.execute(
-        """
-        SELECT payee_lightning_address, payee_evm_address, payee_evm_verified_at
-        FROM clients WHERE id = ?
-        """,
-        (int(client_id),),
-    ).fetchone()
+    row = conn.execute("SELECT id FROM clients WHERE id = ?", (int(client_id),)).fetchone()
     if row is None:
         raise ValueError("client does not exist")
-    evm = row["payee_evm_address"]
-    verified = row["payee_evm_verified_at"]
-    if evm and verified is not None:
-        return "evm:" + str(evm).strip().lower()
-    lightning = row["payee_lightning_address"]
-    if lightning and str(lightning).strip():
-        return "ln:" + str(lightning).strip().lower()
-    return f"client:{int(client_id)}"
+    return f"acct:{int(client_id)}"
 
 
 def _bucket_used(conn: sqlite3.Connection, bucket_id: str, period: str) -> int:

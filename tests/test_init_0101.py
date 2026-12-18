@@ -147,7 +147,13 @@ def test_person_is_asked_and_no_is_the_default(tmp_path: Path, core: Core, first
 def test_person_yes_opens_a_new_account_with_its_own_key(tmp_path: Path, core: Core, first: tuple[Path, int]) -> None:
     work = _foreign(tmp_path, first, "yes")
     old = _api_key(work)
-    code, _body, out, err = _protect(work, core, json_mode=False, stdin=Scripted(["y\n"] + ["\n"] * 12, tty=True))
+    code, _body, out, err = _protect(
+        work,
+        core,
+        json_mode=False,
+        lightning_address="other@wallet.example",
+        stdin=Scripted(["y\n"] + ["\n"] * 12, tty=True),
+    )
     assert code == 0, out + err
     new = _api_key(work)
     assert new != old and new.startswith("sgr_")
@@ -158,7 +164,7 @@ def test_person_yes_opens_a_new_account_with_its_own_key(tmp_path: Path, core: C
 def test_agent_fix_opens_a_new_account_with_its_own_key(tmp_path: Path, core: Core, first: tuple[Path, int]) -> None:
     work = _foreign(tmp_path, first, "replace")
     old = _api_key(work)
-    code, body, out, err = _protect(work, core, replace_api_key=True)
+    code, body, out, err = _protect(work, core, replace_api_key=True, lightning_address="other@wallet.example")
     assert code == 0, out + err
     assert body["files"][".env"] == "updated"
     new = _api_key(work)
@@ -191,12 +197,12 @@ def test_the_folder_of_the_account_is_unchanged(core: Core, first: tuple[Path, i
 
 def test_key_of_another_account_is_named_and_does_not_block(tmp_path: Path, core: Core, first: tuple[Path, int]) -> None:
     work = _folder(tmp_path, "other")
-    code, body, out, err = _protect(work, core)
+    code, body, out, err = _protect(work, core, lightning_address="other@wallet.example")
     assert code == 0, out + err
     own = int(body["account"]["client_id"])
     (work / ".env").write_bytes((first[0] / ".env").read_bytes())
     env_before = (work / ".env").read_bytes()
-    code, body, out, err = _protect(work, core)
+    code, body, out, err = _protect(work, core, lightning_address="other@wallet.example")
     assert code == 0, out + err
     actions = [item for item in body["action_required"] if item["reason"] == "api_key_other_account"]
     assert len(actions) == 1
@@ -206,7 +212,7 @@ def test_key_of_another_account_is_named_and_does_not_block(tmp_path: Path, core
     )
     assert actions[0]["command"].endswith(" --replace-api-key")
     assert (work / ".env").read_bytes() == env_before
-    code, body, out, err = _protect(work, core, replace_api_key=True)
+    code, body, out, err = _protect(work, core, replace_api_key=True, lightning_address="other@wallet.example")
     assert code == 0, out + err
     assert _owner(core, _api_key(work)) == own
     assert not any(item["reason"] == "api_key_other_account" for item in body["action_required"])
