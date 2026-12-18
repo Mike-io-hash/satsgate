@@ -92,7 +92,7 @@ def test_status_protect_api_mcp_and_sdk(core: Core, work: Path) -> None:
     assert guide_line in lines
     mcp = work / "mcp"
     mcp.mkdir()
-    assert invoke(mcp, core.transport, mode="protect", kind="mcp", prices=MCP_PRICES, usdc="off")[0] == 0
+    assert invoke(mcp, core.transport, mode="protect", kind="mcp", prices=MCP_PRICES, usdc="off", lightning_address="mcp@pay.example")[0] == 0
     code, body, _out, _err = status(mcp, core)
     lines = _lines(body)
     assert "Mode: protect (inside your Python app), MCP server" in lines
@@ -103,14 +103,14 @@ def test_status_protect_api_mcp_and_sdk(core: Core, work: Path) -> None:
     assert "unpaid call to a priced tool" in "\n".join(lines)
     sdk = work / "sdk"
     sdk.mkdir()
-    assert invoke(sdk, core.transport, mode="sdk", prices=PRICES, usdc="off")[0] == 0
+    assert invoke(sdk, core.transport, mode="sdk", prices=PRICES, usdc="off", lightning_address="sdk@pay.example")[0] == 0
     code, body, _out, _err = status(sdk, core)
     lines = _lines(body)
     assert "Mode: SDK (your own code)" in lines
     assert 'Your code: price = PriceList.load("satsgate-prices.json").lookup(method, path) gives the price of a request, or None when it is free.' in lines
     missing = work / "missing"
     missing.mkdir()
-    assert invoke(missing, core.transport, mode="protect", prices=PRICES, usdc="off")[0] == 0
+    assert invoke(missing, core.transport, mode="protect", prices=PRICES, usdc="off", lightning_address="missing@pay.example")[0] == 0
     (missing / "satsgate-prices.json").unlink()
     code, body, _out, _err = status(missing, core)
     assert "prices_file_unreadable" in body["warnings"]
@@ -118,7 +118,7 @@ def test_status_protect_api_mcp_and_sdk(core: Core, work: Path) -> None:
     assert "Proxy config: not found" not in _lines(body)
     broken = work / "broken"
     broken.mkdir()
-    assert invoke(broken, core.transport, mode="protect", usdc="off")[0] == 0
+    assert invoke(broken, core.transport, mode="protect", usdc="off", lightning_address="broken@pay.example")[0] == 0
     (broken / "satsgate-prices.json").write_text("{", encoding="utf-8")
     code, body, _out, _err = status(broken, core)
     assert "prices_file_unreadable" in body["warnings"]

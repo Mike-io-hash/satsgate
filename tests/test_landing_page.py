@@ -68,7 +68,7 @@ def test_prices_come_from_the_plans_document() -> None:
         code=None,
     )
     assert "7 free unlocks a month." in changed
-    assert "7 free live unlocks a month, shared by accounts that pay out to the same Lightning Address." in changed
+    assert "7 free live unlocks a month for each account, across all of its projects." in changed
     assert (
         "After that, paid from a prepaid balance you top up from 2,500 sats or 2.5 USDC. "
         "Fee per paid request, from your prepaid sats balance: 3 sats, or 5% of the price if lower. "
@@ -434,7 +434,7 @@ _APPROVED = (
     "Buyers and their agents get a 402 with a Lightning invoice and, if you turn it on, USDC on Base.",
     "They pay your wallet directly. Satsgate checks the payment. Your proxy or your server then serves the request.",
     "Pricing",
-    "500 free live unlocks a month, shared by accounts that pay out to the same Lightning Address.",
+    "500 free live unlocks a month for each account, across all of its projects.",
     "After that, paid from a prepaid balance you top up from 1,000 sats or 1 USDC. Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists.",
     "Buyers pay you directly: Satsgate takes no cut of their payment.",
     "No KYC and non-custodial. Satsgate never holds, receives, or forwards the buyer's payment.",
@@ -477,7 +477,7 @@ _READING_ORDER = (
     "Buyers and their agents get a 402 with a Lightning invoice and, if you turn it on, USDC on Base.",
     "They pay your wallet directly. Satsgate checks the payment. Your proxy or your server then serves the request.",
     "Pricing",
-    "500 free live unlocks a month, shared by accounts that pay out to the same Lightning Address.",
+    "500 free live unlocks a month for each account, across all of its projects.",
     "After that, paid from a prepaid balance you top up from 1,000 sats or 1 USDC. Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists.",
     "Buyers pay you directly: Satsgate takes no cut of their payment.",
     "No KYC and non-custodial. Satsgate never holds, receives, or forwards the buyer's payment.",
@@ -806,7 +806,7 @@ print(json.dumps(plans_document()))
     assert document["topup_min_sats"] == 1000
     assert document["topup_min_usd_atomic"] == 1_000_000
     assert document["usdc_floor_usd_atomic"] == 1000
-    assert "500 free live unlocks a month, shared by accounts that pay out to the same Lightning Address." in page
+    assert "500 free live unlocks a month for each account, across all of its projects." in page
     assert (
         "After that, paid from a prepaid balance you top up from 1,000 sats or 1 USDC. "
         "Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. "

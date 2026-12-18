@@ -320,9 +320,6 @@ function emailBlock() {
           },
         }, [COPY.addEmail])
       : null,
-    reminder
-      ? h('button', { type: 'button', class: 'ghost', click: () => requestChallenge() }, [COPY.continueWithout])
-      : null,
   ])
 }
 

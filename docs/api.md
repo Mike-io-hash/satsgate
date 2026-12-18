@@ -95,9 +95,53 @@ Reporting:
 - `GET /v1/usage/daily?days=30` with `X-Api-Key: ...` → daily series (UTC)
 - `GET /v1/usage/forecast` with `X-Api-Key: ...` → runway in millisatoshis. It does not recommend a purchase.
 
+## Projects
+
+One account can hold many projects. The free monthly quota is shared by every project of that account (`500` unlocks). A Lightning Address or a verified EVM payout address belongs to one account. Projects in the same account may share it. A project may set its own payout address or inherit the account address.
+
+Create a project with the account key (`sg_`). The response includes the project and a project key (`sgp_`), shown once.
+
+- `POST /v1/projects` with `{"name": "freight-api"}` and an optional `payee_lightning_address`
+- `GET /v1/projects` lists active projects
+- `GET /v1/projects/{name}` reads one project. A project key can read only its own name
+- `GET /v1/project` is the project key's own status. An account key uses `GET /v1/projects`
+- `DELETE /v1/projects/{name}` revokes that project's keys and disables its sites. The name can be used again
+- `POST /v1/projects/{name}/rotate-key` replaces that project's key and leaves every other key in place
+- `POST /v1/projects/{name}/payee` sets or clears the project's Lightning Address. An empty value inherits the account address
+- `POST /v1/projects/{name}/payee/evm/challenge`, `POST /v1/projects/{name}/payee/evm`, and `POST /v1/projects/{name}/payee/evm/connect` verify an EVM payout address for that project. The connect link works with `/v1/connect/evm`
+
+`GET /v1/client` includes the same project list.
+
+A project key (`sgp_`) can:
+
+- run paywall calls for its project (`/v1/paywall/challenge`, `verify`, `status`, `charge`, `x402/verify`, `x402/settle`)
+- create and manage hosted-gate sites that belong to its project, within the account site cap
+- read `GET /v1/project` and `GET /v1/projects/{its own name}` without `balance_msat`, `balance_sats`, or `credits`
+- request a Lightning or USDC top-up invoice for the parent account, without reading the balance
+- call `POST /v1/client/payee/check`
+
+A project key cannot read `GET /v1/balance`, `GET /v1/client`, `GET /v1/ledger`, or `GET /v1/usage/*`. It cannot create, list, or delete projects, rotate keys, change any payout address, accept terms, set an alert email, manage referrals, webhooks, or `/v1/api-keys`. Another project's site is `404 site_not_found`. Another project's status is `404 project_not_found`. `POST /v1/accounts` with a project key is `403 insufficient_scope` and creates no account.
+
+`POST /v1/client/payee/check` accepts the account key or a project key. The body may include `lightning_address`. When it is omitted, the call checks the caller's effective Lightning Address. A successful result is cached per address for `SATSGATE_PAYEE_CHECK_CACHE_SECONDS` (600 seconds by default). A failure is not cached. Buyer challenges still mint a fresh invoice.
+
+Project names are 1 to 64 characters: lowercase letters, digits, hyphens, underscores, or dots, starting and ending with a letter or digit, without `..`.
+
+| `error` | HTTP | Meaning |
+| --- | --- | --- |
+| `invalid_project_name` | 400 | The name does not match the rules above. |
+| `project_exists` | 409 | This account already has an active project with that name. |
+| `project_not_found` | 404 | No active project with that name was found in this account. |
+| `project_limit` | 409 | The account is at the active cap (`reason` `active_limit`) or the daily cap (`reason` `daily_limit`, with `Retry-After`). |
+| `payee_in_other_account` | 409 | That payout address is already linked to another account. |
+| `payee_provider_rate_limited` | 502 | The Lightning Address provider is limiting requests right now. |
+
+Seller-side geoblock (`451 region_unavailable`) applies to creating a project, rotating a project key, changing a project payout address, and the existing site routes. Accepting terms is not region-blocked. A suspended or sanctions-flagged account pauses every project under it. A sanctioned EVM address on any project pauses the whole account.
+
+`SATSGATE_PROJECTS_MAX_PER_ACCOUNT` defaults to 50. `SATSGATE_PROJECTS_MAX_PER_DAY` defaults to 20.
+
 ## What an unlock costs
 
-The first 500 successful live unlocks in a UTC month are free, shared by accounts that pay out to the same Lightning Address or the same verified EVM address. After that, the merchant pays a prepaid fee. Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists. The fee is locked when the challenge is issued. The buyer still pays the item price to the merchant.
+The first 500 successful live unlocks in a UTC month are free for each account, across all of its projects. A Lightning Address or a verified EVM payout address belongs to at most one account. Projects in that account may share it. After the free quota, the merchant pays a prepaid fee. Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists. The fee is locked when the challenge is issued. The buyer still pays the item price to the merchant.
 
 A 10-sat item is a 1-sat fee (10% of the price). A 21-sat item is 2 sats. On USDC, the fee is never less than US$0.001, until batch settlement exists. One settled payment is one unlock, not one HTTP call. A cheap call can be a bundle or a time pass (`max_uses` or `access_seconds`).
 

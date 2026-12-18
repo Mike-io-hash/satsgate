@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from init_harness import Bound, invoke, options, posts
+from init_harness import Bound, folder_address, invoke, options, posts
 from satsgate.init import run_init
 from satsgate_sdk import PriceList
 from try_harness import Core
@@ -53,9 +53,10 @@ def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 class Typist:
     """A person at a TTY. Answers each prompt by its text; a prompt it does not know fails the test."""
 
-    def __init__(self, tape: list[str], terms: list[str]) -> None:
+    def __init__(self, tape: list[str], terms: list[str], address: str) -> None:
         self.tape = tape
         self.terms = list(terms)
+        self.address = address
         self.asked: list[int] = []
 
     def isatty(self) -> bool:
@@ -70,7 +71,7 @@ class Typist:
             self.asked.append(len("".join(self.tape)))
             answer = self.terms.pop(0)
         elif "Lightning Address" in tail:
-            answer = "merchant@pay.example"
+            answer = self.address
         elif "USDC" in tail:
             answer = "n"
         elif "[api/mcp]" in tail:
@@ -111,7 +112,7 @@ class Stream:
 
 def person(work: Path, core: Core, terms: list[str], *, upstream=None, lnurl=None, **kw):
     tape: list[str] = []
-    typist = Typist(tape, terms)
+    typist = Typist(tape, terms, folder_address(work))
     typist._mcp = kw.get("kind") == "mcp"
     kw.setdefault("json_mode", False)
     kw.setdefault("lightning_address", None)

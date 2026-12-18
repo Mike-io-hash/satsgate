@@ -35,6 +35,7 @@ from . import ssrf
 from . import wallet_lnaddr
 from .admin import router as admin_router
 from .internal_gate import _lock_lightning_offer, router as internal_gate_router
+from .project_routes import router as project_router
 from .client_ip import buyer_ip_from_trusted_proxy, hash_buyer_ip, resolve_client_ip
 from .invoices import InvoiceValidationError, bolt11_expiry_unix
 from .l402 import (
@@ -136,6 +137,7 @@ app = FastAPI(title="satsgate", version=config.APP_VERSION, lifespan=_lifespan)
 
 app.include_router(admin_router)
 app.include_router(internal_gate_router)
+app.include_router(project_router)
 
 
 def _get_wallet() -> Any:
@@ -227,6 +229,11 @@ def _insufficient_scope(scope: str) -> JSONResponse:
         detail = "This API key can only read this account's sites."
     elif scope == db_keys.SCOPE_SITES_WRITE:
         detail = "This API key can manage this account's sites, not the paywall or the account."
+    elif scope == db_keys.SCOPE_PROJECT:
+        detail = (
+            "This project API key can only run paywall calls, manage this project's sites, "
+            "read this project's status, check its payout address, and request a top-up invoice."
+        )
     else:
         detail = "This API key does not allow that call."
     return JSONResponse(
@@ -270,7 +277,7 @@ def _paywall_principal(x_api_key: str | None, resource: str) -> db_keys.Principa
     auth = _authenticate(x_api_key)
     if isinstance(auth, JSONResponse):
         return auth
-    if auth.scope not in {db_keys.SCOPE_ACCOUNT, db_keys.SCOPE_PAYWALL}:
+    if auth.scope not in {db_keys.SCOPE_ACCOUNT, db_keys.SCOPE_PAYWALL, db_keys.SCOPE_PROJECT}:
         return _insufficient_scope(auth.scope)
     prefix = auth.resource_prefix
     if prefix and not resource.startswith(prefix):
@@ -295,12 +302,19 @@ def _topup_client(x_api_key: str | None) -> db.Client | JSONResponse | None:
     """
     if not x_api_key or len(x_api_key) > 512:
         return None
-    if db_keys.key_kind(x_api_key) == "restricted":
+    kind = db_keys.key_kind(x_api_key)
+    if kind == "restricted":
         try:
             auth = db_keys.authenticate(config.DB_PATH, x_api_key)
         except db_keys.AuthError as exc:
             return JSONResponse(status_code=401, content={"ok": False, "error": exc.code})
         return _insufficient_scope(auth.scope)
+    if kind == "project":
+        try:
+            auth = db_keys.authenticate(config.DB_PATH, x_api_key)
+        except db_keys.AuthError as exc:
+            return JSONResponse(status_code=401, content={"ok": False, "error": exc.code})
+        return auth.client
     return db.get_client_by_api_key(config.DB_PATH, x_api_key)
 
 
@@ -383,6 +397,19 @@ async def rate_limit_mw(request: Request, call_next):
 
 def _upstream_error(exc: Exception) -> JSONResponse:
     """Stable errors for LNURL/BOLT11 failures. Do not echo upstream URLs or bodies."""
+    rate_limited = (isinstance(exc, ssrf.SSRFError) and exc.code == "rate_limited") or (
+        isinstance(exc, LnurlError) and exc.code == "payee_provider_rate_limited"
+    )
+    if rate_limited:
+        return JSONResponse(
+            status_code=502,
+            content={
+                "ok": False,
+                "error": "payee_provider_rate_limited",
+                "detail": "Your Lightning Address provider is limiting requests right now.",
+                "fix": "Wait a few minutes and run the same command again.",
+            },
+        )
     if isinstance(exc, ssrf.SSRFError):
         code = "payee_destination_rejected" if exc.code == "destination_rejected" else "payee_fetch_failed"
         if exc.code == "redirects_not_allowed":
@@ -477,6 +504,17 @@ def well_known_satsgate(request: Request) -> dict:
                 "balance": {"method": "GET", "path": "/v1/balance"},
                 "client": {"method": "GET", "path": "/v1/client"},
                 "set_payee": {"method": "POST", "path": "/v1/client/payee"},
+                "payee_check": {"method": "POST", "path": "/v1/client/payee/check"},
+                "projects_create": {"method": "POST", "path": "/v1/projects"},
+                "projects_list": {"method": "GET", "path": "/v1/projects"},
+                "project_self": {"method": "GET", "path": "/v1/project"},
+                "projects_get": {"method": "GET", "path": "/v1/projects/{name}"},
+                "projects_delete": {"method": "DELETE", "path": "/v1/projects/{name}"},
+                "projects_rotate_key": {"method": "POST", "path": "/v1/projects/{name}/rotate-key"},
+                "projects_payee": {"method": "POST", "path": "/v1/projects/{name}/payee"},
+                "projects_evm_challenge": {"method": "POST", "path": "/v1/projects/{name}/payee/evm/challenge"},
+                "projects_evm": {"method": "POST", "path": "/v1/projects/{name}/payee/evm"},
+                "projects_evm_connect": {"method": "POST", "path": "/v1/projects/{name}/payee/evm/connect"},
                 "evm_payee_challenge": {"method": "POST", "path": "/v1/client/payee/evm/challenge"},
                 "evm_payee": {"method": "POST", "path": "/v1/client/payee/evm"},
                 "evm_payee_connect": {"method": "POST", "path": "/v1/client/payee/evm/connect"},
@@ -672,6 +710,9 @@ def v1_client(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
         "terms_url": config.TERMS_URL or None,
         **terms_mod.standing(client.id),
     }
+    from .db_projects import list_projects
+
+    body["projects"] = list_projects(config.DB_PATH, client_id=client.id)
     if config.REFERRALS:
         from . import referrals
 
@@ -869,8 +910,14 @@ def v1_client_set_payee(
 
     try:
         db_clients.set_client_payee(config.DB_PATH, client_id=client.id, payee_lightning_address=payee)
-    except ValueError as e:
-        return JSONResponse(status_code=400, content={"ok": False, "error": str(e)})
+    except Exception as e:
+        from .db_projects import PayeeConflict
+
+        if isinstance(e, PayeeConflict):
+            return _payee_conflict()
+        if isinstance(e, ValueError):
+            return JSONResponse(status_code=400, content={"ok": False, "error": str(e)})
+        raise
     from . import referrals
 
     referrals.touch(client.id)
@@ -975,8 +1022,14 @@ def v1_client_evm_challenge(
         challenge = db_x402.begin_payee_challenge(config.DB_PATH, client_id=client.id, address=body.address)
     except x402_mod.X402Error as exc:
         return _x402_error(exc)
-    except ValueError as exc:
-        return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+    except Exception as exc:
+        from .db_projects import PayeeConflict
+
+        if isinstance(exc, PayeeConflict):
+            return _payee_conflict()
+        if isinstance(exc, ValueError):
+            return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+        raise
     return {
         "ok": True,
         "address": challenge["address"],
@@ -1016,8 +1069,14 @@ async def v1_client_evm_payee(
         saved = await run_in_threadpool(_verify)
     except x402_mod.X402Error as exc:
         return _x402_error(exc)
-    except ValueError as exc:
-        return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+    except Exception as exc:
+        from .db_projects import PayeeConflict
+
+        if isinstance(exc, PayeeConflict):
+            return _payee_conflict()
+        if isinstance(exc, ValueError):
+            return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+        raise
     from . import referrals
 
     referrals.touch(client.id)
@@ -1091,16 +1150,34 @@ def v1_connect_evm_challenge(
     if blocked is not None:
         return blocked
     try:
-        challenge = db_x402.begin_payee_challenge(
-            config.DB_PATH,
-            client_id=session["client_id"],
-            address=body.address,
-            resume_usdc=bool(body.resume_usdc),
-        )
+        if session.get("project_id"):
+            from .db_projects import begin_project_evm_challenge
+
+            challenge = begin_project_evm_challenge(
+                config.DB_PATH,
+                client_id=session["client_id"],
+                name=str(session["project_name"]),
+                address=body.address,
+            )
+        else:
+            challenge = db_x402.begin_payee_challenge(
+                config.DB_PATH,
+                client_id=session["client_id"],
+                address=body.address,
+                resume_usdc=bool(body.resume_usdc),
+            )
     except x402_mod.X402Error as exc:
         return _x402_error(exc)
-    except ValueError:
-        return JSONResponse(status_code=400, content={"ok": False, "error": "unavailable"})
+    except Exception as exc:
+        from .db_projects import PayeeConflict, ProjectError
+
+        if isinstance(exc, PayeeConflict):
+            return _payee_conflict()
+        if isinstance(exc, ProjectError):
+            return JSONResponse(status_code=exc.status, content=exc.body())
+        if isinstance(exc, ValueError):
+            return JSONResponse(status_code=400, content={"ok": False, "error": "unavailable"})
+        raise
     return {
         "ok": True,
         "address": challenge["address"],
@@ -1135,6 +1212,18 @@ async def v1_connect_evm_verify(
         return terms_mod.mismatch_response()
 
     def _verify():
+        if session.get("project_id"):
+            from .db_projects import verify_project_evm
+
+            return verify_project_evm(
+                config.DB_PATH,
+                client_id=session["client_id"],
+                project_id=int(session["project_id"]),
+                address=address,
+                signature=signature,
+                consume_connect=True,
+                connect_token=x_connect_token,
+            )
         return db_x402.verify_payee_signature(
             config.DB_PATH,
             client_id=session["client_id"],
@@ -1149,8 +1238,16 @@ async def v1_connect_evm_verify(
         saved = await run_in_threadpool(_verify)
     except x402_mod.X402Error as exc:
         return _x402_error(exc)
-    except ValueError:
-        return JSONResponse(status_code=400, content={"ok": False, "error": "unavailable"})
+    except Exception as exc:
+        from .db_projects import PayeeConflict, ProjectError
+
+        if isinstance(exc, PayeeConflict):
+            return _payee_conflict()
+        if isinstance(exc, ProjectError):
+            return JSONResponse(status_code=exc.status, content=exc.body())
+        if isinstance(exc, ValueError):
+            return JSONResponse(status_code=400, content={"ok": False, "error": "unavailable"})
+        raise
     if accept_terms is not None:
         terms_mod.record(session["client_id"], accept_terms, via="connect")
     from . import referrals
@@ -1511,12 +1608,35 @@ def _sites_caller(x_api_key: str | None, *, write: bool) -> db_keys.Principal | 
     auth = _authenticate(x_api_key)
     if isinstance(auth, JSONResponse):
         return auth
-    allowed = {db_keys.SCOPE_ACCOUNT, db_keys.SCOPE_SITES_WRITE}
+    allowed = {db_keys.SCOPE_ACCOUNT, db_keys.SCOPE_SITES_WRITE, db_keys.SCOPE_PROJECT}
     if not write:
         allowed.add(db_keys.SCOPE_SITES_READ)
     if auth.scope not in allowed:
         return _insufficient_scope(auth.scope)
     return auth
+
+
+def _bound_project_id(auth: db_keys.Principal) -> int | None:
+    if auth.scope == db_keys.SCOPE_PROJECT and auth.project_id is not None:
+        return int(auth.project_id)
+    return None
+
+
+def _project_standing(client: db.Client) -> JSONResponse | None:
+    if client.suspended_at:
+        return JSONResponse(status_code=403, content={"ok": False, "error": "account_suspended"})
+    if client.payee_flagged_at:
+        return JSONResponse(
+            status_code=403,
+            content={"ok": False, "error": "payee_flagged", "hint": payee_flags.SELLER_PAUSED_MESSAGE},
+        )
+    return None
+
+
+def _payee_conflict() -> JSONResponse:
+    from .db_projects import payee_conflict_body
+
+    return JSONResponse(status_code=409, content=payee_conflict_body())
 
 
 def _geoblock_quote(request: Request, surface: str = "credit_quote", client_id: int | None = None) -> JSONResponse | None:
@@ -1582,6 +1702,7 @@ class SiteCreateIn(BaseModel):
     origin_url: str = Field(..., min_length=8, max_length=300)
     listed: bool = False
     accept_terms: str | None = Field(default=None, max_length=64)
+    project: str | None = Field(default=None, max_length=64)
 
 
 class SiteUpdateIn(BaseModel):
@@ -1649,8 +1770,7 @@ def _activation(site: dict, client_id: int) -> dict:
                     "code": "origin_not_verified",
                     "detail": (
                         "Run the SDK receipt middleware or the proxy in receipt mode at your origin so it answers "
-                        "/.well-known/satsgate-check, "
-                        f"then call POST /v1/sites/{slug}/verify-origin."
+                        "/.well-known/satsgate-check, then run python -m satsgate init --mode gate."
                     ),
                 }
             )
@@ -1667,7 +1787,7 @@ def _activation(site: dict, client_id: int) -> dict:
             reasons.append(
                 {
                     "code": "recheck_needed",
-                    "detail": f"Origin and terms are in place. Call POST /v1/sites/{slug}/verify-origin once more to finish.",
+                    "detail": "Origin and terms are in place. Run python -m satsgate init --mode gate once more to finish.",
                 }
             )
     return {"live": status == "approved" and not reasons, "reasons": reasons}
@@ -1708,7 +1828,11 @@ def v1_sites_mine(x_api_key: str | None = Header(default=None, alias="X-Api-Key"
     auth = _sites_caller(x_api_key, write=False)
     if isinstance(auth, JSONResponse):
         return auth
-    sites = db_sites.list_sites_for_client(config.DB_PATH, client_id=auth.client.id)
+    sites = db_sites.list_sites_for_client(
+        config.DB_PATH,
+        client_id=auth.client.id,
+        project_id=_bound_project_id(auth),
+    )
     return {"ok": True, "sites": [_with_derived(_owner_view(site, auth.client.id)) for site in sites]}
 
 
@@ -1727,6 +1851,33 @@ def v1_sites_create(
         return blocked
     if db.client_is_suspended(config.DB_PATH, client_id=auth.client.id):
         return JSONResponse(status_code=403, content={"ok": False, "error": "account_suspended"})
+    if auth.scope == db_keys.SCOPE_PROJECT:
+        paused = _project_standing(auth.client)
+        if paused is not None:
+            return paused
+    from .db_projects import ProjectError, get_project
+
+    attached_project = _bound_project_id(auth)
+    if auth.scope == db_keys.SCOPE_PROJECT:
+        attached_project = auth.project_id
+    elif body.project:
+        if auth.scope != db_keys.SCOPE_ACCOUNT:
+            return _insufficient_scope(auth.scope)
+        try:
+            found = get_project(config.DB_PATH, client_id=auth.client.id, name=body.project)
+        except ProjectError as exc:
+            return JSONResponse(status_code=exc.status, content=exc.body())
+        if found is None:
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "ok": False,
+                    "error": "project_not_found",
+                    "detail": "No active project with that name was found in this account.",
+                    "fix": "List your projects with GET /v1/projects, or create one with POST /v1/projects.",
+                },
+            )
+        attached_project = int(found["id"])
     site_terms = body.accept_terms
     if config.TERMS_VERSION and not terms_mod.acceptable_submission(body.accept_terms, auth.client.id):
         # One acceptance covers the account and its sites: no second ask when the account already accepted.
@@ -1744,6 +1895,7 @@ def v1_sites_create(
             listed=body.listed,
             max_sites=config.SITES_MAX_PER_ACCOUNT,
             terms_version=site_terms,
+            project_id=attached_project,
         )
     except (ValueError, db_sites.OriginError) as exc:
         return _sites_error(exc)
@@ -1773,7 +1925,12 @@ def v1_sites_get(slug: str, x_api_key: str | None = Header(default=None, alias="
     auth = _sites_caller(x_api_key, write=False)
     if isinstance(auth, JSONResponse):
         return auth
-    site = db_sites.get_site_for_client(config.DB_PATH, client_id=auth.client.id, slug=slug)
+    site = db_sites.get_site_for_client(
+        config.DB_PATH,
+        client_id=auth.client.id,
+        slug=slug,
+        project_id=_bound_project_id(auth),
+    )
     if site is None:
         return _site_not_found(slug)
     public = _owner_view(site, auth.client.id)
@@ -1797,6 +1954,10 @@ def v1_sites_update(
     blocked = _geoblock_quote(request, "site_update", auth.client.id)
     if blocked is not None:
         return blocked
+    if auth.scope == db_keys.SCOPE_PROJECT:
+        paused = _project_standing(auth.client)
+        if paused is not None:
+            return paused
     fields = body.model_fields_set
     if "rail_lightning" in fields or "rail_x402" in fields or "x402_mode" in fields:
         if auth.scope != db_keys.SCOPE_ACCOUNT:
@@ -1816,6 +1977,7 @@ def v1_sites_update(
             x402_mode=body.x402_mode if "x402_mode" in fields else None,
             set_x402_mode="x402_mode" in fields,
             accept_terms=body.accept_terms if "accept_terms" in fields else None,
+            project_id=_bound_project_id(auth),
         )
     except (ValueError, db_sites.OriginError) as exc:
         return _sites_error(exc, slug=slug)
@@ -1831,7 +1993,12 @@ def v1_sites_delete(slug: str, x_api_key: str | None = Header(default=None, alia
     auth = _sites_caller(x_api_key, write=True)
     if isinstance(auth, JSONResponse):
         return auth
-    if not db_sites.delete_site(config.DB_PATH, client_id=auth.client.id, slug=slug):
+    if not db_sites.delete_site(
+        config.DB_PATH,
+        client_id=auth.client.id,
+        slug=slug,
+        project_id=_bound_project_id(auth),
+    ):
         return _site_not_found(slug)
     return {"ok": True}
 
@@ -1842,7 +2009,12 @@ def v1_sites_rotate_secret(slug: str, x_api_key: str | None = Header(default=Non
     if isinstance(auth, JSONResponse):
         return auth
     try:
-        rotated = db_sites.rotate_site_secret(config.DB_PATH, client_id=auth.client.id, slug=slug)
+        rotated = db_sites.rotate_site_secret(
+            config.DB_PATH,
+            client_id=auth.client.id,
+            slug=slug,
+            project_id=_bound_project_id(auth),
+        )
     except ValueError as exc:
         return _sites_error(exc, slug=slug)
     if rotated is None:
@@ -1865,7 +2037,16 @@ def v1_sites_verify_origin(slug: str, request: Request, x_api_key: str | None = 
     blocked = _geoblock_quote(request, "site_verify_origin", auth.client.id)
     if blocked is not None:
         return blocked
-    site = db_sites.get_site_for_client(config.DB_PATH, client_id=auth.client.id, slug=slug)
+    if auth.scope == db_keys.SCOPE_PROJECT:
+        paused = _project_standing(auth.client)
+        if paused is not None:
+            return paused
+    site = db_sites.get_site_for_client(
+        config.DB_PATH,
+        client_id=auth.client.id,
+        slug=slug,
+        project_id=_bound_project_id(auth),
+    )
     if site is None:
         return _site_not_found(slug)
     from .origin_check import OriginCheckError, verify_origin
@@ -1910,6 +2091,7 @@ def v1_site_routes_create(
             max_routes=config.SITES_MAX_ROUTES,
             price_currency=body.price_currency or "sats",
             price_usd_atomic=body.price_usd_atomic,
+            project_id=_bound_project_id(auth),
         )
     except ValueError as exc:
         code = str(exc)
@@ -1935,6 +2117,10 @@ def v1_site_routes_update(
     if blocked is not None:
         return blocked
     fields = body.model_fields_set
+    if _bound_project_id(auth) is not None and db_sites.get_site_for_client(
+        config.DB_PATH, client_id=auth.client.id, slug=slug, project_id=_bound_project_id(auth)
+    ) is None:
+        return _site_not_found(slug)
     try:
         route = db_sites.update_route(
             config.DB_PATH,
@@ -1950,6 +2136,7 @@ def v1_site_routes_update(
             price_currency=body.price_currency if "price_currency" in fields else None,
             price_usd_atomic=body.price_usd_atomic if "price_usd_atomic" in fields else None,
             set_price="price_currency" in fields or "price_usd_atomic" in fields,
+            project_id=_bound_project_id(auth),
         )
     except ValueError as exc:
         return _sites_error(exc, slug=slug)
@@ -1967,7 +2154,17 @@ def v1_site_routes_delete(
     auth = _sites_caller(x_api_key, write=True)
     if isinstance(auth, JSONResponse):
         return auth
-    if not db_sites.delete_route(config.DB_PATH, client_id=auth.client.id, slug=slug, route_id=route_id):
+    if _bound_project_id(auth) is not None and db_sites.get_site_for_client(
+        config.DB_PATH, client_id=auth.client.id, slug=slug, project_id=_bound_project_id(auth)
+    ) is None:
+        return _site_not_found(slug)
+    if not db_sites.delete_route(
+        config.DB_PATH,
+        client_id=auth.client.id,
+        slug=slug,
+        route_id=route_id,
+        project_id=_bound_project_id(auth),
+    ):
         return _route_not_found(slug)
     return {"ok": True}
 
@@ -2037,22 +2234,24 @@ def _lud21_state(*, verify_url: str, payment_hash: str, preimage_hex: str | None
     return "settled"
 
 
-def _topup_success_body(*, plan: dict | None, payment_hash: str, res: dict) -> dict:
+def _topup_success_body(*, plan: dict | None, payment_hash: str, res: dict, hide_balance: bool = False) -> dict:
     from .pricing import balance_sats_text
 
-    balance = int(res.get("balance_msat") if res.get("balance_msat") is not None else res["new_balance"])
+    balance = int(res.get("balance_msat") if res.get("balance_msat") is not None else res.get("new_balance") or 0)
     # new_balance is an alias of balance_msat. credits_added is not a balance field.
+    # A top-up created with a project key omits the account balance.
     out = {
         "ok": True,
         "status": "settled",
         "settled": True,
         "payment_hash": payment_hash,
         "msat_added": int(res.get("msat_added") or 0),
-        "balance_msat": balance,
-        "balance_sats": balance_sats_text(balance),
-        "new_balance": balance,
         "client_id": res["client_id"],
     }
+    if not hide_balance:
+        out["balance_msat"] = balance
+        out["balance_sats"] = balance_sats_text(balance)
+        out["new_balance"] = balance
     if plan is not None:
         out["plan"] = plan
     api_key = res.get("api_key")
@@ -2241,7 +2440,8 @@ def _claim_topup(
         from . import referrals
 
         referrals.on_paid_topup(int(res["client_id"]), payment_hash, 0)
-    return _topup_success_body(plan=plan, payment_hash=payment_hash, res=res)
+    hide_balance = bool(topup["requested_by_project"]) if "requested_by_project" in topup.keys() else False
+    return _topup_success_body(plan=plan, payment_hash=payment_hash, res=res, hide_balance=hide_balance)
 
 
 @app.get("/v1/topup/status/{payment_hash}")
@@ -2308,7 +2508,7 @@ def v1_accounts(
     from .signup import SignupLimited, create_account
 
     if x_api_key:
-        if db_keys.key_kind(x_api_key) == "restricted":
+        if db_keys.key_kind(x_api_key) in {"restricted", "project"}:
             try:
                 auth = db_keys.authenticate(config.DB_PATH, x_api_key)
             except db_keys.AuthError as exc:
@@ -2399,7 +2599,11 @@ def v1_topup_usdc(
         )
     if payment_signature:
         try:
-            return x402_topup.settle_amount(client_id=client.id, encoded=payment_signature)
+            return x402_topup.settle_amount(
+                client_id=client.id,
+                encoded=payment_signature,
+                requested_by_project=db_keys.key_kind(x_api_key or "") == "project",
+            )
         except x402_mod.X402Error as exc:
             content: dict[str, object] = {"ok": False, "error": exc.code}
             headers: dict[str, str] = {}
@@ -2499,6 +2703,7 @@ def v1_topup_lightning(
             now=created_at,
             claim_grace_seconds=config.TOPUP_CLAIM_GRACE_SECONDS,
             claim_cap_seconds=config.TOPUP_TOKEN_TTL_CAP_SECONDS,
+            requested_by_project=1 if db_keys.key_kind(x_api_key or "") == "project" else None,
         )
     except ValueError as exc:
         if str(exc) == "too_many_pending_topups":
@@ -2934,6 +3139,38 @@ def _with_powered_by(body: dict, client: db.Client, asked: bool) -> dict:
     return out
 
 
+def _effective_evm_payee(auth: db_keys.Principal) -> str | None:
+    """Verified EVM payee for this caller. A project address wins over the account.
+
+    A flagged account has no payable address. An account key keeps the account address.
+    """
+    if auth.client.payee_flagged_at is not None:
+        return None
+    if auth.project_id is None:
+        return db_x402.payee_verified(config.DB_PATH, client_id=auth.client.id)
+    from .db_projects import resolve_project_payee
+
+    with db._connect(config.DB_PATH) as conn:
+        _lightning, evm = resolve_project_payee(conn, auth.client.id, int(auth.project_id))
+    if not evm:
+        return None
+    return x402_mod.checksum_address(evm[0])
+
+
+def _offer_project_id(offer: dict) -> int | None:
+    """Project that created this offer, from its key or from a hosted-gate site."""
+    with db._connect(config.DB_PATH) as conn:
+        api_key_id = offer.get("api_key_id")
+        if api_key_id is not None:
+            row = conn.execute("SELECT project_id FROM api_keys WHERE id = ?", (int(api_key_id),)).fetchone()
+            if row is None or row["project_id"] is None:
+                return None
+            return int(row["project_id"])
+        return db_x402._project_id_for_charge(
+            conn, resource=str(offer.get("resource") or ""), api_key_id=None
+        )
+
+
 def _attach_x402_quote(
     lightning_body: dict,
     body: PaywallChallengeIn,
@@ -2945,7 +3182,7 @@ def _attach_x402_quote(
     """Keep the Lightning challenge and attach the locked USDC quote when a rate exists."""
     from . import x402_service
 
-    pay_to = db_x402.payee_verified(config.DB_PATH, client_id=auth.client.id)
+    pay_to = _effective_evm_payee(auth)
     if not pay_to:
         return JSONResponse(
             status_code=400,
@@ -2977,6 +3214,7 @@ def _attach_x402_quote(
         plan=plan,
         pay_to=pay_to,
         client_id=auth.client.id,
+        api_key_id=auth.api_key_id,
         resource=body.resource,
         resource_url=resource_url,
         buyer_ip_hash=buyer_hash,
@@ -3051,7 +3289,7 @@ def v1_paywall_challenge(
                 content={"ok": False, "error": "invalid_resource_url"},
                 headers={"Cache-Control": "no-store"},
             )
-        if not db_x402.payee_verified(config.DB_PATH, client_id=auth.client.id):
+        if not _effective_evm_payee(auth):
             return JSONResponse(
                 status_code=400,
                 content={"ok": False, "error": "payee_evm_not_verified"},
@@ -3094,6 +3332,7 @@ def _issue_paywall_challenge(
     x_satsgate_buyer_ip: str | None,
     test_mode: bool = False,
     gate: bool = False,
+    project_id: int | None = None,
 ):
     """Create a challenge for a principal the caller already authenticated.
 
@@ -3123,10 +3362,20 @@ def _issue_paywall_challenge(
     memo = body.memo or "satsgate paywall"
 
     requested_payee = (body.payee_lightning_address or "").strip() or None
+    bound_project = auth.project_id if auth.scope == db_keys.SCOPE_PROJECT else project_id
+    if bound_project is not None and client.suspended_at:
+        return JSONResponse(status_code=403, content={"ok": False, "error": "account_suspended"})
     stored_payee = (client.payee_lightning_address or "").strip() or None
+    if bound_project is not None:
+        from .db_projects import resolve_project_payee
+
+        with db._connect(config.DB_PATH) as conn:
+            resolved, _evm = resolve_project_payee(conn, client.id, int(bound_project))
+        stored_payee = (resolved or "").strip() or None
     payee_saved = False
 
     # Rule: each client has 1 registered payee. We do not allow changing it per request.
+    # A project key uses the project's payee and never writes the account payee.
     if stored_payee:
         if requested_payee and requested_payee != stored_payee:
             return JSONResponse(
@@ -3147,7 +3396,7 @@ def _issue_paywall_challenge(
     else:
         # Fast onboarding: if no payee is set yet, the account key may set it on the first challenge.
         if requested_payee:
-            if auth.scope != db_keys.SCOPE_ACCOUNT:
+            if auth.scope != db_keys.SCOPE_ACCOUNT or bound_project is not None:
                 return _insufficient_scope(auth.scope)
             if not _looks_like_lightning_address(requested_payee):
                 return JSONResponse(status_code=400, content={"ok": False, "error": "invalid_lightning_address"})
@@ -3157,8 +3406,14 @@ def _issue_paywall_challenge(
                     client_id=client.id,
                     payee_lightning_address=requested_payee,
                 )
-            except ValueError as e:
-                return JSONResponse(status_code=400, content={"ok": False, "error": str(e)})
+            except Exception as e:
+                from .db_projects import PayeeConflict
+
+                if isinstance(e, PayeeConflict):
+                    return _payee_conflict()
+                if isinstance(e, ValueError):
+                    return JSONResponse(status_code=400, content={"ok": False, "error": str(e)})
+                raise
             payee = requested_payee
             payee_saved = True
         elif config.WALLET_MODE == "mock":
@@ -3296,6 +3551,7 @@ def _issue_paywall_challenge(
             claim_grace_seconds=config.PAYWALL_CLAIM_GRACE_SECONDS,
             claim_cap_seconds=config.PAYWALL_TOKEN_TTL_CAP_SECONDS,
             test_mode=bool(test_mode),
+            project_id=int(bound_project) if bound_project is not None else None,
         )
     except db.ChallengeLimit as exc:
         return _challenge_limited(exc)
@@ -3424,6 +3680,7 @@ def _unlock_paywall(
     mode: str = "settle",
     receipt_site: dict | None = None,
     receipt_route: dict | None = None,
+    project_id: int | None = None,
 ) -> JSONResponse | dict:
     if payee_flags.paid_service_paused(client.id):
         return _paid_service_paused_response()
@@ -3453,6 +3710,10 @@ def _unlock_paywall(
     row = db.get_paywall_challenge(config.DB_PATH, token_hash)
     if row is None or int(row["client_id"]) != int(client.id):
         raise L402Error("client mismatch")
+    if project_id is not None:
+        stored_project = row["project_id"]
+        if stored_project is None or int(stored_project) != int(project_id):
+            raise L402Error("client mismatch")
     issued_resource = str(row["resource"])
     if issued_resource != expected_resource or payload.get("res") != expected_resource:
         return _resource_mismatch_response(expected_resource=expected_resource, resource=issued_resource)
@@ -3670,6 +3931,7 @@ def v1_paywall_verify(
             api_key_id=auth.api_key_id,
             consume=bool(body.consume),
             mode="confirm" if body.charge is False else "settle",
+            project_id=auth.project_id,
         )
     except L402Error as e:
         return _paywall_auth_error(e, expected_resource=body.expected_resource)
@@ -3732,6 +3994,7 @@ def v1_paywall_status(
             api_key_id=auth.api_key_id,
             consume=bool(consume),
             mode="confirm" if charge is False else "settle",
+            project_id=auth.project_id,
         )
     except L402Error as e:
         return _paywall_auth_error(e, expected_resource=expected_resource)
@@ -3777,6 +4040,7 @@ def v1_paywall_charge(
             api_key_id=auth.api_key_id,
             consume=False,
             mode="deliver",
+            project_id=auth.project_id,
         )
     except L402Error as e:
         return _paywall_auth_error(e, expected_resource=body.expected_resource)
@@ -3843,6 +4107,13 @@ def _paywall_x402(
         test_offer = network == x402_mod.network_for_mode("test")
     except x402_mod.X402Error:
         test_offer = False
+    else:
+        if auth.project_id is not None and _offer_project_id(offer) != int(auth.project_id):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "error": "client mismatch"},
+                headers={"Cache-Control": "no-store"},
+            )
     try:
         if settle:
             result = x402_service.settle_payment(

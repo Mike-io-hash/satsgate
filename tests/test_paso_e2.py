@@ -17,7 +17,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from init_harness import Scripted, invoke
+from init_harness import Scripted, folder_address, invoke
 from satsgate import gate as gate_flow
 from satsgate.price import PriceOptions, run_price
 from satsgate_sdk.receipts import MemoryReceiptStore
@@ -208,11 +208,13 @@ def test_rerun_from_a_fresh_folder_finds_the_site_by_public_url(world, tmp_path)
     other = tmp_path / "copy"
     (other / ".satsgate").mkdir(parents=True)
     (other / ".satsgate" / "account.env").write_text((work / ".satsgate" / "account.env").read_text())
-    code, body, _out, _err = _gate(other, core, origin, public_url=ORIGIN)
+    code, body, _out, _err = _gate(other, core, origin, public_url=ORIGIN, lightning_address=folder_address(work))
     assert code == 3 and body["error"]["code"] == "origin_secret_missing"
     assert body["error"]["fix"] == f"satsgate init --mode gate --rotate-secret --public-url {ORIGIN}"
     assert len(_sites(core, work)) == 1
-    code, body, _out, _err = _gate(other, core, origin, public_url=ORIGIN, rotate_secret=True)
+    code, body, _out, _err = _gate(
+        other, core, origin, public_url=ORIGIN, rotate_secret=True, lightning_address=folder_address(work)
+    )
     assert code == 0 and body["gate"]["secret"] == "rotated"
     assert gate_flow.env_secret(other) != gate_flow.env_secret(work)
 
@@ -250,7 +252,9 @@ def test_site_limit_is_machine_readable_and_creates_nothing(world, tmp_path):
     fresh = tmp_path / "fourth"
     (fresh / ".satsgate").mkdir(parents=True)
     (fresh / ".satsgate" / "account.env").write_text((work / ".satsgate" / "account.env").read_text())
-    code, body, _out, _err = _gate(fresh, core, origin, public_url="https://four.example.com")
+    code, body, _out, _err = _gate(
+        fresh, core, origin, public_url="https://four.example.com", lightning_address=folder_address(work)
+    )
     assert code == 3 and body["error"]["code"] == "site_limit"
     assert body["error"]["fix"] == "satsgate init --mode gate --site second-shop"
     assert not (fresh / ".env").exists()

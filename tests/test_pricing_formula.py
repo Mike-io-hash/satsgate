@@ -214,7 +214,10 @@ def test_t_5_3_1_boundary_at_500(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         )
         assert commit_slot(conn, client_id=client_id, payment_hash="free", now=now) is True
         assert commit_slot(conn, client_id=client_id, payment_hash="paid", now=now) is False
-        used = conn.execute("SELECT used_unlocks FROM quota_buckets WHERE bucket_id = ?", (bucket,)).fetchone()
+        used = conn.execute(
+            "SELECT used_unlocks FROM quota_buckets WHERE bucket_id = ?",
+            (f"acct:{client_id}",),
+        ).fetchone()
     assert int(used[0]) == 501
 
 
@@ -271,14 +274,20 @@ def test_t_5_3_3_and_4_shared_bucket_sums(tmp_path: Path, monkeypatch: pytest.Mo
         )
         conn.execute("UPDATE clients SET payee_lightning_address = ? WHERE id = ?", ("same@pay.example", alice))
         sync_membership(conn, alice, now)
-        used = conn.execute(
+        sync_membership(conn, bob, now)
+        alice_used = conn.execute(
             "SELECT used_unlocks FROM quota_buckets WHERE bucket_id = ?",
-            ("ln:same@pay.example",),
+            (f"acct:{alice}",),
         ).fetchone()
-        # max(200, 400) would leave 400 and the next unlock would still be free.
-        assert int(used[0]) == 600
-        assert free_remaining(conn, alice, now) == 0
-        assert free_remaining(conn, bob, now) == 0
+        bob_used = conn.execute(
+            "SELECT used_unlocks FROM quota_buckets WHERE bucket_id = ?",
+            (f"acct:{bob}",),
+        ).fetchone()
+        # Each account keeps its own used count. The old shared total is not copied onto either.
+        assert int(alice_used[0]) == 200
+        assert int(bob_used[0]) == 400
+        assert free_remaining(conn, alice, now) == 300
+        assert free_remaining(conn, bob, now) == 100
 
 
 def test_t_5_3_6_concurrent_500th(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -325,7 +334,10 @@ def test_t_5_3_6_concurrent_500th(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         thread.join(timeout=5)
     assert sorted(results) == [False, True]
     with db._connect(path) as conn:
-        used = conn.execute("SELECT used_unlocks FROM quota_buckets").fetchone()
+        used = conn.execute(
+            "SELECT used_unlocks FROM quota_buckets WHERE bucket_id = ?",
+            (f"acct:{client_id}",),
+        ).fetchone()
         balance = conn.execute("SELECT balance_msat FROM clients WHERE id = ?", (client_id,)).fetchone()
         total = conn.execute("SELECT COALESCE(SUM(delta_msat), 0) FROM ledger WHERE client_id = ?", (client_id,)).fetchone()
     assert int(used[0]) == 501

@@ -187,7 +187,14 @@ def internal_site_config(slug: str, request: Request):
     client = _owner(site)
     payee = None
     if client is not None:
-        payee = (client.payee_lightning_address or "").strip() or None
+        from .db_projects import resolve_project_payee, site_project_id
+
+        bound = site_project_id(config.DB_PATH, int(site["id"]))
+        if bound is None:
+            payee = (client.payee_lightning_address or "").strip() or None
+        else:
+            with db._connect(config.DB_PATH) as conn:
+                payee, _evm = resolve_project_payee(conn, client.id, bound)
     routes = []
     for route in site["routes"]:
         if len(gate_resource(site["slug"], route["path"])) > _RESOURCE_MAX:
@@ -302,7 +309,15 @@ def internal_challenge(
             raise
     pay_to = None
     if plan["x402_on"]:
-        pay_to = db_x402.payee_verified(config.DB_PATH, client_id=client.id)
+        from .db_projects import resolve_project_payee, site_project_id
+
+        bound = site_project_id(config.DB_PATH, int(site["id"]))
+        if bound is None:
+            pay_to = db_x402.payee_verified(config.DB_PATH, client_id=client.id)
+        else:
+            with db._connect(config.DB_PATH) as conn:
+                _lightning, evm = resolve_project_payee(conn, client.id, bound)
+            pay_to = x402.checksum_address(evm[0]) if evm else None
         if not pay_to:
             plan["x402_atomic"] = None
     if plan["lightning_sats"] is None and plan["x402_atomic"] is None:
@@ -343,12 +358,15 @@ def internal_challenge(
             max_uses=route["max_uses"],
             access_seconds=route["access_seconds"],
         )
+        from .db_projects import site_project_id
+
         issued = core._issue_paywall_challenge(
             challenge,
             request,
             _owner_principal(client),
             x_satsgate_buyer_ip,
             gate=True,
+            project_id=site_project_id(config.DB_PATH, int(site["id"])),
         )
         if isinstance(issued, JSONResponse):
             # A limit applies to the whole request. A failed derived invoice
@@ -418,6 +436,7 @@ def _lock_lightning_offer(
     plan: dict,
     pay_to: str | None,
     client_id: int,
+    api_key_id: int | None = None,
     resource: str,
     resource_url: str,
     buyer_ip_hash: str | None,
@@ -493,6 +512,7 @@ def _lock_lightning_offer(
         offer = db_x402.create_offer(
             config.DB_PATH,
             client_id=client_id,
+            api_key_id=api_key_id,
             resource=resource,
             resource_url=resource_url,
             buyer_ip_hash=buyer_ip_hash,

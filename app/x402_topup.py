@@ -229,7 +229,16 @@ def _same_topup(row, offer: dict, fields: dict, sig: str) -> bool:
     return stored is None or stored == sig
 
 
-def _finish_grant(*, client_id: int, plan: Plan, offer: dict, fields: dict, tx: str, now: int) -> dict:
+def _finish_grant(
+    *,
+    client_id: int,
+    plan: Plan,
+    offer: dict,
+    fields: dict,
+    tx: str,
+    now: int,
+    requested_by_project: bool = False,
+) -> dict:
     try:
         granted = db_x402.grant_topup_credits(
             config.DB_PATH,
@@ -247,6 +256,7 @@ def _finish_grant(*, client_id: int, plan: Plan, offer: dict, fields: dict, tx: 
             pay_to=fields["pay_to"],
             expires_at=int(offer["expires_at"]),
             now=now,
+            requested_by_project=requested_by_project,
         )
     except x402.X402Error:
         raise
@@ -262,12 +272,11 @@ def _finish_grant(*, client_id: int, plan: Plan, offer: dict, fields: dict, tx: 
         from . import referrals
 
         referrals.on_paid_topup(int(client_id), str(tx), int(offer["amount_sats"] or plan.price_sats))
-    return {
+    body = {
         "ok": True,
         "rail": "x402",
         "plan": plan.to_dict(),
         "credits_added": granted["credits_added"],
-        "credits": granted["credits"],
         "tx": granted["tx_hash"],
         "transaction": granted["tx_hash"],
         "network": fields["network"],
@@ -275,16 +284,19 @@ def _finish_grant(*, client_id: int, plan: Plan, offer: dict, fields: dict, tx: 
         "x402_mode": x402.mode_labels(fields["network"])["x402_mode"],
         "amount_usd_atomic": int(offer["amount_usd_atomic"]),
         "msat_added": granted.get("msat_added"),
-        "balance_msat": granted.get("balance_msat"),
         "payment_response": x402.payment_response_b64(
             tx=granted["tx_hash"],
             payer=fields["payer"],
             network=fields["network"],
         ),
     }
+    if not requested_by_project:
+        body["credits"] = granted["credits"]
+        body["balance_msat"] = granted.get("balance_msat")
+    return body
 
 
-def settle(*, client_id: int, plan: Plan, encoded: str) -> dict:
+def settle(*, client_id: int, plan: Plan, encoded: str, requested_by_project: bool = False) -> dict:
     """Verify, settle, then grant. A failed settle adds no credits."""
     from . import db_receipts
 
@@ -311,7 +323,15 @@ def settle(*, client_id: int, plan: Plan, encoded: str) -> dict:
             raise x402.X402Error("x402_replay", status=409)
     _replay_if_granted(row)
     if _same_topup(row, offer, fields, sig):
-        return _finish_grant(client_id=client_id, plan=plan, offer=offer, fields=fields, tx=str(row["tx_hash"]), now=now)
+        return _finish_grant(
+            client_id=client_id,
+            plan=plan,
+            offer=offer,
+            fields=fields,
+            tx=str(row["tx_hash"]),
+            now=now,
+            requested_by_project=requested_by_project,
+        )
     if state == "settled":
         raise x402.X402Error("x402_replay", status=409)
     if state == "pending":
@@ -396,7 +416,15 @@ def settle(*, client_id: int, plan: Plan, encoded: str) -> dict:
         tx_hash=tx,
         now=now,
     )
-    return _finish_grant(client_id=client_id, plan=plan, offer=offer, fields=fields, tx=tx, now=now)
+    return _finish_grant(
+        client_id=client_id,
+        plan=plan,
+        offer=offer,
+        fields=fields,
+        tx=tx,
+        now=now,
+        requested_by_project=requested_by_project,
+    )
 
 
 def issue_amount(*, client_id: int, usd_atomic: int, resource_url: str) -> dict:
@@ -490,9 +518,14 @@ def issue_amount(*, client_id: int, usd_atomic: int, resource_url: str) -> dict:
     return view
 
 
-def settle_amount(*, client_id: int, encoded: str) -> dict:
+def settle_amount(*, client_id: int, encoded: str, requested_by_project: bool = False) -> dict:
     """Settle a free-amount USDC top-up. The credited millisatoshis were locked on the offer."""
     plan = Plan(id="usdc", title="USDC top-up", price_sats=0, credits=0)
-    result = settle(client_id=client_id, plan=plan, encoded=encoded)
+    result = settle(
+        client_id=client_id,
+        plan=plan,
+        encoded=encoded,
+        requested_by_project=requested_by_project,
+    )
     result.pop("plan", None)
     return result

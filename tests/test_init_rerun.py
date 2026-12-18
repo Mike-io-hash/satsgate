@@ -154,7 +154,7 @@ def test_t_c_5_5_payee_difference_stops_unless_replaced(tmp_path: Path) -> None:
     work = tmp_path / "work"
     work.mkdir()
     try:
-        first, first_body, _out, _err = invoke(work, transport)
+        first, first_body, _out, _err = invoke(work, transport, lightning_address=ADDRESS)
         blocked, blocked_body, _out2, _err2 = invoke(work, transport, lightning_address=OTHER)
         account = (work / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
         unchanged = http.get("/v1/client", headers={"X-Api-Key": account})
@@ -248,20 +248,23 @@ def test_t_c_5_7_rejected_account_key_does_not_sign_up(tmp_path: Path) -> None:
 
 
 def test_t_c_5_8_human_answers_reach_the_same_end_state(tmp_path: Path) -> None:
-    http, _module = _core(tmp_path)
+    """The two runs open two accounts, so each has its own core and the same payout address."""
     from init_harness import RecordingSync
 
-    transport = RecordingSync(http)
+    agent_http, _agent_module = _core(tmp_path / "agent-core")
+    human_http, _human_module = _core(tmp_path / "human-core")
+    agent_transport = RecordingSync(agent_http)
+    human_transport = RecordingSync(human_http)
     agent = tmp_path / "agent"
     human = tmp_path / "human"
     agent.mkdir()
     human.mkdir()
     stdin = Scripted(["\n", "\n", "merchant@pay.example\n", "n\n", "\n", "n\n"], tty=True)
     try:
-        agent_code, agent_body, _out, _err = invoke(agent, transport)
+        agent_code, agent_body, _out, _err = invoke(agent, agent_transport, lightning_address=ADDRESS)
         human_code, _human_body, human_out, _human_err = invoke(
             human,
-            transport,
+            human_transport,
             stdin=stdin,
             json_mode=False,
             lightning_address=None,
@@ -269,12 +272,13 @@ def test_t_c_5_8_human_answers_reach_the_same_end_state(tmp_path: Path) -> None:
             framework=None,
         )
     finally:
-        _close(http)
+        _close(agent_http)
+        _close(human_http)
     assert agent_code == 0, agent_body
     assert human_code == 0, human_out
     assert not human_out.strip().startswith("{")
 
-    def shape(root: Path) -> dict[str, object]:
+    def shape(root: Path, http: TestClient) -> dict[str, object]:
         key = (root / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
         info = http.get("/v1/client", headers={"X-Api-Key": key}).json()
         env = (root / ".env").read_text(encoding="utf-8")
@@ -287,8 +291,8 @@ def test_t_c_5_8_human_answers_reach_the_same_end_state(tmp_path: Path) -> None:
             "mode": stat.S_IMODE((root / ".env").stat().st_mode) == 0o600,
         }
 
-    assert shape(agent) == shape(human)
-    assert shape(agent)["payee"] == ADDRESS
+    assert shape(agent, agent_http) == shape(human, human_http)
+    assert shape(agent, agent_http)["payee"] == ADDRESS
 
 
 def test_t_c_5_10_symlink_targets_are_not_written(tmp_path: Path) -> None:
@@ -334,13 +338,17 @@ def test_b1_new_account_keeps_the_old_key_and_mints_a_new_proxy_key(tmp_path: Pa
         old_key = old_account.split("=", 1)[1].strip()
         old_id = first_body["account"]["client_id"]
         old_proxy = _env_line(work, "SATSGATE_API_KEY")
-        blocked, blocked_body, blocked_out, blocked_err = invoke(work, transport, new_account=True)
+        blocked, blocked_body, blocked_out, blocked_err = invoke(
+            work, transport, new_account=True, lightning_address="fresh@pay.example"
+        )
         assert blocked == 3
         assert blocked_body["status"] == "env_conflict"
         assert "--replace-api-key" in blocked_body["error"]["message"]
         assert (work / ".satsgate" / "account.env").read_text(encoding="utf-8") == old_account
         assert len(posts(transport, "/v1/accounts")) == 1
-        code, body, out, err = invoke(work, transport, new_account=True, replace_api_key=True)
+        code, body, out, err = invoke(
+            work, transport, new_account=True, replace_api_key=True, lightning_address="fresh@pay.example"
+        )
         assert code == 0, body
         new_proxy = _env_line(work, "SATSGATE_API_KEY")
         old_who = http.get("/v1/balance", headers={"X-Api-Key": old_proxy}).json()["client_id"]

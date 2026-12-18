@@ -26,13 +26,16 @@ from dataclasses import dataclass
 from .db import Client, _client_from_row, _connect, hash_api_key
 
 # Account keys are "sg_" + token. Restricted keys are "sgr_" + token.
-# "sgr_" does not start with "sg_", so the two prefixes do not overlap.
+# Project keys are "sgp_" + token. "sgp_" starts with "sg", not "sg_",
+# and key_kind tests "sgp_" before "sg_".
 ACCOUNT_KEY_PREFIX = "sg_"
 RESTRICTED_KEY_PREFIX = "sgr_"
+PROJECT_KEY_PREFIX = "sgp_"
 SCOPE_ACCOUNT = "account"
 SCOPE_PAYWALL = "paywall"
 SCOPE_SITES_READ = "sites:read"
 SCOPE_SITES_WRITE = "sites:write"
+SCOPE_PROJECT = "project"
 RESTRICTED_SCOPES = frozenset({SCOPE_PAYWALL, SCOPE_SITES_READ, SCOPE_SITES_WRITE})
 MAX_ACTIVE_RESTRICTED_KEYS = 50
 _LABEL_MAX = 64
@@ -59,10 +62,17 @@ class Principal:
     scope: str
     resource_prefix: str | None
     label: str | None
+    project_id: int | None = None
+    project_name: str | None = None
 
 
 def key_kind(api_key: str) -> str | None:
-    """Return ``account``, ``restricted``, or None when the prefix is neither."""
+    """Return ``project``, ``restricted``, ``account``, or None.
+
+    ``sgp_`` is tested before ``sg_``. A project key is not an account key.
+    """
+    if api_key.startswith(PROJECT_KEY_PREFIX):
+        return "project"
     if api_key.startswith(RESTRICTED_KEY_PREFIX):
         return "restricted"
     if api_key.startswith(ACCOUNT_KEY_PREFIX):
@@ -96,6 +106,11 @@ def new_restricted_api_key() -> str:
     return RESTRICTED_KEY_PREFIX + secrets.token_urlsafe(32)
 
 
+def new_project_api_key() -> str:
+    """Random project key. It is not derived from the account key."""
+    return PROJECT_KEY_PREFIX + secrets.token_urlsafe(32)
+
+
 def _public_key(row) -> dict:
     last_used = row["last_used_at"]
     revoked = row["revoked_at"]
@@ -118,6 +133,34 @@ def _principal_from_restricted(row) -> Principal:
         scope=str(row["scope"]),
         resource_prefix=row["resource_prefix"],
         label=row["label"],
+    )
+
+
+def _lookup_project(conn, key_hash: str):
+    return conn.execute(
+        """
+        SELECT
+          k.id, k.client_id, k.label, k.scope, k.resource_prefix, k.revoked_at, k.last_used_at,
+          k.project_id, p.name AS project_name, p.deleted_at AS project_deleted_at,
+          c.credits, c.balance_msat, c.payee_lightning_address, c.suspended_at, c.payee_flagged_at
+        FROM api_keys k
+        JOIN clients c ON c.id = k.client_id
+        JOIN projects p ON p.id = k.project_id AND p.client_id = k.client_id
+        WHERE k.key_hash = ? AND k.scope = 'project'
+        """,
+        (key_hash,),
+    ).fetchone()
+
+
+def _principal_from_project(row) -> Principal:
+    return Principal(
+        client=_client_from_row(row, id_key="client_id"),
+        api_key_id=int(row["id"]),
+        scope=SCOPE_PROJECT,
+        resource_prefix=None,
+        label=row["label"],
+        project_id=int(row["project_id"]),
+        project_name=str(row["project_name"]),
     )
 
 
@@ -170,6 +213,11 @@ def client_for_rate_limit(db_path: str, api_key: str) -> Client | None:
             if not row or row["revoked_at"] is not None:
                 return None
             return _principal_from_restricted(row).client
+        if kind == "project":
+            row = _lookup_project(conn, key_hash)
+            if not row or row["revoked_at"] is not None or row["project_deleted_at"] is not None:
+                return None
+            return _principal_from_project(row).client
     return None
 
 
@@ -198,6 +246,12 @@ def authenticate(db_path: str, api_key: str) -> Principal:
                 resource_prefix=None,
                 label=None,
             )
+        if kind == "project":
+            row = _lookup_project(conn, key_hash)
+            if not row or row["revoked_at"] is not None or row["project_deleted_at"] is not None:
+                raise AuthError("invalid_api_key")
+            _touch_last_used(conn, row, now)
+            return _principal_from_project(row)
         if kind != "restricted":
             raise AuthError("invalid_api_key")
         row = _lookup_restricted(conn, key_hash)
@@ -233,7 +287,10 @@ def create_restricted_key(
             conn.execute("ROLLBACK")
             raise ValueError("client does not exist")
         active = conn.execute(
-            "SELECT COUNT(*) FROM api_keys WHERE client_id = ? AND revoked_at IS NULL",
+            """
+            SELECT COUNT(*) FROM api_keys
+            WHERE client_id = ? AND revoked_at IS NULL AND scope != 'project'
+            """,
             (int(client_id),),
         ).fetchone()
         if active and int(active[0]) >= MAX_ACTIVE_RESTRICTED_KEYS:
@@ -265,7 +322,7 @@ def create_restricted_key(
 
 
 def list_restricted_keys(db_path: str, *, client_id: int, include_revoked: bool) -> list[dict]:
-    sql = "SELECT * FROM api_keys WHERE client_id = ?"
+    sql = "SELECT * FROM api_keys WHERE client_id = ? AND scope != 'project'"
     params: list = [int(client_id)]
     if not include_revoked:
         sql += " AND revoked_at IS NULL"

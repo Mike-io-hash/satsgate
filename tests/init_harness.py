@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import httpx
@@ -99,10 +100,26 @@ class Closed:
         raise AssertionError("stdin read")
 
 
+def folder_address(root: Path) -> str:
+    """Lightning Address for the account opened in this folder.
+
+    The parent directory is included because several tests nest every
+    account folder under the same name. A rerun in the same folder sends
+    the same address. Pass ``lightning_address`` to choose another.
+    """
+    path = Path(root)
+    parent = path.parent.name.lower()
+    raw = f"{parent}-{path.name.lower()}" if parent not in {"", ".", "/"} else path.name.lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", raw).strip("-")
+    if not slug or not slug[0].isalnum():
+        slug = "shop"
+    return f"{slug[:48]}@pay.example"
+
+
 def options(root: Path, **overrides: object) -> InitOptions:
     values: dict[str, object] = {
         "api_url": API,
-        "lightning_address": ADDRESS,
+        "lightning_address": folder_address(root),
         "want_usdc": False,
         "json_mode": True,
         "framework": "none",

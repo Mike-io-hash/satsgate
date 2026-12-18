@@ -103,6 +103,7 @@ def apply_delta(
     amount_usd_atomic: int | None = None,
     notify: bool = True,
     legacy_delta_credits: int = 0,
+    project_id: int | None = None,
 ) -> int:
     """Add ``delta_msat`` inside the caller's transaction. Returns the new balance.
 
@@ -132,8 +133,8 @@ def apply_delta(
         """
         INSERT INTO ledger(
           client_id, delta_credits, delta_msat, reason, ref, created_at,
-          api_key_id, resource, network, amount_usd_atomic
-        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          api_key_id, resource, network, amount_usd_atomic, project_id
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             int(client_id),
@@ -146,6 +147,7 @@ def apply_delta(
             resource,
             network,
             int(amount_usd_atomic) if amount_usd_atomic is not None else None,
+            int(project_id) if project_id is not None else None,
         ),
     )
     if legacy_delta_credits:
@@ -171,6 +173,7 @@ def take_live_fee(
     test_mode: bool = False,
     network: str | None = None,
     amount_usd_atomic: int | None = None,
+    project_id: int | None = None,
 ) -> dict:
     """Commit one successful live unlock: free slot first, otherwise the locked fee.
 
@@ -186,6 +189,7 @@ def take_live_fee(
         balance = 0 if row is None else int(row["balance_msat"])
         return {"charged_msat": 0, "balance_msat": balance, "free": False, "test_mode": True}
     free = commit_slot(conn, client_id=int(client_id), payment_hash=payment_hash, now=int(now))
+    _record_project_usage(conn, project_id=project_id, now=int(now), free=free)
     if free:
         row = conn.execute("SELECT balance_msat FROM clients WHERE id = ?", (int(client_id),)).fetchone()
         balance = 0 if row is None else int(row["balance_msat"])
@@ -204,5 +208,33 @@ def take_live_fee(
         # The credits column still drops by one paid unlock so current API
         # clients keep seeing a debit until balance_msat replaces it.
         legacy_delta_credits=-1 if fee_msat else 0,
+        project_id=project_id,
     )
     return {"charged_msat": fee_msat, "balance_msat": balance, "free": False, "test_mode": False}
+
+
+def _record_project_usage(conn, *, project_id: int | None, now: int, free: bool) -> None:
+    """Count one live unlock on the project. A free unlock does not write a ledger row."""
+    if project_id is None:
+        return
+    from .quota import period_utc
+
+    period = period_utc(int(now))
+    if free:
+        conn.execute(
+            """
+            INSERT INTO project_usage(project_id, period_utc, free_unlocks, paid_unlocks)
+            VALUES(?, ?, 1, 0)
+            ON CONFLICT(project_id, period_utc) DO UPDATE SET free_unlocks = free_unlocks + 1
+            """,
+            (int(project_id), period),
+        )
+        return
+    conn.execute(
+        """
+        INSERT INTO project_usage(project_id, period_utc, free_unlocks, paid_unlocks)
+        VALUES(?, ?, 0, 1)
+        ON CONFLICT(project_id, period_utc) DO UPDATE SET paid_unlocks = paid_unlocks + 1
+        """,
+        (int(project_id), period),
+    )

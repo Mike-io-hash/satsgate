@@ -81,7 +81,8 @@ def test_t_go_2_1_origin_check_makes_the_site_live(tmp_path, monkeypatch):
         created = _create(http, key)
         detail = created.json()["site"]["activation"]["reasons"][0]["detail"]
         assert "/.well-known/satsgate-check" in detail
-        assert "POST /v1/sites/my-shop/verify-origin" in detail
+        assert "python -m satsgate init --mode gate" in detail
+        assert "POST /v1/sites/my-shop/verify-origin" not in detail
         checked = _verify(http, monkeypatch, module, key, created.json()["origin_secret"])
         assert checked["status"] == "approved"
         assert checked["site"]["activation"] == {"live": True, "reasons": []}

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-17
+
+Core 0.22.0 and connect page 0.18.4. Additive global-account project model and core/connect polish. No PyPI package changes; existing CLI, proxy, SDK, hosted gate, and MCP versions keep working without changes. Three new optional environment variables with safe defaults (`SATSGATE_PROJECTS_MAX_PER_ACCOUNT`, `SATSGATE_PROJECTS_MAX_PER_DAY`, `SATSGATE_PAYEE_CHECK_CACHE_SECONDS`), all passed through `docker-compose.yml`. Database migration is additive and safe to run more than once (back up `satsgate.sqlite3` before deploying).
+
+### Added
+- Projects under one global account (`POST /v1/projects`, `GET /v1/projects`, `GET /v1/projects/{name}`, `GET /v1/project`, `DELETE /v1/projects/{name}`, `POST /v1/projects/{name}/rotate-key`), plus project-scoped Lightning and verified EVM payout addresses (`POST /v1/projects/{name}/payee`, `POST /v1/projects/{name}/payee/evm/challenge`, `POST /v1/projects/{name}/payee/evm`, `POST /v1/projects/{name}/payee/evm/connect`).
+- Project API keys (`sgp_`, scope `project`) issued only by the account key (`sg_`), scoped to a single project's paywall, its own hosted-gate sites, its own status (without exposing account balance), payee checks, and requesting account top-up invoices.
+- Per-project monthly usage tracking (`free_unlocks` and `paid_unlocks`) included in `GET /v1/projects`, `GET /v1/projects/{name}`, `GET /v1/project`, and `GET /v1/client`.
+- Atomic project creation caps (`SATSGATE_PROJECTS_MAX_PER_ACCOUNT=50` active per account and `SATSGATE_PROJECTS_MAX_PER_DAY=20` new per UTC day, returning `409 project_limit`).
+- Seller-side geoblock (`451 region_unavailable`) on project creation, project key rotation, and project payout address changes. A suspended or sanctions-flagged account pauses all its projects, and a sanctioned EVM address on any project pauses the entire account.
+- Exclusive payout addresses across accounts: a Lightning Address or verified EVM address belongs to at most one account (`409 payee_in_other_account`), while projects in the same account may share it.
+- Cached Lightning Address check (`POST /v1/client/payee/check`, cached 10 minutes per address via `SATSGATE_PAYEE_CHECK_CACHE_SECONDS=600`).
+
+### Changed
+- Monthly free quota (500 unlocks) is counted per account (`acct:<client_id>`) across all projects.
+- LNURL provider rate limits (HTTP 429 or rate-limit JSON errors such as "Too many payment requests") return `502 payee_provider_rate_limited` instead of a generic fetch failure.
+- Hosted-gate `activation.reasons` for `origin_not_verified` and `recheck_needed` point to `python -m satsgate init --mode gate` instead of raw API calls.
+- Referral install commands include `@latest` (`uvx satsgate@latest init --ref <code>`) and `-U` (`pip install -U satsgate && python -m satsgate init --ref <code>`).
+- Connect page 0.18.4 removes the redundant "Continue without" button from the optional alert-email reminder step.
+
 ## [0.21.3] - 2026-12-17
 
 Core 0.21.3 and hosted gate 0.15.8. Hardening and concurrency fixes. No new environment variable, no new dependency. The database migration adds nullable columns and indexes and rewrites the key of stored USDC receipts to the new format; it is safe to run more than once.

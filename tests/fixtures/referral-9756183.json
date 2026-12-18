@@ -70,7 +70,8 @@
       "terms_accepted_at": 1796432400,
       "terms_grace_until": null,
       "terms_can_charge": true,
-      "terms_next_step": null
+      "terms_next_step": null,
+      "projects": []
     }
   },
   "challenge": {

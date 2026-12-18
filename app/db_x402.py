@@ -63,6 +63,8 @@ def connect_session(db_path: str, token: str, *, now: int | None = None) -> dict
     now = int(time.time()) if now is None else int(now)
     if not isinstance(token, str) or not _CONNECT_TOKEN.fullmatch(token):
         raise x402.X402Error("connect_link_invalid", status=401)
+    project_id = None
+    project_name = None
     with _connect(db_path) as conn:
         row = conn.execute(
             """
@@ -72,6 +74,19 @@ def connect_session(db_path: str, token: str, *, now: int | None = None) -> dict
             """,
             (db.hash_api_key(token),),
         ).fetchone()
+        if row is None:
+            from .db_projects import project_for_connect_token
+
+            project = project_for_connect_token(conn, db.hash_api_key(token))
+            if project is not None:
+                project_id = int(project["id"])
+                project_name = str(project["name"])
+                row = project
+                row_client_id = int(project["client_id"])
+            else:
+                row_client_id = None
+        else:
+            row_client_id = int(row["id"])
     if row is None or row["payee_evm_connect_expires"] is None or int(row["payee_evm_connect_expires"]) < now:
         raise x402.X402Error("connect_link_invalid", status=401)
     address = row["payee_evm_address"]
@@ -83,17 +98,21 @@ def connect_session(db_path: str, token: str, *, now: int | None = None) -> dict
         verified = row["payee_evm_verified_at"] is not None
     from .db_sites import usdc_site_counts
 
-    counts = usdc_site_counts(conn, int(row["id"]))
-    return {
-        "client_id": int(row["id"]),
+    counts = usdc_site_counts(conn, int(row_client_id))
+    session = {
+        "client_id": int(row_client_id),
         "address": shown,
         "verified": verified,
         "expires_at": int(row["payee_evm_connect_expires"]),
         "kind": "contract" if row["payee_evm_kind"] == "contract" else "eoa",
         "usdc_sites_on": counts["usdc_sites_on"],
         "usdc_sites_paused": counts["usdc_sites_paused"],
-        "payee_flagged": payee_is_flagged(db_path, client_id=int(row["id"])),
+        "payee_flagged": payee_is_flagged(db_path, client_id=int(row_client_id)),
     }
+    if project_id is not None:
+        session["project_id"] = project_id
+        session["project_name"] = project_name
+    return session
 
 
 def begin_payee_challenge(
@@ -126,6 +145,13 @@ def begin_payee_challenge(
     )
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        from .db_projects import PayeeConflict, assert_payee_available
+
+        try:
+            assert_payee_available(conn, client_id=int(client_id), evm_address=checksum)
+        except PayeeConflict:
+            conn.execute("ROLLBACK")
+            raise
         cur = conn.execute(
             """
             UPDATE clients
@@ -201,6 +227,13 @@ def verify_payee_signature(
         if checksum != x402.checksum_address(_address_in_message(current_message)):
             conn.execute("ROLLBACK")
             raise x402.X402Error("bad_signature", status=400)
+        from .db_projects import PayeeConflict, assert_payee_available
+
+        try:
+            assert_payee_available(conn, client_id=int(client_id), evm_address=checksum)
+        except PayeeConflict:
+            conn.execute("ROLLBACK")
+            raise
         previous = row["payee_evm_address"]
         rails_cleared = previous is not None and x402.checksum_address(previous) != checksum
         address_changed = previous is None or x402.checksum_address(previous) != checksum
@@ -395,7 +428,7 @@ def verified_payees(db_path: str) -> list[dict]:
             WHERE payee_evm_verified_at IS NOT NULL AND payee_evm_address IS NOT NULL
             """
         ).fetchall()
-    return [
+    listed = [
         {
             "client_id": int(row["id"]),
             "address": row["payee_evm_address"],
@@ -404,6 +437,27 @@ def verified_payees(db_path: str) -> list[dict]:
         }
         for row in rows
     ]
+    with _connect(db_path) as conn:
+        projects = conn.execute(
+            """
+            SELECT p.client_id, p.payee_evm_address, c.payee_flagged_at, c.alert_email, c.alert_email_confirmed_at
+            FROM projects p
+            JOIN clients c ON c.id = p.client_id
+            WHERE p.deleted_at IS NULL
+              AND p.payee_evm_verified_at IS NOT NULL
+              AND p.payee_evm_address IS NOT NULL
+            """
+        ).fetchall()
+    for row in projects:
+        listed.append(
+            {
+                "client_id": int(row["client_id"]),
+                "address": row["payee_evm_address"],
+                "flagged_at": None if row["payee_flagged_at"] is None else int(row["payee_flagged_at"]),
+                "alert_email": row["alert_email"] if row["alert_email_confirmed_at"] else None,
+            }
+        )
+    return listed
 
 
 def _refuse_listed_payee(db_path: str, *, client_id: int, address: str, now: int) -> None:
@@ -602,6 +656,7 @@ def create_offer(
     expires_at: int | None = None,
     enforce: bool = True,
     grant_credits: int | None = None,
+    api_key_id: int | None = None,
     now: int | None = None,
 ) -> dict:
     now = int(time.time()) if now is None else int(now)
@@ -647,12 +702,13 @@ def create_offer(
               rate_num, rate_den, rate_fetched_at, expires_at, max_uses, access_seconds, payment_hash,
               scheme, network, asset, pay_to, requirements_json, buyer_ip_hash, created_at,
               resource_url, grant_credits
-            ) VALUES(?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 offer_id,
                 int(client_id),
                 resource,
+                None if api_key_id is None else int(api_key_id),
                 price_currency,
                 None if amount_sats is None else int(amount_sats),
                 None if amount_usd_atomic is None else int(amount_usd_atomic),
@@ -812,6 +868,7 @@ def _offer_dict(row) -> dict:
         "id": row["id"],
         "client_id": int(row["client_id"]),
         "resource": row["resource"],
+        "api_key_id": None if row["api_key_id"] is None else int(row["api_key_id"]),
         "price_currency": row["price_currency"],
         "amount_sats": None if row["amount_sats"] is None else int(row["amount_sats"]),
         "amount_usd_atomic": None if row["amount_usd_atomic"] is None else int(row["amount_usd_atomic"]),
@@ -1053,6 +1110,21 @@ def _update_state(
     raise ValueError("invalid_state")
 
 
+def _project_id_for_charge(conn, *, resource: str, api_key_id: int | None) -> int | None:
+    """Project that should count this unlock, from the key or a hosted-gate site."""
+    if api_key_id is not None:
+        row = conn.execute("SELECT project_id FROM api_keys WHERE id = ?", (int(api_key_id),)).fetchone()
+        if row is not None and row["project_id"] is not None:
+            return int(row["project_id"])
+    if isinstance(resource, str) and resource.startswith("gate:"):
+        slug = resource.split(":", 2)[1] if resource.count(":") >= 1 else ""
+        if slug:
+            site = conn.execute("SELECT project_id FROM sites WHERE slug = ?", (slug,)).fetchone()
+            if site is not None and site["project_id"] is not None:
+                return int(site["project_id"])
+    return None
+
+
 def mark_settled_and_charge(
     db_path: str,
     *,
@@ -1148,6 +1220,7 @@ def mark_settled_and_charge(
         elif max_uses is not None:
             window = int(config.PAYWALL_ACCESS_CAP_SECONDS)
         access_until = None if window is None else now + window
+        project_id = _project_id_for_charge(conn, resource=resource, api_key_id=api_key_id)
         spent = take_live_fee(
             conn,
             client_id=int(client_id),
@@ -1160,6 +1233,7 @@ def mark_settled_and_charge(
             test_mode=False,
             network=network,
             amount_usd_atomic=int(amount_usd_atomic),
+            project_id=project_id,
         )
         charged_flag = 0 if int(spent["charged_msat"]) == 0 else 1
         conn.execute(
@@ -1237,6 +1311,7 @@ def grant_topup_credits(
     pay_to: str,
     expires_at: int,
     now: int,
+    requested_by_project: bool = False,
 ) -> dict:
     """Add the pack once. A second caller sees credit_charged and adds nothing.
 
@@ -1300,8 +1375,8 @@ def grant_topup_credits(
             """
             INSERT INTO topups(
               payment_hash, invoice, sats, credits, status, client_id, created_at, settled_at,
-              expires_at, rail, tx_hash, amount_usd_atomic, network
-            ) VALUES(?, 'x402', ?, ?, 'settled', ?, ?, ?, ?, 'x402', ?, ?, ?)
+              expires_at, rail, tx_hash, amount_usd_atomic, network, requested_by_project
+            ) VALUES(?, 'x402', ?, ?, 'settled', ?, ?, ?, ?, 'x402', ?, ?, ?, ?)
             """,
             (
                 payment_hash,
@@ -1314,6 +1389,7 @@ def grant_topup_credits(
                 tx_hash,
                 int(amount_usd_atomic),
                 network,
+                1 if requested_by_project else None,
             ),
         )
         if offer_row is not None:

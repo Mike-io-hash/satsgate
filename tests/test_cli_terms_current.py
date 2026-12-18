@@ -163,7 +163,14 @@ def test_gate_new_site_needs_the_current_terms(tmp_path: Path) -> None:
     root.mkdir()
     try:
         _account(core, root)
-        args = dict(mode="gate", public_url="https://shop.example.com", site="my-shop", framework="none", prices=[("/weather", 15)])
+        args = dict(
+            mode="gate",
+            public_url="https://shop.example.com",
+            site="my-shop",
+            framework="none",
+            prices=[("/weather", 15)],
+            lightning_address="merchant@pay.example",
+        )
         code, body, out, err = invoke(root, core.transport, accept_terms=False, **args)
         assert code == 0, out + err
         assert body["status"] == "terms_required"

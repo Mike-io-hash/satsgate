@@ -25,6 +25,14 @@ def set_client_payee(db_path: str, *, client_id: int, payee_lightning_address: s
             raise ValueError("client does not exist")
         previous = row["payee_lightning_address"]
         changed = previous != payee_lightning_address
+        if payee_lightning_address and str(payee_lightning_address).strip():
+            from .db_projects import assert_payee_available
+
+            assert_payee_available(
+                conn,
+                client_id=int(client_id),
+                lightning_address=payee_lightning_address,
+            )
         conn.execute(
             "UPDATE clients SET payee_lightning_address = ? WHERE id = ?",
             (payee_lightning_address, int(client_id)),

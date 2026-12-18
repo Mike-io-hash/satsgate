@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from init_harness import Scripted, invoke, posts
+from init_harness import Scripted, folder_address, invoke, posts
 from satsgate import invocation, lud21
 from satsgate.price import PriceOptions, run_price
 from satsgate.ui import Ui, strip_ansi
@@ -456,6 +456,7 @@ def test_a6_pending_gate_mode_and_mode_required(world) -> None:
         public_url=e2.ORIGIN,
         accept_terms=True,
         usdc="off",
+        lightning_address=ADDRESS,
     )
     assert code == 0, body
     done = json.loads((work / ".satsgate" / "mode.json").read_text(encoding="utf-8"))
@@ -1117,7 +1118,7 @@ def test_a8_fly_files_wait_for_the_terms(tmp_path: Path, monkeypatch: pytest.Mon
             core.transport,
             target="fly",
             origin_url="https://api.example.com",
-            lightning_address="you@wallet.example",
+            lightning_address=folder_address(folder),
             framework="none",
             usdc="off",
         )
@@ -1141,7 +1142,7 @@ def test_a8_fly_files_wait_for_the_terms(tmp_path: Path, monkeypatch: pytest.Mon
         code, body, _o, _e = invoke(
             local,
             core.transport,
-            lightning_address="you@wallet.example",
+            lightning_address=folder_address(local),
             framework="none",
             usdc="off",
             kind="api",
@@ -1154,7 +1155,7 @@ def test_a8_fly_files_wait_for_the_terms(tmp_path: Path, monkeypatch: pytest.Mon
             core.transport,
             target="fly",
             origin_url="https://api.example.com",
-            lightning_address="you@wallet.example",
+            lightning_address=folder_address(local),
             framework="none",
             usdc="off",
             mode="proxy",
@@ -1172,7 +1173,7 @@ def test_a8_fly_files_wait_for_the_terms(tmp_path: Path, monkeypatch: pytest.Mon
             core.transport,
             target="fly",
             origin_url="https://api.example.com",
-            lightning_address="you@wallet.example",
+            lightning_address=folder_address(accepted),
             framework="none",
             usdc="off",
             accept_terms=True,
@@ -1187,7 +1188,7 @@ def test_a8_fly_files_wait_for_the_terms(tmp_path: Path, monkeypatch: pytest.Mon
             core.transport,
             target="fly",
             origin_url="https://api.example.com",
-            lightning_address="you@wallet.example",
+            lightning_address=folder_address(person),
             framework="none",
             usdc="off",
             mode="proxy",

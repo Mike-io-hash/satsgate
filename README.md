@@ -161,7 +161,7 @@ Set it up with `satsgate init --mode gate` (option 4) in the folder of your API.
 The buyer pays the seller's wallet directly. The seller loads a prepaid service balance (Lightning, or USDC on Base converted at the BTC/USD rate at load time) kept in millisatoshis. Each paid unlock debits the model B service fee. The balance is not money, not transferable, not redeemable, and it does not expire.
 
 - Test mode is free.
-- The first 500 paid unlocks per UTC month are free, shared by accounts that pay out to the same address.
+- The first 500 paid unlocks per UTC month are free for each account, across all of its projects.
 - After that, the fee applies. Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists.
 - The USDC floor covers the facilitator's per-transaction cost only.
 - Top up from 1,000 sats or US$1: run `satsgate topup` (a QR for a person, `--json` for an agent; USDC with `--usd` for agents that sign x402 payments). The API is the alternative: `POST /v1/topup/lightning` with `{"sats": 1000}` or `POST /v1/topup/usdc` with `{"usd": "1.00"}`, with your account key in `X-Api-Key`. Steps: [CUSTOMER_QUICKSTART.md](CUSTOMER_QUICKSTART.md#top-up). `satsgate status` shows your balance and warns when it is low.

@@ -52,7 +52,6 @@ export const COPY = {
   emailSaved: 'Check your inbox to confirm. Alerts start after you confirm.',
   emailRemind: 'Without an alert email, nobody will tell you if your payout address changes.',
   addEmail: 'Add email',
-  continueWithout: 'Continue without',
   emailDifferent: 'Use a different email',
   confirmedEmail: "Confirmed ✓. You'll get an email if your payout address changes.",
   emailLinkInvalid: 'This link is missing, expired, or already used. Ask for a new one with PUT /v1/client/alert-email.',

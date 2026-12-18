@@ -240,6 +240,97 @@ def init_db(db_path: str) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_sites_public ON sites(status, listed, slug)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_site_routes_site ON site_routes(site_id, id)")
         _migrate_x402(conn)
+        _migrate_projects(conn)
+
+
+def _add_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
+    cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+    if column not in cols:
+        conn.execute(ddl)
+
+
+def _migrate_projects(conn: sqlite3.Connection) -> None:
+    """Projects, per-project usage, and nullable project links. Safe to run again.
+
+    Existing rows stay as they are. ``project_id`` stays NULL on them.
+    """
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS projects (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            client_id INTEGER NOT NULL REFERENCES clients(id),
+            name TEXT NOT NULL,
+            payee_lightning_address TEXT,
+            payee_evm_address TEXT,
+            payee_evm_verified_at INTEGER,
+            payee_evm_kind TEXT,
+            payee_evm_message TEXT,
+            payee_evm_signature TEXT,
+            payee_evm_pending_message TEXT,
+            payee_evm_pending_expires INTEGER,
+            payee_evm_connect_hash TEXT,
+            payee_evm_connect_expires INTEGER,
+            created_at INTEGER NOT NULL,
+            deleted_at INTEGER
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_client_name_active
+            ON projects(client_id, name) WHERE deleted_at IS NULL
+        """
+    )
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_projects_client
+            ON projects(client_id, deleted_at)
+        """
+    )
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_projects_payee_ln
+            ON projects(LOWER(payee_lightning_address))
+            WHERE deleted_at IS NULL AND payee_lightning_address IS NOT NULL
+        """
+    )
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_projects_payee_evm
+            ON projects(LOWER(payee_evm_address))
+            WHERE deleted_at IS NULL AND payee_evm_address IS NOT NULL AND payee_evm_verified_at IS NOT NULL
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS project_daily (
+            client_id INTEGER NOT NULL,
+            day_utc TEXT NOT NULL,
+            n INTEGER NOT NULL,
+            PRIMARY KEY (client_id, day_utc)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS project_usage (
+            project_id INTEGER NOT NULL,
+            period_utc TEXT NOT NULL,
+            free_unlocks INTEGER NOT NULL DEFAULT 0,
+            paid_unlocks INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (project_id, period_utc)
+        )
+        """
+    )
+    _add_column(conn, "api_keys", "project_id", "ALTER TABLE api_keys ADD COLUMN project_id INTEGER")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_project ON api_keys(project_id, revoked_at)")
+    _add_column(conn, "ledger", "project_id", "ALTER TABLE ledger ADD COLUMN project_id INTEGER")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ledger_project ON ledger(client_id, project_id, created_at)")
+    _add_column(conn, "paywall_challenges", "project_id", "ALTER TABLE paywall_challenges ADD COLUMN project_id INTEGER")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_challenges_project ON paywall_challenges(project_id)")
+    _add_column(conn, "sites", "project_id", "ALTER TABLE sites ADD COLUMN project_id INTEGER")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sites_project ON sites(client_id, project_id)")
+    _add_column(conn, "topups", "requested_by_project", "ALTER TABLE topups ADD COLUMN requested_by_project INTEGER")
 
 
 def _migrate_x402(conn: sqlite3.Connection) -> None:
@@ -992,6 +1083,7 @@ def add_topup(
     now: int | None = None,
     claim_grace_seconds: int = 0,
     claim_cap_seconds: int = 86_400,
+    requested_by_project: int | None = None,
 ) -> None:
     """Insert a pending top-up. Rows past the claim window are removed first.
 
@@ -1030,9 +1122,10 @@ def add_topup(
         conn.execute(
             """
             INSERT INTO topups(
-              payment_hash, invoice, sats, credits, status, client_id, created_at, verify_url, requester_ip, expires_at
+              payment_hash, invoice, sats, credits, status, client_id, created_at, verify_url, requester_ip, expires_at,
+              requested_by_project
             )
-            VALUES(?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
+            VALUES(?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
             """,
             (
                 payment_hash,
@@ -1044,6 +1137,7 @@ def add_topup(
                 verify_url,
                 requester_ip,
                 expires_at,
+                1 if requested_by_project else None,
             ),
         )
         conn.execute("COMMIT")
@@ -1722,6 +1816,7 @@ def add_paywall_challenge(
     claim_cap_seconds: int = 86_400,
     satsgate_fee_msat: int | None = None,
     test_mode: bool = False,
+    project_id: int | None = None,
 ) -> None:
     """Remember a challenge so verify can bind the token to the invoice we issued.
 
@@ -1798,9 +1893,9 @@ def add_paywall_challenge(
             INSERT INTO paywall_challenges(
               payment_hash, client_id, invoice, amount_sats, payee, resource, verify_url, created_at, expires_at,
               api_key_id, max_uses, access_seconds, uses_consumed, buyer_ip_hash,
-              satsgate_fee_msat, fee_rail, quota_reserved, test_mode
+              satsgate_fee_msat, fee_rail, quota_reserved, test_mode, project_id
             )
-            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'lightning', ?, ?)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'lightning', ?, ?, ?)
             """,
             (
                 payment_hash,
@@ -1819,6 +1914,7 @@ def add_paywall_challenge(
                 fee,
                 1 if decision.reserved else 0,
                 1 if test_mode else 0,
+                int(project_id) if project_id is not None else None,
             ),
         )
         if decision.reserved:

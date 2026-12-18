@@ -65,7 +65,10 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [0.21.3] - 2026-12-17"
+    assert heading == "## [0.22.0] - 2026-12-17"
+    projects_section, after = after.split("## [0.21.3] - 2026-12-17\n", 1)
+    assert "Projects under one global account" in projects_section
+    assert "## [" not in projects_section
     core_section, after = after.split("## [Package release] - 2026-12-17\n", 1)
     assert "Stricter receipt binding" in core_section and "## [" not in core_section
     package_section, after = after.split("## [0.16.1] - 2026-12-16\n", 1)

@@ -10,7 +10,7 @@ The terms that describe the program are version 2026-12-10: [https://satsgate.or
 
 Every account receives one public code, `ref-` plus 6 Crockford base32 characters (no I, L, O, or U). The code is created at signup, or on the first read of `GET /v1/client`, `GET /v1/balance`, `GET /v1/client/referral`, or a challenge that returns `powered_by`. It is never regenerated.
 
-The link is `SATSGATE_REFERRAL_LINK_BASE` plus `?ref=` and the code. The default base is `https://satsgate.org/`. The install command is `uvx satsgate init --ref <code>` (`install`). Since core 0.21.2 there is also `install_pip`: `pip install satsgate && python -m satsgate init --ref <code>`.
+The link is `SATSGATE_REFERRAL_LINK_BASE` plus `?ref=` and the code. The default base is `https://satsgate.org/`. The install command is `uvx satsgate@latest init --ref <code>` (`install`). There is also `install_pip`: `pip install -U satsgate && python -m satsgate init --ref <code>`.
 
 ## Who can be referred
 

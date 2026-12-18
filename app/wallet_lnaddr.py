@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -19,6 +20,19 @@ class LnurlError(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+_RATE_LIMIT_REASON = re.compile(r"too many|rate.?limit", re.IGNORECASE)
+
+
+def _raise_if_provider_error(data: dict) -> None:
+    """Map a provider ERROR body. The raw reason is never returned to the caller."""
+    if data.get("status") != "ERROR":
+        return
+    reason = data.get("reason")
+    if isinstance(reason, str) and _RATE_LIMIT_REASON.search(reason):
+        raise LnurlError("payee_provider_rate_limited")
+    raise LnurlError("lnurl_provider_error")
 
 
 @dataclass(frozen=True)
@@ -89,8 +103,7 @@ class LightningAddressWallet:
         url = f"https://{self.domain}/.well-known/lnurlp/{quote(self.user, safe='')}"
         data = self._get_json(url)
 
-        if data.get("status") == "ERROR":
-            raise LnurlError("lnurl_provider_error")
+        _raise_if_provider_error(data)
         if data.get("tag") != "payRequest":
             raise LnurlError("lnurl_unexpected_response")
         callback = data.get("callback")
@@ -134,8 +147,7 @@ class LightningAddressWallet:
             params["comment"] = comment
 
         data = self._get_json(callback, params=params)
-        if data.get("status") == "ERROR":
-            raise LnurlError("lnurl_provider_error")
+        _raise_if_provider_error(data)
 
         pr = data.get("pr")
         if not isinstance(pr, str) or not pr:

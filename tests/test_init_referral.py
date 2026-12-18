@@ -526,6 +526,7 @@ def test_init_json_matches_0101_except_the_referral_key(tmp_path: Path) -> None:
             framework="none",
             mode="proxy",
             kind="api",
+            lightning_address="merchant@pay.example",
         )
         assert status == 0, out + err
         assert list(body).index("referral") == list(body).index("terms") + 1

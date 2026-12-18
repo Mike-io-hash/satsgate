@@ -9,11 +9,11 @@ from fastapi.testclient import TestClient
 from test_x402 import _buy, _gate, _load_app, _patch_dns
 
 
-def _payee(http, key: str) -> None:
+def _payee(http, key: str, address: str = "merchant@pay.example") -> None:
     saved = http.post(
         "/v1/client/payee",
         headers={"X-Api-Key": key},
-        json={"payee_lightning_address": "merchant@pay.example"},
+        json={"payee_lightning_address": address},
     )
     assert saved.status_code == 200, saved.text
 
@@ -70,8 +70,8 @@ def test_one_bucket_is_capped_at_30_quotes_per_window_across_sellers(tmp_path, m
     with TestClient(module.app) as http:
         first = _buy(http)
         second = _buy(http)
-        _payee(http, first)
-        _payee(http, second)
+        _payee(http, first, "merchant@pay.example")
+        _payee(http, second, "other@pay.example")
         for index in range(20):
             quoted = _quote(http, first, resource=f"a/{index}", buyer="203.0.113.8")
             assert quoted.status_code == 200, quoted.text

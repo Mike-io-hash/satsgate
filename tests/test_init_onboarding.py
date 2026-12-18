@@ -61,7 +61,7 @@ def _targets(body: dict) -> dict:
 
 
 def test_6c_1_human_rerun_uses_the_saved_account_and_keeps_the_address_with_enter(core, work: Path) -> None:
-    code, body, _out, _err = invoke(work, core, upstream=_openapi(SPEC))
+    code, body, _out, _err = invoke(work, core, upstream=_openapi(SPEC), lightning_address="merchant@pay.example")
     assert code == 0, body
     stdin = Scripted(["\n"] * 12, tty=True)
     again, _body, out, err = invoke(
@@ -76,7 +76,7 @@ def test_6c_1_human_rerun_uses_the_saved_account_and_keeps_the_address_with_ente
 
 
 def test_6c_2_agent_rerun_without_an_address_keeps_the_saved_one(core, work: Path) -> None:
-    code, body, _out, _err = invoke(work, core, path="/paid/**")
+    code, body, _out, _err = invoke(work, core, path="/paid/**", lightning_address="merchant@pay.example")
     assert code == 0, body
     again, again_body, _out, _err = invoke(work, core, lightning_address=None)
     assert again == 0, again_body
@@ -134,7 +134,7 @@ def _payee_down(transport: RecordingSync, code: str = "payee_fetch_failed") -> N
 @pytest.mark.parametrize(("code", "words"), [("payee_fetch_failed", "did not respond"), ("payee_destination_rejected", "rejected the request")])
 def test_6c_5_a_failing_address_provider_names_the_cause_and_the_fix(core, work: Path, code: str, words: str) -> None:
     _payee_down(core, code)
-    failed, body, _out, _err = invoke(work, core, upstream=_openapi(SPEC))
+    failed, body, _out, _err = invoke(work, core, upstream=_openapi(SPEC), lightning_address="merchant@pay.example")
     assert failed == 1, body
     message = body["error"]["message"]
     assert words in message and "merchant@pay.example" in message

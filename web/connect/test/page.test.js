@@ -246,7 +246,13 @@ describe('alert email step', () => {
     assert.equal(emailMode({ email_alerts_available: true, alert_email_status: 'confirmed' }), 'confirmed')
   })
 
-  test('the empty-field reminder shows once, then Continue proceeds', () => {
+  test('the empty-field reminder shows once, then Continue proceeds', async () => {
+    const main = await readFile(fileURLToPath(new URL('../src/main.js', import.meta.url)), 'utf8')
+    const copy = await readFile(fileURLToPath(new URL('../src/copy.js', import.meta.url)), 'utf8')
+    assert.equal(main.includes('Continue without'), false)
+    assert.equal(copy.includes('Continue without'), false)
+    assert.equal(copy.includes("addEmail: 'Add email'"), true)
+    assert.equal(main.includes('COPY.addEmail'), true)
     assert.equal(continuePlan({ mode: 'none', draft: '', reminded: false }), 'remind')
     assert.equal(continuePlan({ mode: 'none', draft: '  ', reminded: true }), 'sign')
     assert.equal(continuePlan({ mode: 'none', draft: 'a@b.co', reminded: false }), 'save-and-sign')

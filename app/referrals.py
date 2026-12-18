@@ -61,11 +61,11 @@ def link_for(code: str) -> str:
 
 
 def install_for(code: str) -> str:
-    return f"uvx satsgate init --ref {code}"
+    return f"uvx satsgate@latest init --ref {code}"
 
 
 def install_pip_for(code: str) -> str:
-    return f"pip install satsgate && python -m satsgate init --ref {code}"
+    return f"pip install -U satsgate && python -m satsgate init --ref {code}"
 
 
 def code_matches(value: object) -> bool:

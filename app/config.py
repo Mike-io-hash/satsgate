@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 # Load env vars from .env if present. Existing process env wins.
 load_dotenv()
 
-APP_VERSION = "0.21.3"
+APP_VERSION = "0.22.0"
 
 # production is the safe default. Local mock/dev only runs when this is explicit.
 SATSGATE_ENV = os.environ.get("SATSGATE_ENV", "production").strip().lower() or "production"
@@ -184,6 +184,9 @@ ADMIN_TOKEN = os.environ.get("SATSGATE_ADMIN_TOKEN", "").strip()
 # The secret key is optional at boot so a restart without it still serves
 # current clients. Creating or rotating a site secret requires it.
 SITES_MAX_PER_ACCOUNT = _optional_int("SATSGATE_SITES_MAX_PER_ACCOUNT", 3, minimum=1, maximum=100)
+PROJECTS_MAX_PER_ACCOUNT = _optional_int("SATSGATE_PROJECTS_MAX_PER_ACCOUNT", 50, minimum=1, maximum=1000)
+PROJECTS_MAX_PER_DAY = _optional_int("SATSGATE_PROJECTS_MAX_PER_DAY", 20, minimum=1, maximum=1000)
+PAYEE_CHECK_CACHE_SECONDS = _optional_int("SATSGATE_PAYEE_CHECK_CACHE_SECONDS", 600, minimum=0, maximum=86_400)
 SITES_MAX_ROUTES = _optional_int("SATSGATE_SITES_MAX_ROUTES", 200, minimum=1, maximum=200)
 SITES_AUTO_APPROVE = os.environ.get("SATSGATE_SITES_AUTO_APPROVE", "0").strip().lower() in {"1", "true", "yes", "on"}
 _SITE_SECRET_RAW = os.environ.get("SATSGATE_SITE_SECRET_KEY", "").strip()

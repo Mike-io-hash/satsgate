@@ -23,7 +23,7 @@ class _PlansDown(httpx.BaseTransport):
         return self.inner.handle_request(request)
 
 
-def _open(core: Core, root: Path) -> tuple[str, int]:
+def _open(core: Core, root: Path, address: str = "merchant@pay.example") -> tuple[str, int]:
     opened = core.http.post("/v1/accounts", json={})
     assert opened.status_code == 201, opened.text
     key = opened.json()["api_key"]
@@ -33,7 +33,7 @@ def _open(core: Core, root: Path) -> tuple[str, int]:
     paid = core.http.post(
         "/v1/client/payee",
         headers={"X-Api-Key": key},
-        json={"payee_lightning_address": "merchant@pay.example"},
+        json={"payee_lightning_address": address},
     )
     assert paid.status_code == 200, paid.text
     client = core.http.get("/v1/client", headers={"X-Api-Key": key})
@@ -115,7 +115,7 @@ def test_free_quota_low_and_plenty_and_unreadable_plans(tmp_path: Path) -> None:
     core = Core(tmp_path / "core")
     try:
         plenty = tmp_path / "plenty"
-        _key, client_id = _open(core, plenty)
+        _key, client_id = _open(core, plenty, "plenty@pay.example")
         _balance(core, client_id, 1_000_000)
         core.transport.requests.clear()
         code, body, _out, _err = status(plenty, core)
@@ -126,14 +126,14 @@ def test_free_quota_low_and_plenty_and_unreadable_plans(tmp_path: Path) -> None:
         assert "exit_code" in body and body["exit_code"] == 0
 
         fresh = tmp_path / "fresh"
-        _open(core, fresh)
+        _open(core, fresh, "fresh@pay.example")
         core.transport.requests.clear()
         code, body, _out, _err = status(fresh, core)
         assert code == 0 and body["low_balance"] is False and "free_quota_low" not in body["warnings"]
         assert not any(item.url.path == "/v1/plans" for item in core.transport.requests)
 
         low = tmp_path / "low"
-        _key, client_id = _open(core, low)
+        _key, client_id = _open(core, low, "low@pay.example")
         _balance(core, client_id, 0)
         _used(core, 460)
         code, body, _out, _err = status(low, core)
@@ -147,7 +147,7 @@ def test_free_quota_low_and_plenty_and_unreadable_plans(tmp_path: Path) -> None:
         assert "Free quota running low: 40 of 500 free unlocks left this month." in text
 
         down = tmp_path / "down"
-        _key, client_id = _open(core, down)
+        _key, client_id = _open(core, down, "down@pay.example")
         _balance(core, client_id, 100_000)
         stdout = Buf()
         code = run_status(

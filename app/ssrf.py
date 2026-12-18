@@ -211,6 +211,8 @@ def safe_get_bytes(
         with http.stream("GET", target, timeout=timeout, follow_redirects=False) as response:
             if 300 <= response.status_code < 400:
                 raise SSRFError("redirects_not_allowed")
+            if response.status_code == 429:
+                raise SSRFError("rate_limited")
             if response.status_code != 200:
                 raise SSRFError("fetch_failed")
             declared = response.headers.get("content-length")

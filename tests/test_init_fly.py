@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from init_harness import Scripted, invoke
+from init_harness import Scripted, folder_address, invoke
 from satsgate import fly as fly_deploy
 from satsgate.__main__ import run as cli_run
 from satsgate.price import PriceOptions, run_price
@@ -308,24 +308,24 @@ def test_app_name_flag_needs_target_and_names_follow_flys_rule(core: Core, tmp_p
     monkeypatch.setattr(fly_deploy, "new_suffix", lambda: "3fa9c1")
     odd = tmp_path / "My API!!!"
     odd.mkdir()
-    code, body, _out, _err = _fly(odd, core)
+    code, body, _out, _err = _fly(odd, core, lightning_address=folder_address(odd))
     assert code == 0, body
     assert body["target"]["app_name"] == "my-api-satsgate-3fa9c1"
     assert fly_deploy.valid_app_name(body["target"]["app_name"])
     long = tmp_path / ("q" * 80)
     long.mkdir()
-    code, body, _out, _err = _fly(long, core)
+    code, body, _out, _err = _fly(long, core, lightning_address=folder_address(long))
     assert code == 0, body
     assert len(body["target"]["app_name"]) <= 63
     assert body["target"]["app_name"].endswith("-satsgate-3fa9c1")
     named = tmp_path / "named"
     named.mkdir()
-    code, body, _out, _err = _fly(named, core, app_name="shop-satsgate")
+    code, body, _out, _err = _fly(named, core, app_name="shop-satsgate", lightning_address=folder_address(named))
     assert code == 0, body
     assert body["target"]["app_name"] == "shop-satsgate"
     bad = tmp_path / "bad"
     bad.mkdir()
-    code, body, _out, _err = _fly(bad, core, app_name="123abc")
+    code, body, _out, _err = _fly(bad, core, app_name="123abc", lightning_address=folder_address(bad))
     assert code == 2 and body["error"]["code"] == "app_name_invalid"
 
 
@@ -370,7 +370,7 @@ def test_protect_and_sdk_write_dockerignore_and_no_fly_toml(core: Core, tmp_path
             mode=mode,
             target="fly",
             accept_terms=True,
-            lightning_address=ADDRESS,
+            lightning_address=folder_address(work),
             framework=None,
         )
         assert code == 0, body
@@ -387,7 +387,7 @@ def test_protect_and_sdk_write_dockerignore_and_no_fly_toml(core: Core, tmp_path
             mode=mode,
             target="fly",
             accept_terms=True,
-            lightning_address=ADDRESS,
+            lightning_address=folder_address(work),
             framework=None,
         )
         assert again == 0, again_body

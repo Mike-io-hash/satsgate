@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from init_harness import Scripted, invoke
+from init_harness import Scripted, folder_address, invoke
 from satsgate import fly as fly_deploy
 from satsgate_proxy.config import load_settings
 from try_harness import Core
@@ -55,7 +55,7 @@ def _code(work: Path, core: Core, mode: str, **overrides: object):
         "mode": mode,
         "target": "fly",
         "accept_terms": True,
-        "lightning_address": ADDRESS,
+        "lightning_address": folder_address(work),
         "framework": None,
     }
     values.update(overrides)
@@ -152,7 +152,7 @@ def test_measured_fly_lines_hit_one_entry_each(core: Core, tmp_path: Path) -> No
         core.transport,
         target="fly",
         origin_url="https://api.example.com",
-        lightning_address=ADDRESS,
+        lightning_address=folder_address(proxy),
         accept_terms=True,
         framework="none",
     )

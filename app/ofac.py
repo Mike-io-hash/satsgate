@@ -152,9 +152,17 @@ def _flag_matches(addresses: frozenset[str]) -> None:
     now = int(time.time())
     for row in db_x402.verified_payees(config.DB_PATH):
         address = row.get("address")
-        if not isinstance(address, str) or address.lower() not in addresses or row.get("flagged_at"):
+        if not isinstance(address, str) or address.lower() not in addresses:
             continue
-        queued = db_x402.flag_payee(config.DB_PATH, client_id=int(row["client_id"]), now=now)
+        already = bool(row.get("flagged_at"))
+        queued = db_x402.flag_payee(
+            config.DB_PATH,
+            client_id=int(row["client_id"]),
+            now=now,
+            address=address,
+        )
+        if already:
+            continue
         log.warning(
             "payee flagged by OFAC screen client=%s address=%s",
             row["client_id"],
