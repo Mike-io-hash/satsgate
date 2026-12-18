@@ -577,7 +577,7 @@ def test_t_c_4_2_human_tty_prints_the_link_once_and_both_save_the_file(tmp_path:
     pipe_dir.mkdir()
     # kind, address, open-in-browser (tty only), Enter to stop waiting for the wallet, Enter on the price table, LUD-21 retry.
     tty_in = Scripted(["\n", "\n", "merchant@pay.example\n", "n\n", "\n", "\n", "n\n"], tty=True)
-    pipe_in = Scripted(["\n", "\n", "merchant@pay.example\n", "\n", "\n", "n\n"], tty=True)
+    pipe_in = Scripted(["\n", "\n", "pipe@pay.example\n", "\n", "\n", "n\n"], tty=True)
     try:
         tty_code, _tty_body, tty_out, tty_err = invoke(
             tty_dir,

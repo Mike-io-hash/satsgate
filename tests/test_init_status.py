@@ -40,7 +40,7 @@ def _writes(core: Core) -> list[str]:
 
 
 def test_st_1_1_after_init_reports_account_address_quota_and_routes(core: Core, work: Path) -> None:
-    code, _body, _out, _err = invoke(work, core.transport, path="/paid/**")
+    code, _body, _out, _err = invoke(work, core.transport, path="/paid/**", lightning_address="merchant@pay.example")
     assert code == 0
     before = len(core.transport.requests)
     health = Health(True)

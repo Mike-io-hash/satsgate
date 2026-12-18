@@ -41,7 +41,7 @@ def test_t_c_2_1_first_run_opens_one_account_and_one_route_key(tmp_path: Path) -
     work = tmp_path / "work"
     work.mkdir()
     try:
-        code, body, _out, _err = invoke(work, transport)
+        code, body, _out, _err = invoke(work, transport, lightning_address=ADDRESS)
     finally:
         _close(http)
     assert code == 0, body

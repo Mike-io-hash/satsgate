@@ -17,7 +17,7 @@ from satsgate.init import _Console, _wait_for_wallet, render_yaml
 from satsgate_proxy.config import load_settings
 from test_x402 import _load_app, _verify_payee
 
-from init_harness import API, RecordingSync, Scripted, invoke
+from init_harness import API, RecordingSync, Scripted, folder_address, invoke
 
 SPEC = {
     "openapi": "3.1.0",
@@ -294,7 +294,7 @@ def test_6b_7_verified_wallet_turns_usdc_on_live(core, work: Path, monkeypatch: 
     fresh.mkdir()
     (fresh / ".satsgate").mkdir()
     (fresh / ".satsgate" / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY={key}\n", encoding="utf-8")
-    code, body, _out, _err = invoke(fresh, transport)
+    code, body, _out, _err = invoke(fresh, transport, lightning_address=folder_address(work))
     assert code == 0, body
     assert body["usdc"] == {
         "enabled": True, "connect_link_file": None, "expires_at": None, "expires_at_iso": None, "status": "on", "mode": "live", "wallet_verified": True, "payee_flagged": False
@@ -312,12 +312,12 @@ def test_6b_7b_live_unavailable_falls_back_to_lightning_when_nobody_asked(core, 
     fresh.mkdir()
     (fresh / ".satsgate").mkdir()
     (fresh / ".satsgate" / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY={key}\n", encoding="utf-8")
-    code, body, _out, _err = invoke(fresh, transport)
+    code, body, _out, _err = invoke(fresh, transport, lightning_address=folder_address(work))
     assert code == 0, body
     assert "usdc_live_unavailable" in body["warnings"]
     assert body["usdc"]["enabled"] is False and "x402" not in (fresh / "satsgate-proxy.yaml").read_text(encoding="utf-8")
     assert body["files"]["satsgate-proxy.yaml"] == "created"
-    explicit, explicit_body, _o, _e = invoke(fresh, transport, usdc="live")
+    explicit, explicit_body, _o, _e = invoke(fresh, transport, usdc="live", lightning_address=folder_address(work))
     assert explicit == 1
     assert explicit_body["error"]["code"] == "x402_mainnet_disabled"
     assert "--usdc=test" in explicit_body["error"]["message"] and "--usdc=off" in explicit_body["error"]["message"]
@@ -325,7 +325,7 @@ def test_6b_7b_live_unavailable_falls_back_to_lightning_when_nobody_asked(core, 
 
 def test_6b_7c_agent_usdc_without_wallet_is_pending_with_the_exact_command(core, work: Path) -> None:
     _module, _http, transport = core
-    code, body, out, err = invoke(work, transport, usdc="live")
+    code, body, out, err = invoke(work, transport, usdc="live", lightning_address="merchant@pay.example")
     assert code == 0, body
     assert body["status"] == "ready"
     assert body["usdc"]["status"] == "pending" and body["usdc"]["mode"] == "live" and body["usdc"]["enabled"] is False
@@ -454,16 +454,16 @@ def test_6b_8c_rerun_of_own_table_keeps_usdc_until_usdc_off(core, work: Path) ->
     fresh = work.parent / "fresh"
     (fresh / ".satsgate").mkdir(parents=True)
     (fresh / ".satsgate" / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY={key}\n", encoding="utf-8")
-    code, body, _out, _err = invoke(fresh, transport, usdc="test")
+    code, body, _out, _err = invoke(fresh, transport, usdc="test", lightning_address=folder_address(work))
     assert code == 0, body
     before = (fresh / "satsgate-proxy.yaml").read_text(encoding="utf-8")
     assert "x402_mode: test" in before
-    code, again, _out, _err = invoke(fresh, transport)
+    code, again, _out, _err = invoke(fresh, transport, lightning_address=folder_address(work))
     assert code == 0, again
     assert again["config"] == "kept" and (fresh / "satsgate-proxy.yaml").read_text(encoding="utf-8") == before
     assert again["usdc"]["enabled"] is True and again["usdc"]["status"] == "on"
     assert any("USDC stays on in this config" in step and "--usdc=off" in step for step in again["next_steps"])
-    code, off, _out, _err = invoke(fresh, transport, usdc="off")
+    code, off, _out, _err = invoke(fresh, transport, usdc="off", lightning_address=folder_address(work))
     assert code == 0, off
     assert off["usdc"]["enabled"] is False and "x402" not in (fresh / "satsgate-proxy.yaml").read_text(encoding="utf-8")
 
@@ -494,7 +494,7 @@ def test_6b_12_no_listed_routes_says_what_happens_and_how_to_add_a_price(core, w
     (again / ".satsgate").mkdir(parents=True)
     (again / ".satsgate" / "account.env").write_text((work / ".satsgate" / "account.env").read_text(encoding="utf-8"), encoding="utf-8")
     (again / "satsgate-proxy.yaml").write_text((work / "satsgate-proxy.yaml").read_text(encoding="utf-8"), encoding="utf-8")
-    code, body, _out, _err = _run(again, transport, upstream)
+    code, body, _out, _err = _run(again, transport, upstream, lightning_address=folder_address(work))
     assert code == 0 and body["config"] == "kept", body
     assert _price_line(body).startswith("Prices: no routes are listed in the table, so every path costs 10 sats unless it is free.")
 
@@ -510,7 +510,7 @@ def test_6b_12b_listed_routes_use_singular_and_plural(core, work: Path) -> None:
     two = work.parent / "two"
     (two / ".satsgate").mkdir(parents=True)
     (two / ".satsgate" / "account.env").write_text((work / ".satsgate" / "account.env").read_text(encoding="utf-8"), encoding="utf-8")
-    code, body, _out, _err = _run(two, transport, upstream)
+    code, body, _out, _err = _run(two, transport, upstream, lightning_address=folder_address(work))
     assert code == 0, body
     detected = [item for item in body["catalog"] if item["kind"] == "route" and item["price_sats"] is not None and item["target"] != "/**"]
     assert len(detected) == 4

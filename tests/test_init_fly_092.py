@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from init_harness import Scripted, invoke
+from init_harness import Scripted, folder_address, invoke
 from satsgate import fly as fly_deploy
 from satsgate.price import PriceOptions, run_price
 from try_harness import Core
@@ -71,7 +71,7 @@ def _code(work: Path, core: Core, mode: str, **overrides: object):
         "mode": mode,
         "target": "fly",
         "accept_terms": True,
-        "lightning_address": ADDRESS,
+        "lightning_address": folder_address(work),
         "framework": None,
     }
     values.update(overrides)
@@ -84,7 +84,7 @@ def _proxy(work: Path, core: Core):
         core.transport,
         target="fly",
         origin_url="https://api.example.com",
-        lightning_address=ADDRESS,
+        lightning_address=folder_address(work),
         accept_terms=True,
         framework="none",
     )
@@ -387,7 +387,7 @@ def test_price_says_redeploy_on_fly(core: Core, tmp_path: Path, mode: str) -> No
 def test_price_without_fly_is_unchanged(core: Core, tmp_path: Path) -> None:
     work = _folder(tmp_path, {"fly.toml": "app = 'elsewhere'\n"})
     code, body, _out, _err = invoke(
-        work, core.transport, mode="protect", accept_terms=True, lightning_address=ADDRESS, framework=None
+        work, core.transport, mode="protect", accept_terms=True, lightning_address=folder_address(work), framework=None
     )
     assert code == 0, body
     assert any(step.endswith("then restart your app.") for step in body["next_steps"])

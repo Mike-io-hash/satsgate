@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from init_harness import API, Scripted, invoke, posts
+from init_harness import API, Scripted, folder_address, invoke, posts
 from satsgate import catalog as price_table
 from satsgate import modes
 from satsgate.__main__ import run
@@ -392,7 +392,7 @@ def test_fly_human_notice_and_first_run_has_no_backup(core: Core, tmp_path: Path
         stdout_tty=True,
         stdin=Scripted([PUBLIC + "\n", "\n", "\n", "\n"], tty=True),
         accept_terms=True,
-        lightning_address=ADDRESS,
+        lightning_address=folder_address(work),
         framework="none",
     )
     assert code == 0, out + err
@@ -474,7 +474,7 @@ def test_cloudflare_asks_a_person_and_not_an_agent(core: Core, tmp_path: Path) -
         stdout_tty=True,
         stdin=Scripted(["not a url\n", "still bad\n", "nope\n"] + ["\n"] * 8, tty=True),
         accept_terms=True,
-        lightning_address=ADDRESS,
+        lightning_address=folder_address(person),
         framework=None,
     )
     text = out + err
@@ -568,12 +568,12 @@ def test_cloudflare_second_run_keeps_the_action_and_drops_empty_steps(core: Core
     (empty / "src").mkdir()
     (empty / "src" / "server.py").write_text("app = None\n", encoding="utf-8")
     code, once, _out, _err = invoke(
-        empty, core.transport, target="cloudflare", kind="api", accept_terms=True, lightning_address=ADDRESS, framework=None
+        empty, core.transport, target="cloudflare", kind="api", accept_terms=True, lightning_address=folder_address(empty), framework=None
     )
     assert code == 0, once
     assert any(item["reason"] == "catalog_not_detected" for item in once["action_required"])
     code, twice, _out, _err = invoke(
-        empty, core.transport, target="cloudflare", kind="api", accept_terms=True, lightning_address=ADDRESS, framework=None
+        empty, core.transport, target="cloudflare", kind="api", accept_terms=True, lightning_address=folder_address(empty), framework=None
     )
     assert code == 0, twice
     assert any(item["reason"] == "catalog_not_detected" for item in twice["action_required"])

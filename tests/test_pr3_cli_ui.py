@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from init_harness import Bound, Scripted, options
+from init_harness import ADDRESS, Bound, Scripted, options
 from satsgate import invocation
 from satsgate.terms import DECLARATION
 from satsgate.ui import Ui, strip_ansi
@@ -173,21 +173,24 @@ def test_interactive_account_line_is_under_account_and_payout() -> None:
 
 def test_rich_tty_init_has_stages_cards_and_sentence_parity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _enable_color(monkeypatch)
-    core = _core(tmp_path)
+    plain_core = _core(tmp_path / "plain-db")
     try:
         plain_out, plain_err = _Buf(), _Buf()
-        code = _run(tmp_path / "plain", core.transport, plain_out, plain_err)
+        code = _run(tmp_path / "plain", plain_core.transport, plain_out, plain_err, lightning_address=ADDRESS)
         assert code == 0, plain_out.text() + plain_err.text()
         plain = plain_out.text()
-
+    finally:
+        plain_core.close()
+    rich_core = _core(tmp_path / "rich-db")
+    try:
         def rich(stdout) -> None:
             err = _Buf()
-            code_rich = _run(tmp_path / "rich", core.transport, stdout, err)
+            code_rich = _run(tmp_path / "rich", rich_core.transport, stdout, err, lightning_address=ADDRESS)
             assert code_rich == 0, err.text()
 
         rendered = _pty_call(rich)
     finally:
-        core.close()
+        rich_core.close()
     assert "\x1b[" in rendered
     visible = strip_ansi(rendered)
     for label in ("Satsgate", "Terms", "Prices", "To start charging", "Optional", "Share Satsgate", "Manage Satsgate", "Account & payout"):
@@ -209,17 +212,20 @@ def test_rich_tty_init_has_stages_cards_and_sentence_parity(tmp_path: Path, monk
 def test_no_color_on_a_pty_matches_plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("TERM", "xterm-256color")
-    core = _core(tmp_path)
+    plain_core = _core(tmp_path / "plain-db")
     try:
         plain_out, plain_err = _Buf(), _Buf()
-        assert _run(tmp_path / "plain", core.transport, plain_out, plain_err) == 0
-
+        assert _run(tmp_path / "plain", plain_core.transport, plain_out, plain_err, lightning_address=ADDRESS) == 0, plain_out.text() + plain_err.text()
+    finally:
+        plain_core.close()
+    pty_core = _core(tmp_path / "pty-db")
+    try:
         def on_pty(stdout) -> None:
-            assert _run(tmp_path / "pty", core.transport, stdout, _Buf()) == 0
+            assert _run(tmp_path / "pty", pty_core.transport, stdout, _Buf(), lightning_address=ADDRESS) == 0, "pty init failed"
 
         rendered = _pty_call(on_pty)
     finally:
-        core.close()
+        pty_core.close()
     assert "\x1b[" not in rendered
     assert _volatile(rendered) == _volatile(plain_out.text())
 

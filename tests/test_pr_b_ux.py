@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import segno
 
-from init_harness import ADDRESS, API, Bound, Scripted, options
+from init_harness import ADDRESS, API, Bound, Scripted, folder_address, options
 from satsgate import catalog as price_table
 from satsgate import invocation
 from satsgate.__main__ import run
@@ -388,7 +388,14 @@ def test_try_and_topup_print_the_invoice_before_the_qr(tmp_path: Path, monkeypat
         quiet_work = tmp_path / "no-qr"
         quiet_work.mkdir()
         code, _body, quiet, err = run_try(
-            quiet_work, core, stdin=Answers([]), stdout_tty=True, json_mode=False, sleep=pay, no_qr=True
+            quiet_work,
+            core,
+            stdin=Answers([]),
+            stdout_tty=True,
+            json_mode=False,
+            sleep=pay,
+            no_qr=True,
+            lightning_address="no-qr@pay.example",
         )
         assert code == 0, quiet + err
         assert not [line for line in quiet.splitlines() if line and set(line) <= set("█▀▄ ")]
@@ -425,7 +432,7 @@ def test_try_ctrl_c_is_one_calm_line_and_json_stays_interrupted(tmp_path: Path, 
         assert "Error" not in out
         agent = tmp_path / "agent"
         agent.mkdir()
-        code, body, out, _err = run_try(agent, core, sleep=interrupt, wait=True)
+        code, body, out, _err = run_try(agent, core, sleep=interrupt, wait=True, lightning_address="agent@pay.example")
         assert code == 130
         assert body["status"] == "interrupted"
         assert body["error"]["code"] == "interrupted"
@@ -569,6 +576,8 @@ def test_fly_closing_uses_the_same_cards_and_plain_output_stays_plain(
         },
     )
     try:
+        plain_root = tmp_path / "plain"
+        plain_root.mkdir()
         flags = dict(
             json_mode=False,
             target="fly",
@@ -577,11 +586,9 @@ def test_fly_closing_uses_the_same_cards_and_plain_output_stays_plain(
             framework="none",
             accept_terms=True,
             usdc="off",
-            lightning_address=ADDRESS,
+            lightning_address=folder_address(plain_root),
             upstream="https://api.example.com",
         )
-        plain_root = tmp_path / "plain"
-        plain_root.mkdir()
         plain_out, plain_err = Buf(), Buf()
         code = run_init(
             options(plain_root, **flags),
@@ -600,8 +607,10 @@ def test_fly_closing_uses_the_same_cards_and_plain_output_stays_plain(
         rich_root.mkdir()
 
         def write(stdout) -> None:
+            rich_flags = dict(flags)
+            rich_flags["lightning_address"] = folder_address(rich_root)
             run_init(
-                options(rich_root, **flags),
+                options(rich_root, **rich_flags),
                 transport=Bound(core.transport),
                 stdin=Scripted(["\n", "\n"], tty=True),
                 stdout=stdout,
@@ -654,7 +663,7 @@ def test_home_folder_warning_is_soft_and_absent_from_json(tmp_path: Path, monkey
                 framework="none",
                 accept_terms=True,
                 usdc="off",
-                lightning_address=ADDRESS,
+                lightning_address=folder_address(project),
             ),
             transport=Bound(core.transport),
             stdin=Scripted(["\n", "\n"], tty=True),
@@ -668,7 +677,7 @@ def test_home_folder_warning_is_soft_and_absent_from_json(tmp_path: Path, monkey
         monkeypatch.setattr(Path, "home", lambda: hidden)
         out = Buf()
         code = run_init(
-            options(hidden, json_mode=True, mode="proxy", kind="api", accept_terms=True, usdc="off", lightning_address=ADDRESS),
+            options(hidden, json_mode=True, mode="proxy", kind="api", accept_terms=True, usdc="off", lightning_address=folder_address(hidden)),
             transport=Bound(core.transport),
             stdin=io.StringIO(),
             stdout=out,
