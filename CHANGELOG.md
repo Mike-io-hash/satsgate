@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.22.0] - 2026-12-17
+## [0.22.0] - 2026-12-18
 
 Core 0.22.0 and connect page 0.18.4. Additive global-account project model and core/connect polish. No PyPI package changes; existing CLI, proxy, SDK, hosted gate, and MCP versions keep working without changes. Three new optional environment variables with safe defaults (`SATSGATE_PROJECTS_MAX_PER_ACCOUNT`, `SATSGATE_PROJECTS_MAX_PER_DAY`, `SATSGATE_PAYEE_CHECK_CACHE_SECONDS`), all passed through `docker-compose.yml`. Database migration is additive and safe to run more than once (back up `satsgate.sqlite3` before deploying).
 
