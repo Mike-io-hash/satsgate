@@ -346,7 +346,7 @@ def test_d1_other_usdc_errors_still_stop_the_sale(error: str, caplog) -> None:
 def test_d1_fix_command_and_seller_fix() -> None:
     assert fix_command("terms_not_accepted") == ' error=terms_not_accepted fix="satsgate status --accept-terms"'
     assert fix_command("payee_flagged") == ""  # no command: contact support, see SUPPORT.md
-    assert fix_command("lnurl_timeout").startswith(' error=lnurl_timeout fix="satsgate init --lightning-address NEW')
+    assert fix_command("lnurl_timeout").startswith(' error=lnurl_timeout fix="satsgate init --lightning-address YOUR_NEW_LIGHTNING_ADDRESS')
     assert fix_command("api_key_revoked") == ' error=api_key_revoked fix="satsgate init --replace-api-key"'
     assert fix_command("core_unreachable") == ' error=core_unreachable fix="check the Satsgate API URL and the network"'
     assert fix_command("something_else") == "" and fix_command(None) == ""

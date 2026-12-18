@@ -462,7 +462,7 @@ def test_try_human_address_retries_and_json_does_not(tmp_path: Path) -> None:
         )
         assert "That is not a Lightning Address. It looks like name@domain, with one @ and no spaces. Type it again." in out
         assert "This is a real Lightning payment of 10 sats" in out
-        assert code == 3  # the preimage prompt is the next step; the address was accepted
+        assert code == 0  # empty preimage stops without a payment check; the address was accepted
 
         (tmp_path / "three").mkdir()
         bad = Answers(["a\n", "b\n", "c\n"])
@@ -618,7 +618,7 @@ def test_fly_closing_uses_the_same_cards_and_plain_output_stays_plain(
             )
 
         visible = strip_ansi(_pty_call(write))
-        for title in ("Saved", "Share Satsgate", "Manage Satsgate", "Ready"):
+        for title in ("Saved", "Share Satsgate", "Go to Main Menu", "Ready"):
             assert title in visible
         assert "fly deploy --ha=false" in visible
         assert "fly deploy --ha=false" in plain
@@ -704,8 +704,9 @@ def test_bare_satsgate_is_help_and_plain_help_ends_with_json(monkeypatch: pytest
     flagged = io.StringIO()
     monkeypatch.setattr(sys, "stdout", flagged)
     assert run(["--json"]) == 0
-    assert flagged.getvalue() == bare
-    assert not flagged.getvalue().lstrip().startswith("{")
+    flagged_body = json.loads(flagged.getvalue())
+    assert flagged_body["ok"] is True
+    assert flagged_body["menu_command"].endswith("help --json")
 
 
 def test_wrap_keeps_the_indent_and_the_command_stays_cyan_to_the_end() -> None:

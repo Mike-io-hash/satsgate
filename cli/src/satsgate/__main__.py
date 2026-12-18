@@ -8,8 +8,10 @@ import sys
 
 from satsgate import __version__, invocation
 from satsgate.catalog import CatalogError, parse_flag, parse_price
-from satsgate.helpcmd import run_help
+from satsgate.emailcmd import EmailOptions, run_email
+from satsgate.helpcmd import run_help, run_menu
 from satsgate.init import InitOptions, parse_paid_tool, run_init
+from satsgate.sitecmd import SiteOptions, run_site
 from satsgate.referral import ReferralOptions, run_referral
 from satsgate.price import PriceOptions, parse_change, run_price
 from satsgate.status import StatusOptions, run_status
@@ -19,6 +21,19 @@ from satsgate.update import run as run_update
 from satsgate import update_notice
 from satsgate_proxy import __version__ as proxy_version
 from satsgate_sdk import __version__ as sdk_version
+
+
+def _streams_are_tty() -> bool:
+    def tty(stream: object) -> bool:
+        isatty = getattr(stream, "isatty", None)
+        if not callable(isatty):
+            return False
+        try:
+            return bool(isatty())
+        except Exception:
+            return False
+
+    return tty(sys.stdin) and tty(sys.stdout)
 
 
 def version_line() -> str:
@@ -42,6 +57,7 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
                     "next_steps": [fix],
                     "action_required": [],
                     "warnings": [],
+                    "menu_command": fix,
                 }
                 sys.stdout.write(json.dumps(body) + "\n")
                 raise SystemExit(2)
@@ -288,6 +304,19 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     update.add_argument("--stamp", default=None, help=argparse.SUPPRESS)
     help_cmd = sub.add_parser("help", help="List the satsgate commands and where to read more.")
     help_cmd.add_argument("--json", action="store_true", help="Print one JSON object.")
+    email = sub.add_parser("email", help="Register or remove an optional alert email.")
+    email.add_argument("address", nargs="?", default=None, help="Alert email address.")
+    email.add_argument("--remove", action="store_true", help="Remove the alert email.")
+    email.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    email.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    site = sub.add_parser("site", help="List or delete hosted gate sites.")
+    site.add_argument("action", nargs="?", default="list", choices=("list", "delete"), help="list (default) or delete.")
+    site.add_argument("slug", nargs="?", default=None, help="Site slug, with delete.")
+    site.add_argument("--yes", action="store_true", help="Delete without asking. Required when not on a terminal.")
+    site.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    site.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    menu = sub.add_parser("menu", help="Show the interactive menu, or the command list when not on a terminal.")
+    menu.add_argument("--json", action="store_true", help="Print the command list as one JSON object.")
     return parser
 
 
@@ -403,8 +432,13 @@ def run(argv: list[str] | None = None) -> int:
     if tokens[:1] == ["upgrade"]:
         tokens = ["update", *tokens[1:]]
         supplied = True
-    if tokens in ([], ["--json"]):
-        return run_help(json_mode=False)
+    if tokens == ["--json"]:
+        return run_help(json_mode=True)
+    if tokens in ([], ["menu"], ["menu", "--json"]):
+        json_mode = "--json" in tokens
+        if not json_mode and _streams_are_tty():
+            return run_menu()
+        return run_help(json_mode=json_mode)
     use = tokens if supplied else None
     parser = build_parser(use)
     args = parser.parse_args(use)
@@ -423,6 +457,16 @@ def run(argv: list[str] | None = None) -> int:
         return run_referral(ReferralOptions(api_url=args.api_url, json_mode=bool(args.json), use=args.use))
     if args.command == "help":
         return run_help(json_mode=bool(args.json))
+    if args.command == "menu":
+        if args.json or not _streams_are_tty():
+            return run_help(json_mode=bool(args.json))
+        return run_menu()
+    if args.command == "email":
+        return run_email(EmailOptions(address=args.address, remove=bool(args.remove), api_url=args.api_url, json_mode=bool(args.json)))
+    if args.command == "site":
+        return run_site(
+            SiteOptions(action=args.action or "list", slug=args.slug, yes=bool(args.yes), api_url=args.api_url, json_mode=bool(args.json))
+        )
     if args.command == "update":
         return run_update(args)
     if args.command is None:

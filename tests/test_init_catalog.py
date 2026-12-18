@@ -418,7 +418,7 @@ def test_6b_8b_a_0_4_config_is_kept_on_a_plain_rerun(core, work: Path) -> None:
 def test_6b_9_human_edits_the_table_and_confirms_with_enter(core, work: Path) -> None:
     _module, _http, transport = core
     stdin = Scripted(
-        ["\n", "\n", "merchant@pay.example\n", "n\n", "weather 5\n", "/** free\n", "/weather 15\n", "/stats free\n", "\n", "n\n"],
+        ["\n", "\n", "merchant@pay.example\n", "y\n", "n\n", "weather 5\n", "/** free\n", "/weather 15\n", "/stats free\n", "\n", "n\n"],
         tty=True,
     )
     code, _body, out, _err = invoke(
@@ -505,7 +505,7 @@ def test_6b_12b_listed_routes_use_singular_and_plural(core, work: Path) -> None:
     upstream, _seen = _openapi(one)
     code, body, _out, _err = _run(work, transport, upstream)
     assert code == 0, body
-    assert _price_line(body).startswith("Prices: 1 route listed (1 paid, 0 free), every other path 10 sats.")
+    assert _price_line(body).startswith("Prices: 1 priced route, 5 free paths, every other path 10 sats.")
     upstream, _seen = _openapi(SPEC)
     two = work.parent / "two"
     (two / ".satsgate").mkdir(parents=True)
@@ -514,7 +514,7 @@ def test_6b_12b_listed_routes_use_singular_and_plural(core, work: Path) -> None:
     assert code == 0, body
     detected = [item for item in body["catalog"] if item["kind"] == "route" and item["price_sats"] is not None and item["target"] != "/**"]
     assert len(detected) == 4
-    assert _price_line(body).startswith("Prices: 4 routes listed (4 paid, 0 free), every other path 10 sats.")
+    assert _price_line(body).startswith("Prices: 4 priced routes, 5 free paths, every other path 10 sats.")
 
 
 def test_6b_13_rerun_v04_mcp_without_tools(core, work: Path) -> None:

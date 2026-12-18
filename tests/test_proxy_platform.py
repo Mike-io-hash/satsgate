@@ -135,7 +135,14 @@ def test_the_proxy_logs_where_the_buyer_address_comes_from(tmp_path, monkeypatch
 
     settings = _settings(tmp_path, monkeypatch)
     monkeypatch.setattr(entry, "load_settings", lambda _path, **_kwargs: settings)
-    monkeypatch.setattr(entry.uvicorn, "run", lambda *a, **k: None)
+    class _Server:
+        def __init__(self, config):
+            return None
+
+        def run(self, sockets=None):
+            return None
+
+    monkeypatch.setattr(entry.uvicorn, "Server", _Server)
     monkeypatch.setattr(entry, "self_check", lambda _s: "self-check ok")
     with caplog.at_level(logging.INFO, logger="satsgate_proxy"):
         entry.main(["--config", "unused.yaml"])

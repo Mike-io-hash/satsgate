@@ -32,8 +32,11 @@ from satsgate_proxy.match import match_request
 from satsgate_sdk import PriceList, PricesError, SatsgateClient, SatsgateError, create_account
 
 from satsgate import invocation
+from satsgate.closing import emit_menu, menu_text
+from satsgate.envelope import finish
 from satsgate.ui import Ui
 from satsgate import catalog as price_table
+from satsgate import liveprice
 from satsgate import cloudflare_target as cf_deploy
 from satsgate import files, fly as fly_deploy, guide, modes
 from satsgate import gate as gate_flow
@@ -52,6 +55,8 @@ _LUD21_NO = (
     "To accept those payments, use a Lightning Address that advertises LUD-21 verify."
 )
 _LUD21_UNKNOWN = "LUD-21 verify could not be checked. Nothing was paid. Run satsgate init again to check."
+_LUD21_LINE_YES = "LUD-21: your Lightning Address supports automatic QR payments."
+_LUD21_LINE_NO = "! Your Lightning Address does not support automatic QR checks (LUD-21); agents can still pay with a preimage."
 _API_UPSTREAM = "http://127.0.0.1:3000"
 _MCP_UPSTREAM = "http://127.0.0.1:8000"
 _MCP_ROUTE = "mcp"
@@ -179,6 +184,7 @@ class _Run:
     kind_locked: bool = False
     key_other_account: int = 0  # client_id that owns the .env key, when it is not this account's
     kind_detected_note: str | None = None
+    error_spoken: bool = False  # the person already saw this error, so the closing prints only the fix
     gate: dict[str, Any] | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
     found_routes: list[str] = field(default_factory=list)  # what detection listed; not in the JSON
@@ -191,6 +197,7 @@ class _Run:
     fly_app: str | None = None
     fly_person: list[str] = field(default_factory=list)
     explicit_public: str | None = None
+    focused: str | None = None  # a short sub-flow: it prints only its own section
 
 
 class _Console:
@@ -753,14 +760,8 @@ def _keep_ref(run: _Run) -> None:
                 setattr(holder, key, value)
 
 
-_MANAGE_LINES = (
-    "Run satsgate help anytime to list all management commands:",
-    "check balance and status, top up, change prices, or view referrals.",
-)
-
-
 def _show_manage(run: _Run) -> bool:
-    """The Manage Satsgate lines are human-only, and only on a normal successful closing."""
+    """The Go to Main Menu line is human-only, and only on a normal successful closing."""
     return run.exit_code == 0 and run.status != "terms_required"
 
 
@@ -779,16 +780,11 @@ def _out(console: _Console, role: str, text: str) -> None:
 
 
 def _emit_manage(console: _Console) -> None:
+    text = menu_text()
     if console.closing is not None:
-        for line in _MANAGE_LINES:
-            console.closing.append(("manage", line))
+        console.closing.append(("menu", text))
         return
-    if console.ui.rich:
-        lines = [invocation.localize(line) for line in _MANAGE_LINES]
-        console._write(console.stdout, [""] + console.ui.card("Manage Satsgate", lines, tone="cyan"))
-        return
-    for line in _MANAGE_LINES:
-        console.say(line)
+    emit_menu(console)
 
 
 def _live_line(text: str) -> bool:
@@ -851,7 +847,11 @@ def _flush_closing(console: _Console, run: _Run) -> None:
                 body.append(loc.removeprefix("  "))
         emit_card("Share Satsgate", body)
     emit_lines(buckets.get("gate_ready") or [])
-    emit_card("Manage Satsgate", buckets.get("manage") or [], tone="cyan")
+    menu = buckets.get("menu") or []
+    if menu:
+        if rows and rows[-1] != "":
+            rows.append("")
+        rows.extend(ui.mini_card(menu[-1]))
     emit_lines(buckets.get("ready") or [])
     emit_lines(buckets.get("live") or [])
     emit_lines(buckets.get("tail") or [])
@@ -860,6 +860,18 @@ def _flush_closing(console: _Console, run: _Run) -> None:
 
 def _emit(console: _Console, run: _Run) -> None:
     _keep_ref(run)
+    if run.focused and console.human:
+        if run.exit_code != 0 and run.error:
+            fix = _person_fix(run.fix, run.options) if run.fix else None
+            if run.error_spoken:
+                if fix:
+                    console.say(fix)
+                return
+            console.show_error(run.error["message"], fix)
+            return
+        if run.exit_code == 0:
+            emit_menu(console)
+        return
     if console.human:
         # Proxy (and Fly in proxy mode): the referral lines, then Ready. or the terms line, so that is last.
         # Protect, sdk and gate print those lines inside the closing block instead, exactly once.
@@ -885,7 +897,7 @@ def _emit(console: _Console, run: _Run) -> None:
         if console.closing is not None:
             _flush_closing(console, run)
         return
-    console.stdout.write(json.dumps(_payload(run)) + "\n")
+    console.stdout.write(json.dumps(finish(_payload(run))) + "\n")
 
 
 def _mark(run: _Run, root: Path, path: Path, state: str, *, restricted: bool) -> None:
@@ -1314,7 +1326,22 @@ def _set_payee(run: _Run, client: SatsgateClient, address: str, *, replace: bool
     try:
         saved = client.set_payee(address)
     except SatsgateError as exc:
-        _fail(run, code=_error_code(exc), step="set_payee", message=str(exc), exit_code=1, status="failed")
+        code = _error_code(exc)
+        if exc.status_code == 409 and code == "payee_in_other_account":
+            _fail(
+                run,
+                code="payee_in_other_account",
+                step="set_payee",
+                message=(
+                    "That Lightning Address is already linked to another Satsgate account. "
+                    "Use a different Lightning Address, or use the account it belongs to."
+                ),
+                exit_code=3,
+                status="payee_in_other_account",
+            )
+            run.payee = current or None
+            return False
+        _fail(run, code=code, step="set_payee", message=str(exc), exit_code=1, status="failed")
         run.payee = current or None
         return False
     run.payee = str(saved.get("payee_lightning_address") or address)
@@ -1683,12 +1710,17 @@ def _probe(
     return False
 
 
-_CHANGE_ADDRESS = "satsgate init --lightning-address NEW --replace-lightning-address"
+_CHANGE_ADDRESS = "satsgate init --lightning-address YOUR_NEW_LIGHTNING_ADDRESS --replace-lightning-address"
 
 
 def _payee_message(code: str, address: str | None) -> str | None:
     """The test 402 failed on the payee side: say so and give the exact command."""
     who = f"the Lightning Address provider for {address}" if address else "the Lightning Address provider"
+    if code == "payee_provider_rate_limited":
+        return (
+            "! Your wallet provider is limiting requests right now. Your address exists. "
+            "Wait a few minutes and run the same command again."
+        )
     if code in {"payee_fetch_failed", "lnurl_provider_error", "lnurl_invalid_response"}:
         return (
             f"The test 402 failed: {who} did not respond. No payment was sent. Your setup is saved. "
@@ -1942,6 +1974,54 @@ def _stop_address(run: _Run, options: InitOptions, result: dict[str, Any], addre
     run.fix = _rerun(options, human=human, usdc=options.usdc, accept_terms=options.accept_terms)
 
 
+def _last_check_data(root: Path | None) -> dict[str, Any]:
+    if root is None:
+        return {}
+    path = root / ".satsgate" / _LAST_CHECK
+    if not path.is_file() or path.is_symlink():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _accepted_non_lud21(root: Path | None, address: str, stored: str) -> bool:
+    """The saved address was already accepted without LUD-21, so a re-run does not ask again."""
+    if not stored or not _same_address(address, stored):
+        return False
+    data = _last_check_data(root)
+    saved = data.get("lightning_address")
+    return data.get("lud21") is False and isinstance(saved, str) and _same_address(saved, address)
+
+
+def _confirm_new_address(console: _Console, address: str) -> bool:
+    """Facts only. Empty and anything other than yes means no."""
+    console.say(f"! Payments go straight to {address}. Satsgate never holds them,")
+    answer = console.ask("  so a payment to a wrong address cannot be undone. Is this exactly your address? [y/N] ")
+    return answer.strip().lower() in {"y", "yes"}
+
+
+def _stop_address_choice(run: _Run, console: _Console) -> None:
+    run.exit_code = 0
+    run.status = "stopped"
+    run.focused = "stopped"
+    if console.human:
+        console.say("Stopped. Nothing was changed.")
+
+
+def _show_lud21_line(run: _Run, console: _Console, *, supported: bool) -> None:
+    line = _LUD21_LINE_YES if supported else _LUD21_LINE_NO
+    if run.lud21_shown == line:
+        return
+    if supported:
+        console.step(line)
+    else:
+        console.say(line)
+    run.lud21_shown = line
+
+
 def _lud21_at_address(
     run: _Run,
     console: _Console,
@@ -1951,6 +2031,7 @@ def _lud21_at_address(
     *,
     stored: str = "",
     last_check: str = "",
+    root: Path | None = None,
 ) -> str | None:
     """The LUD-21 check when the address is typed, before any account or route. Returns the address to use.
 
@@ -1959,6 +2040,32 @@ def _lud21_at_address(
     For the address already saved, a provider that does not answer is not a stop."""
     failed = 0
     offers = 0
+    confirms = 0
+
+    def accept(current: str) -> str | None:
+        """Confirm a new or changed address in human mode. None stops. The same string means ask again."""
+        nonlocal confirms, address
+        force = run.focused == "address"
+        needs = console.human and not _same_address(current, stored) and (force or not console.address_from_flag)
+        if not needs:
+            return current
+        if _confirm_new_address(console, current):
+            return current
+        confirms += 1
+        if confirms >= _MAX_ADDRESS_RETRIES:
+            _stop_address_choice(run, console)
+            return None
+        new = _ask_address(console, "Lightning Address: ", "")
+        if not new:
+            _stop_address_choice(run, console)
+            return None
+        if not looks_like_lightning_address(new):
+            console.say("That is not a user@domain name. Nothing was changed.")
+            _stop_address_choice(run, console)
+            return None
+        address = new
+        return ""
+
     while True:
         result = lud21_flow.probe(address, transport=_lnurl_transport(transport))
         if _address_blocks(result, address, stored, last_check):
@@ -1990,7 +2097,10 @@ def _lud21_at_address(
             if options.mode == "gate":
                 run.lud21 = {"supported": None, "detail": _LUD21_UNKNOWN, "checked": "at_address", "reason": result["reason"]}
                 _warn_once(run, "lud21_not_checked")
-            return address
+            chosen = accept(address)
+            if chosen == "":
+                continue
+            return chosen
         detail = _LUD21_YES if state else _LUD21_NO
         run.lud21 = {"supported": state, "detail": detail, "checked": "at_address"}
         if not state:
@@ -2002,27 +2112,38 @@ def _lud21_at_address(
             console.stderr.flush()
             return address
         if state:
-            console.step(f"Checked: {detail}")
-            run.lud21_shown = detail
+            _show_lud21_line(run, console, supported=True)
             run.lud21_offered = False  # a later "no" from the core about this address still gets the offer
-            return address
-        if run.lud21_shown != detail:
-            console.say(detail)
-            console.say("This address works for agents. A person paying the QR may not be able to finish.")
-            for line in guide.guide_lines()[1:]:
-                console.say(line)
-        run.lud21_shown = detail
+            chosen = accept(address)
+            if chosen == "":
+                continue
+            return chosen
+        _show_lud21_line(run, console, supported=False)
         run.lud21_offered = True
+        if _accepted_non_lud21(root, address, stored):
+            chosen = accept(address)
+            if chosen == "":
+                continue
+            return chosen
         # Three offers, as in 0.16.0. This counter is not the not-found retry count.
         if offers >= _MAX_ADDRESS_RETRIES:
-            return address
+            chosen = accept(address)
+            if chosen == "":
+                continue
+            return chosen
         answer = console.ask("Try another Lightning Address? [y/N] ")
         if answer.strip().lower() not in {"y", "yes"}:
-            return address
+            chosen = accept(address)
+            if chosen == "":
+                continue
+            return chosen
         new = normalize_address(console.ask("Lightning Address: "))
         if not looks_like_lightning_address(new):
             console.say("That is not a user@domain name. The current address stays.")
-            return address
+            chosen = accept(address)
+            if chosen == "":
+                continue
+            return chosen
         offers += 1
         address = new
 
@@ -2295,10 +2416,18 @@ def _terms_point(
         _terms_event(run, options, console, point)
 
 
-def _check_ok_text(price: Any, tool: bool) -> str:
+def _check_ok_text(price: Any, tool: bool, *, mode: str = "proxy") -> str:
     if tool:
-        return f"Check OK: an unpaid tool call got the {price} sats 402 (the in-band payment notice of MCP). Nothing was paid."
-    return f"Check OK: an unpaid request got the {price} sats 402. Nothing was paid."
+        text = (
+            f"Check OK: your Lightning Address works and an unpaid tool call got the {price} sats 402 "
+            "(the in-band payment notice of MCP). Nothing was paid."
+        )
+    else:
+        text = f"Check OK: your Lightning Address works and an unpaid request got the {price} sats 402. Nothing was paid."
+    if mode in {"protect", "sdk"}:
+        action = "tool call" if tool else "request"
+        text += f" Your app was not checked from here; start it and make one unpaid {action}."
+    return text
 
 
 def _finish_kept_edited(
@@ -2615,6 +2744,19 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
         add(f"Start the proxy: {run.start_command}", "start")
         if run.mode == "proxy" and options.target != "cloudflare":
             add(_LISTEN_DOCKER if options.docker else _LISTEN_LOCAL, "start")
+            if not run.on_fly:
+                if run.kind == "mcp":
+                    add(
+                        "The proxy is the charging process in front of your MCP server. Run it wherever your MCP server runs: "
+                        "on your server in production, or in its own terminal window while you test on your computer. Restart it after any change.",
+                        "start",
+                    )
+                else:
+                    add(
+                        "The proxy is the charging process in front of your API. Run it wherever your API runs: "
+                        "on your server in production, or in its own terminal window while you test on your computer. Restart it after any change.",
+                        "start",
+                    )
     if "env_not_gitignored" in run.warnings:
         add("Add .env to .gitignore so the keys are not committed: echo .env >> .gitignore", "start")
     if run.lud21 and run.lud21.get("supported") is False:
@@ -2629,6 +2771,8 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
         summary = _price_summary(table, options)
         if run.on_fly:
             summary = summary.replace("restart the proxy.", "redeploy with fly deploy --ha=false.")
+            if "redeploy with fly deploy --ha=false." not in summary:
+                summary += " After a price change, redeploy with fly deploy --ha=false."
         add(summary, "info")
     elif existing.state == "legacy":
         add(
@@ -2870,14 +3014,15 @@ def _price_summary(table: price_table.Catalog, options: InitOptions) -> str:
             f"or run satsgate init --price /route=SATS. Prices live in {config}; you can also edit them there "
             "and restart the proxy."
         )
-    listed = len(priced) + len(chosen_free)
-    count = "1 route listed" if listed == 1 else f"{listed} routes listed"
-    text = f"Prices: {count} ({len(priced)} paid, {len(chosen_free)} free), every other path {price_table._price_text(default_value)}."
-    if chosen_free:
-        text += " Free by your choice: " + ", ".join(chosen_free[:10]) + (" and more." if len(chosen_free) > 10 else ".")
-    if default_free:
-        text += " Always free: " + ", ".join(default_free[:10]) + (" and more." if len(default_free) > 10 else ".")
-    return text + f" Prices live in {config}; change them there and restart the proxy."
+    free_names = list(dict.fromkeys([*chosen_free, *default_free]))
+    free_count = len(free_names)
+    n_priced = len(priced)
+    route_word = "route" if n_priced == 1 else "routes"
+    path_word = "path" if free_count == 1 else "paths"
+    return (
+        f"Prices: {n_priced} priced {route_word}, {free_count} free {path_word}, "
+        f"every other path {price_table._price_text(default_value)}."
+    )
 
 
 def _usdc_steps(run: _Run, options: InitOptions) -> list[str]:
@@ -3180,10 +3325,13 @@ def _build_table(
     if kept and not options.redetect and _has_listed_rows(existing.table):
         table = existing.table
         run.table_kept = True
-        console.step(f"Prices: keeping the table in {config}. To read your API again, run satsgate init --redetect.")
+        again = "your MCP server" if table.kind == "mcp" else "your API"
+        console.step(f"Prices: keeping the table in {config}. To read {again} again, run satsgate init --redetect.")
     else:
         if kept and proxy_words and not options.redetect:
-            console.step(f"Prices: {config} lists no routes yet, so init reads your API again.")
+            noun = "tools" if kind == "mcp" else "routes"
+            source = "your MCP server" if kind == "mcp" else "your API"
+            console.step(f"Prices: {config} lists no {noun} yet, so init reads {source} again.")
         table = price_table.new_catalog(kind)
         upstream = detect_from or options.upstream or (_MCP_UPSTREAM if kind == "mcp" else _API_UPSTREAM)
         # A saved proxy table being re-read: say "replaces" before "reading", and only when the read finds
@@ -3195,19 +3343,19 @@ def _build_table(
                 f"Tools: reading tools/list from {url}, so you review prices instead of typing them. "
                 "Your MCP server must be running for this (or pass --upstream URL)."
             )
-            if not redetect_saved:
-                console.step(reading)
+            console.step(reading)
             found, detail = price_table.detect_tools(url, _upstream_transport(transport))
             what = "tools"
+            publishes = "your MCP server"
         else:
             reading = (
                 f"Routes: reading the route list your API publishes at {upstream}, so you review prices instead of typing them. "
                 "Your API must be running for this (or pass --upstream URL)."
             )
-            if not redetect_saved:
-                console.step(reading)
+            console.step(reading)
             found, detail = price_table.detect_openapi(upstream, _upstream_transport(transport))
             what = "routes"
+            publishes = "your API"
             if _switch_to_detected_mcp(run, options, console, existing, transport, detail):
                 return _build_table(run, options, console, existing, transport, detect_from=detect_from)
         if kept and existing.table is not None and options.redetect and not found:
@@ -3222,9 +3370,8 @@ def _build_table(
                 human=console.human,
             )
             return None
-        if redetect_saved:
-            console.step(f"Prices: --redetect replaces the listed rows of {config} with what your API publishes now.")
-            console.step(reading)
+        if redetect_saved and found:
+            console.step(f"Prices: --redetect replaces the listed rows of {config} with what {publishes} publishes now.")
         price_table.add_detected(table, found, spec_path=detail.get("spec_path"))
         detail.pop("tried", None)
         table.detection = detail
@@ -3790,7 +3937,11 @@ def _finish_in_app(
         run.config_state = "kept"
         kept_text = files.read_text(_prices_path(root, options))
         name = _prices_path(root, options).name
-        console.step(f"Prices: keeping the table in {name}. To change a price, run satsgate price /route=SATS. To read your API again, run satsgate init --redetect.")
+        again = "your MCP server" if (options.kind or "api") == "mcp" else "your API"
+        noun = "tool=SATS" if (options.kind or "api") == "mcp" else "/route=SATS"
+        console.step(
+            f"Prices: keeping the table in {name}. To change a price, run satsgate price {noun}. To read {again} again, run satsgate init --redetect."
+        )
         try:
             price_table.apply_flags(table, _all_prices(options))
         except price_table.CatalogError as exc:
@@ -3885,7 +4036,7 @@ def _finish_in_app(
     def probe_and_check() -> bool:
         if not _probe_in_app(run, probe, options, target):
             return False
-        console.step(_check_ok_text(target["price"], bool(target.get("tool"))))
+        console.step(_check_ok_text(target["price"], bool(target.get("tool")), mode=options.mode or run.mode))
         settings = SimpleNamespace(core_base_url=raw_url, api_key=run.api_key)
         _check_lud21(run, settings, sdk_transport, target["resource"])
         save_last_check(run, root, run.payee or "", (run.lud21 or {}).get("supported"))
@@ -4265,7 +4416,405 @@ def _in_home(root: Path) -> bool:
         return False
 
 
+def _proxy_route_rows(settings: Settings) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for route in settings.routes:
+        if getattr(route, "mcp", None) is not None:
+            rows.append({"kind": "mcp", "path": route.path})
+        else:
+            rows.append({"kind": "api", "path": route.path, "price_sats": int(route.price_sats or 0)})
+    return rows
+
+
+def _note_running_price(run: _Run, console: _Console, settings: Settings, transport: Any) -> None:
+    """Warn when a proxy that is already running still charges the old price. Best-effort."""
+    if transport is not None and not hasattr(transport, "health"):
+        return
+    health = None if transport is None else getattr(transport, "health")
+    note = liveprice.note_mismatch(
+        run.warnings, _proxy_route_rows(settings), settings.host, int(settings.port), transport=health
+    )
+    if note:
+        console.step(note)
+
+
+def _folder_configured(root: Path, options: InitOptions, existing: _Existing) -> bool:
+    account = _account_path(root)
+    if not account.is_file() or account.is_symlink() or not _read_account_key(account):
+        return False
+    mode = options.mode or "proxy"
+    if mode == "gate":
+        return (root / gate_flow.GATE_FILE).is_file()
+    if mode in {"protect", "sdk"}:
+        return _prices_path(root, options).is_file()
+    return existing.state in {"own", "legacy"}
+
+
+def _is_reconfig(
+    options: InitOptions, *, supplied_mode: str | None, supplied_upstream: str | None, supplied_public: str | None, recorded: str | None
+) -> bool:
+    if options.redetect or options.new_account or options.target or options.prices or options.paid_tools or options.path:
+        return True
+    if supplied_upstream or supplied_public or options.rotate_secret:
+        return True
+    if supplied_mode and supplied_mode != (recorded or options.mode):
+        return True
+    return False
+
+
+def _saved_check(run: _Run, options: InitOptions, console: _Console, root: Path, transport: Any, existing: _Existing) -> None:
+    """One unpaid check against the saved proxy config, when this folder has one."""
+    if (options.mode or run.mode) != "proxy" or existing.state not in {"own", "legacy"}:
+        if (options.mode or run.mode) in {"protect", "sdk"}:
+            action = "tool call" if (options.kind or run.kind) == "mcp" else "request"
+            console.step(f"Check: your app was not checked from here; start it and make one unpaid {action}.")
+        return
+    sdk_transport, proxy_transport = _split_transport(transport)
+    try:
+        settings = load_settings(_yaml_path(root, options), env_file=str(root / ".env"))
+    except (ConfigError, OSError) as exc:
+        console.step(f"! The saved proxy config could not be checked ({exc}).")
+        return
+    target = _probe_target(options, settings, existing.table)
+    console.step("Check: one unpaid request through the proxy, to see the 402 a buyer gets. Nothing is paid.")
+    if not _probe(
+        run,
+        settings,
+        proxy_transport,
+        sdk_transport,
+        target["path"],
+        mcp_tool=target["tool"],
+        price_sats=target["price"],
+        resource=target["resource"],
+    ):
+        return
+    console.step(_check_ok_text(target["price"], bool(target["tool"]), mode="proxy"))
+    _note_running_price(run, console, settings, transport)
+
+
+def _focused_address(
+    options: InitOptions, console: _Console, transport: Any, run: _Run, root: Path, existing: _Existing
+) -> bool:
+    run.focused = "address"
+    sdk_transport, _proxy = _split_transport(transport)
+    key = _read_account_key(_account_path(root)) or ""
+    info = _validate_saved_key(run, run.api_url, key, sdk_transport)
+    if run.exit_code != 0 or not isinstance(info, dict):
+        return True
+    run.account_key = key
+    run.reused_account = True
+    run.client_id = int(info.get("client_id") or 0)
+    old = normalize_address(info.get("payee_lightning_address"))
+    if old:
+        console.step(f"Lightning Address: buyers pay {old}, saved on this account.")
+    checked = _lud21_at_address(
+        run,
+        console,
+        options,
+        normalize_address(options.lightning_address),
+        transport,
+        stored=old,
+        last_check=_last_check_address(root),
+        root=root,
+    )
+    if checked is None or run.exit_code != 0:
+        return True
+    client = _client(run.api_url, key, sdk_transport)
+    try:
+        if not _set_payee(run, client, checked, replace=True):
+            return True
+    finally:
+        client.close()
+    run.payee = checked
+    options.lightning_address = checked
+    _saved_check(run, options, console, root, transport, existing)
+    if run.exit_code == 0:
+        console.say(f"Ready. Lightning Address changed: {old} -> {checked}")
+    return True
+
+
+def _hosted_gate_prices_line(doc: dict[str, Any] | None) -> str | None:
+    """Prices for a hosted gate: only the routes and free paths saved in this folder.
+
+    A path that is not listed is not sold. The proxy's default free paths do not apply here.
+    """
+    if not isinstance(doc, dict):
+        return None
+    routes = doc.get("routes") if isinstance(doc.get("routes"), dict) else {}
+    paid: list[str] = []
+    free_in_routes: list[str] = []
+    for path, sats in routes.items():
+        if not isinstance(path, str) or not path:
+            continue
+        if isinstance(sats, str) and sats.strip().lower() == "free":
+            free_in_routes.append(path)
+            continue
+        if isinstance(sats, int) and not isinstance(sats, bool):
+            paid.append(path)
+    saved = doc.get("free")
+    listed = [str(path) for path in saved if isinstance(path, str) and path] if isinstance(saved, list) else []
+    paid_set = set(paid)
+    free = [path for path in listed if path not in paid_set]
+    seen = set(free)
+    for path in free_in_routes:
+        if path not in seen and path not in paid_set:
+            free.append(path)
+            seen.add(path)
+    paid_count, free_count = len(paid), len(free)
+    if paid_count == 0 and free_count == 0:
+        return None
+    route_word = "route" if paid_count == 1 else "routes"
+    command = f"{invocation.cli()} price"
+    if free_count == 0:
+        return f"Prices: {paid_count} paid {route_word}. Paths not listed are not sold. Full list: {command}"
+    path_word = "path" if free_count == 1 else "paths"
+    return (
+        f"Prices: {paid_count} paid {route_word}, {free_count} free {path_word}. "
+        f"Paths not listed are not sold. Full list: {command}"
+    )
+
+
+def _summarize_hosted_gate(
+    options: InitOptions, console: _Console, transport: Any, run: _Run, root: Path, key: str
+) -> None:
+    """One line for the site in this folder, plus its prices. A lookup that fails does not fail the run."""
+    doc = gate_flow.read_gate_file(root)
+    slug: str | None = None
+    if isinstance(doc, dict):
+        raw = doc.get("site")
+        if isinstance(raw, str):
+            try:
+                slug = gate_flow.check_slug(raw)
+            except gate_flow.GateError:
+                slug = None
+    state = "missing"
+    if slug:
+        from satsgate.status import _sites
+
+        looked = _sites(run.api_url, key, transport)
+        if looked is None:
+            state = "unknown"
+        else:
+            item = next((row for row in looked.get("items") or [] if row.get("slug") == slug), None)
+            if item is None:
+                slug = None
+                state = "missing"
+            else:
+                state = "live" if item.get("live") else "waiting"
+    if state == "live":
+        line = f"Hosted gate: site {slug} is live"
+        run.gate = {"site": slug, "live": True}
+    elif state == "waiting":
+        line = f"Hosted gate: site {slug} not live yet"
+        run.gate = {"site": slug, "live": False}
+    elif state == "unknown":
+        line = f"Hosted gate: site {slug} (could not check right now)"
+        run.gate = {"site": slug, "live": None}
+    else:
+        line = f"Hosted gate: no site set up in this folder. Run {invocation.cli()} init --mode gate to set it up."
+        run.gate = {"site": None, "live": None}
+    if not console.human:
+        return
+    console.say(line)
+    if state in {"live", "waiting", "unknown"}:
+        prices = _hosted_gate_prices_line(doc)
+        if prices:
+            console.say(prices)
+    if state == "live" and run.exit_code == 0:
+        console.say("Ready.")
+    else:
+        console.say(f"Run {invocation.cli()} status to see what is left.")
+
+
+def _store_usdc_mode(options: InitOptions, root: Path, existing: _Existing, api_url: str, mode: str) -> None:
+    """Turn USDC on or off in the saved price file. A mode that is already saved is left as it is."""
+    if options.mode in {"protect", "sdk"}:
+        _loaded, raw, _problem = modes.load_prices(root, options.prices_out)
+        if not isinstance(raw, dict):
+            return
+        table = price_table.from_prices(raw)
+        if table is None or table.usdc == mode:
+            return
+        table.usdc = mode
+        files.atomic_write(_prices_path(root, options), json.dumps(modes.prices_document(table), indent=2) + "\n", mode=0o644)
+        return
+    if existing.table is None or existing.table.usdc == mode:
+        return
+    existing.table.usdc = mode
+    text = _render_table(options, api_url, existing.table)
+    files.atomic_write(_yaml_path(root, options), text, mode=0o644)
+
+
+def _focused_usdc(
+    options: InitOptions, console: _Console, transport: Any, run: _Run, root: Path, existing: _Existing
+) -> bool:
+    run.focused = "usdc"
+    sdk_transport, _proxy = _split_transport(transport)
+    key = _read_account_key(_account_path(root)) or ""
+    info = _validate_saved_key(run, run.api_url, key, sdk_transport)
+    if run.exit_code != 0 or not isinstance(info, dict):
+        return True
+    run.account_key = key
+    run.client_id = int(info.get("client_id") or 0)
+    run.reused_account = True
+    request = options.usdc or "live"
+    client = _client(run.api_url, key, sdk_transport)
+    try:
+        if request == "off":
+            _store_usdc_mode(options, root, existing, run.api_url, "off")
+            console.say("USDC is off.")
+            console.say("Ready.")
+            return True
+        if info.get("payee_evm_verified"):
+            run.evm_verified = True
+            run.usdc_status = "on"
+            run.usdc_mode = request
+            run.x402 = True
+            _store_usdc_mode(options, root, existing, run.api_url, request)
+            console.say("Wallet connected. USDC is on.")
+            console.say("Ready.")
+            return True
+        try:
+            link = client.create_connect_link()
+        except SatsgateError as exc:
+            _fail(run, code=_error_code(exc), step="connect", message=str(exc), exit_code=1, status="failed")
+            return True
+        url = str(link.get("connect_url") or "")
+        console.say(url)
+        answer = console.ask("Open it in your browser? [Y/n] ")
+        if answer.strip().lower() not in {"n", "no"}:
+            import webbrowser
+
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+        if _wait_for_wallet(console, client, int(link.get("expires_at") or 0), run=run):
+            run.evm_verified = True
+            run.usdc_status = "on"
+            run.usdc_mode = request
+            run.x402 = True
+            _store_usdc_mode(options, root, existing, run.api_url, request)
+            console.say("Ready.")
+        elif run.payee_flagged:
+            run.error_spoken = True
+            _fail(
+                run,
+                code="payee_flagged",
+                step="usdc",
+                message=_BLOCKED_NEXT_STEP,
+                exit_code=3,
+                status="payee_flagged",
+            )
+            run.fix = f"{invocation.cli()} status"
+            if run.error is not None:
+                run.error["fix"] = run.fix
+        else:
+            run.usdc_status = "pending"
+            run.usdc_mode = request
+            run.x402 = False
+    finally:
+        client.close()
+    return True
+
+
+def _focused_summary(
+    options: InitOptions, console: _Console, transport: Any, run: _Run, root: Path, existing: _Existing
+) -> bool:
+    run.focused = "summary"
+    sdk_transport, _proxy = _split_transport(transport)
+    key = _read_account_key(_account_path(root)) or ""
+    info = _validate_saved_key(run, run.api_url, key, sdk_transport)
+    if run.exit_code != 0 or not isinstance(info, dict):
+        return True
+    run.account_key = key
+    run.reused_account = True
+    run.client_id = int(info.get("client_id") or 0)
+    address = normalize_address(info.get("payee_lightning_address")) or "not set"
+    run.payee = address if address != "not set" else None
+    mode = options.mode or "proxy"
+    kind = options.kind or existing.kind or "api"
+    run.mode = mode
+    run.kind = kind
+    kind_word = "MCP" if kind == "mcp" else "API"
+    console.say(f"Account {key_preview(key)} · Payout: {address} · Mode {mode} ({kind_word})")
+    if mode == "proxy":
+        host, port = "127.0.0.1", 8080
+        if existing.state in {"own", "legacy"}:
+            try:
+                settings = load_settings(_yaml_path(root, options), env_file=str(root / ".env"))
+                host, port = settings.host, int(settings.port)
+            except (ConfigError, OSError):
+                pass
+        health = None if transport is None else getattr(transport, "health", None)
+        running = False
+        if transport is None or hasattr(transport, "health"):
+            try:
+                shown = f"[{host}]" if ":" in host else host
+                with httpx.Client(timeout=1.0, transport=health) as http:
+                    response = http.get(f"http://{shown}:{port}/healthz")
+                body = response.json()
+                running = response.status_code == 200 and isinstance(body, dict) and body.get("component") == "satsgate-proxy"
+            except (httpx.HTTPError, ValueError, OSError, TypeError):
+                running = False
+        console.say(f"Proxy {host}:{port}: {'running' if running else 'not running'}")
+    elif mode == "gate":
+        _summarize_hosted_gate(options, console, sdk_transport, run, root, key)
+        return True
+    elif mode == "protect":
+        console.say("App: not checked from here")
+    else:
+        console.say("SDK: not checked from here")
+    if existing.table is not None:
+        console.say(f"{_price_summary(existing.table, options)} Full list: {invocation.cli()} price")
+    elif mode in {"protect", "sdk"}:
+        _loaded, raw, _problem = modes.load_prices(root, options.prices_out)
+        table = price_table.from_prices(raw) if isinstance(raw, dict) else None
+        if table is not None:
+            console.say(f"{_price_summary(table, options)} Full list: {invocation.cli()} price")
+    _saved_check(run, options, console, root, transport, existing)
+    if run.exit_code == 0:
+        console.say("Ready.")
+    return True
+
+
+def _maybe_focused(
+    options: InitOptions,
+    console: _Console,
+    transport: Any,
+    run: _Run,
+    root: Path,
+    existing: _Existing,
+    *,
+    supplied_mode: str | None,
+    supplied_upstream: str | None,
+    supplied_public: str | None,
+) -> bool:
+    """Human re-runs of an installed folder: one section, then Ready. Agents keep the full init JSON."""
+    if not console.human or not _folder_configured(root, options, existing):
+        return False
+    recorded = (modes.read_mode(root, options.yaml_out or "satsgate-proxy.yaml") or {}).get("mode")
+    if _is_reconfig(
+        options,
+        supplied_mode=supplied_mode,
+        supplied_upstream=supplied_upstream,
+        supplied_public=supplied_public,
+        recorded=str(recorded) if recorded else None,
+    ):
+        return False
+    if options.replace_lightning_address and normalize_address(options.lightning_address) and options.usdc is None:
+        return _focused_address(options, console, transport, run, root, existing)
+    if options.usdc is not None and not options.replace_lightning_address:
+        return _focused_usdc(options, console, transport, run, root, existing)
+    if options.usdc is None and not options.replace_lightning_address and not normalize_address(options.lightning_address):
+        return _focused_summary(options, console, transport, run, root, existing)
+    return False
+
+
 def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run) -> None:
+    supplied_mode = options.mode
+    supplied_upstream = options.upstream
+    supplied_public = options.public_url
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     sdk_transport, proxy_transport = _split_transport(transport)
     raw_url = (options.api_url or os.environ.get("SATSGATE_API_URL") or DEFAULT_API).strip()
@@ -4417,6 +4966,18 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         )
         return
     console.address_from_flag = bool(normalize_address(options.lightning_address))
+    if _maybe_focused(
+        options,
+        console,
+        transport,
+        run,
+        root,
+        existing,
+        supplied_mode=supplied_mode,
+        supplied_upstream=supplied_upstream,
+        supplied_public=supplied_public,
+    ):
+        return
     if console.human and _in_home(root):
         console.step(
             "! You are in your home folder. Satsgate writes its files here (.satsgate/, .env). "
@@ -4487,10 +5048,30 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         return
     legacy_single = existing.state == "legacy" or (kind == "api" and options.path is not None)
     if options.target == "fly" and options.mode == "proxy" and options.upstream is None and console.human:
-        console.step(fly_deploy.UPSTREAM_STEP)
-        typed_upstream = console.ask(fly_deploy.UPSTREAM_PROMPT).strip()
+        console.step(
+            "Fly runs the proxy on the internet, so it needs your API's public https address (not 127.0.0.1). "
+            "No public address yet? Press Enter to stop; your local setup is unchanged."
+        )
+        typed_upstream = ""
+        for _attempt in range(3):
+            typed_upstream = console.ask(fly_deploy.UPSTREAM_PROMPT).strip()
+            if not typed_upstream:
+                console.say("Stopped. Your local setup is unchanged.")
+                run.focused = "fly_stop"
+                run.exit_code = 0
+                run.status = "stopped"
+                return
+            if fly_deploy.upstream_reachable(typed_upstream):
+                break
+            console.say(fly_deploy.unreachable_message(typed_upstream))
+            typed_upstream = ""
         if not typed_upstream:
-            _fail_fix(run, code="upstream_required_for_target", message=fly_deploy.MSG_UPSTREAM_REQUIRED, fix=fly_deploy.FIX_UPSTREAM)
+            _fail_fix(
+                run,
+                code="upstream_not_reachable_from_target",
+                message=fly_deploy.MSG_UPSTREAM_REQUIRED,
+                fix=fly_deploy.FIX_UPSTREAM,
+            )
             return
         options.upstream = typed_upstream
         if existing.state == "foreign":
@@ -4565,6 +5146,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         transport,
         stored=stored_address,
         last_check=_last_check_address(root),
+        root=root,
     )
     if address is None or run.exit_code != 0:
         return
@@ -4599,7 +5181,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     if not saved_key and not _env_key_ok(run, root, console, options, raw_url, sdk_transport):
         return
     if not saved_key or options.new_account:
-        console.step("Account: a free Satsgate account (500 free unlocks a month), saved in .satsgate/. Reused on the next run.")
+        console.step("Account: a new free Satsgate account was created (500 free unlocks a month), saved in .satsgate/.")
     open_new = _confirm_new_account(console, options, saved_key is not None)
     if saved_key and not open_new:
         saved_key_use: str | None = saved_key
@@ -4824,7 +5406,9 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 resource=target["resource"],
             ):
                 return False
-            console.step(_check_ok_text(target["price"], bool(target["tool"])))
+            console.step(_check_ok_text(target["price"], bool(target["tool"]), mode=options.mode or run.mode))
+            if (options.mode or run.mode) == "proxy":
+                _note_running_price(run, console, settings, transport)
             _check_lud21(run, settings, sdk_transport, target["resource"])
             save_last_check(run, root, run.payee or address, (run.lud21 or {}).get("supported"))
             return True

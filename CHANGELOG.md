@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - 2026-12-18
+
+CLI `satsgate` 0.17.0 and `satsgate-proxy` 0.21.3. No core, hosted gate, SDK, or MCP changes; no new dependencies or environment variables.
+
+### Added
+- Interactive main menu when running `satsgate` (or `python -m satsgate` / `uvx satsgate`) with no subcommand in a terminal, plus `satsgate menu` as an alias. Non-terminal and `--json` runs stay non-interactive and return the same list as `satsgate help`, generated from one shared registry.
+- `satsgate email <address>` (and `--remove`) to register or remove an optional alert email via `PUT` / `DELETE /v1/client/alert-email`.
+- `satsgate site` (`list` and `delete <slug>`, with interactive confirmation and `--yes` for non-interactive runs) to list or remove hosted gate sites.
+- Interactive price editor for hosted gate folders when running bare `satsgate price` in a terminal.
+- `satsgate-proxy --listen HOST:PORT` option to override the listen address and port from the command line.
+- `menu_command` field in every CLI JSON response, spelled with the active invocation style.
+
+### Changed
+- Every CLI sub-flow shows only its own section, ends with its own `Ready.` line, and displays a compact `Go to Main Menu` card (or plain line outside a terminal), replacing the `Manage Satsgate` card.
+- New or changed Lightning Addresses in interactive `init` ask for an amber factual confirmation (default No) before saving; `--lightning-address` counts as confirmation for agents.
+- Re-running `satsgate init` inside an already configured folder prints a concise summary (account, payout, mode, charging process, and one prices line), runs the check, and finishes without re-asking setup questions.
+- `init --usdc` and Lightning Address replacement sub-flows print only their own section.
+- Clearer status and check wording: prepaid balance shows approximate paid unlocks at the standard 2-sat rate, quota reset dates are human-readable, warnings in human output are plain English sentences, and `status` reports `not charging`, `app not checked`, or `site not live yet` when appropriate.
+- Price summaries count both priced routes and free paths; the interactive price editor repeats the Enter-to-finish hint on every prompt; `satsgate price` warns (`route_not_detected`) when pricing a route not published by the API; `init`, `price`, and `status` warn (`restart_to_apply`) when a running local proxy charges a different price than the saved file.
+- `satsgate try` clarifies the preimage prompt for non-LUD-21 addresses and exits 0 (JSON `status: "unconfirmable"`) when stopped without a preimage.
+- `satsgate-proxy` 0.21.3 catches port-in-use errors before starting uvicorn, prints a clear English message with exit code 3, and silences `httpx`/`httpcore` `INFO` request logs.
+
+### Fixed
+- `satsgate site delete` checks the site name before it asks or calls the service, so a malformed name cannot reach another address.
+- Re-running `satsgate init` in a hosted gate folder shows whether the site is live and lists its prices.
+- `satsgate init --usdc` no longer says Ready when the wallet was not connected.
+- The hosted gate summary in init no longer claims unlisted paths are charged and counts the saved free paths.
+- `init --usdc` shows the blocked-address message once and reports USDC as on when the wallet was already connected.
+- The free-unlocks reset date is always in English.
+- `satsgate-proxy` rejects an empty `--listen` value.
+- `init --redetect` prints `Routes: reading...` / `Tools: reading...` before running detection so users see progress immediately and even when detection fails.
+- `status --json` reports top-level `"kind": "mcp"` for proxy + MCP configurations, and MCP closing text refers to tools and the MCP server instead of routes and API.
+- Interactive URL prompts for hosted gate and Fly retry up to 3 times on invalid URLs; Fly explains the public https requirement before prompting and lets Enter stop without touching local files.
+- Hosted gate `satsgate price` says the change is saved and goes live once the origin check passes when the site is not live yet.
+- Stabilized the malformed referral code test against random minted codes sharing a prefix.
+
 ## [0.22.0] - 2026-12-18
 
 Core 0.22.0 and connect page 0.18.4. Additive global-account project model and core/connect polish. No PyPI package changes; existing CLI, proxy, SDK, hosted gate, and MCP versions keep working without changes. Three new optional environment variables with safe defaults (`SATSGATE_PROJECTS_MAX_PER_ACCOUNT`, `SATSGATE_PROJECTS_MAX_PER_DAY`, `SATSGATE_PAYEE_CHECK_CACHE_SECONDS`), all passed through `docker-compose.yml`. Database migration is additive and safe to run more than once (back up `satsgate.sqlite3` before deploying).

@@ -33,7 +33,9 @@ In the rest of this file, `satsgate ...` stands for `uvx satsgate ...` (Option 1
 - Read the setup back with `uvx satsgate status --json` or `python -m satsgate status --json`. Change a price with `uvx satsgate price` or `python -m satsgate price`.
 - JSON fields include `status`, `files`, `catalog`, `test_402`, `terms`, `start_command`, `next_steps` and `action_required`. Do what `action_required` says; each item names the command.
 - Exit codes: 0 done, 1 the API or the network failed, 2 usage, 3 a human has to decide, 4 rate-limited.
-- To list every command with the prefix you started with, run `uvx satsgate help --json` (Option 1) or `python -m satsgate help --json` (Option 2). It prints one JSON object and needs no account or network.
+- To list every command with the prefix you started with, run `uvx satsgate help --json` (Option 1) or `python -m satsgate help --json` (Option 2). It prints one JSON object and needs no account or network. Every CLI JSON object also includes `menu_command`, that same command for the way you started the CLI. `satsgate` with no subcommand on a terminal opens the menu; `satsgate menu` is the same list.
+- `satsgate email you@example.com` registers an optional alert email. `satsgate email --remove` deletes it. `satsgate site` lists hosted gate sites; `satsgate site delete SLUG --yes` removes one.
+- Start the proxy on another port with `satsgate-proxy --listen 127.0.0.1:8081` (or `python -m satsgate_proxy --listen 127.0.0.1:8081`). If the port is taken, the proxy exits 3.
 
 ## Update
 

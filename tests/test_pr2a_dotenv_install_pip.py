@@ -132,7 +132,14 @@ def test_proxy_main_file_mode_uses_dotenv_and_logs_names_only(
     (folder / ".env").write_text(f"SATSGATE_API_KEY={KEY}\nSATSGATE_ORIGIN_SECRET={SECRET}\n", encoding="utf-8")
     seen = {}
     monkeypatch.setattr(proxy_main, "build_app", lambda settings: seen.setdefault("settings", settings))
-    monkeypatch.setattr(proxy_main.uvicorn, "run", lambda *args, **kwargs: None)
+    class _Server:
+        def __init__(self, config):
+            return None
+
+        def run(self, sockets=None):
+            return None
+
+    monkeypatch.setattr(proxy_main.uvicorn, "Server", _Server)
     monkeypatch.setattr(proxy_main, "self_check", lambda settings: "self-check skipped: test.")
     with caplog.at_level(logging.INFO):
         proxy_main.main(["--config", "satsgate-proxy.yaml"])

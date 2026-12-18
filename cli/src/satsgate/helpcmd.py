@@ -1,9 +1,10 @@
-"""`satsgate help`. Lists every command. No account, no files, no network."""
+"""`satsgate help` and the interactive menu. One registry, no account, no files, no network."""
 
 from __future__ import annotations
 
 import json
 import sys
+from dataclasses import dataclass
 from typing import Any, TextIO
 
 from satsgate import __version__, invocation
@@ -18,23 +19,46 @@ FOOTER = (
     "with satsgate on PATH, as satsgate ..."
 )
 
-_MANAGE = (
-    ("status", "Check balance, free monthly quota, Lightning Address, terms, and proxy/routes."),
-    ("topup", "Add prepaid balance to this account, by Lightning or USDC on Base."),
-    ("price", "View or update route and tool prices in your config."),
-    ("referral", "View your referral link and referred accounts, or apply a referral code."),
+
+@dataclass(frozen=True)
+class Entry:
+    name: str
+    category: str
+    summary: str
+    supports_json: bool = True
+
+
+# The menu, `satsgate help`, and `satsgate help --json` all read this list.
+ENTRIES: tuple[Entry, ...] = (
+    Entry("status", "manage", "Check balance, free monthly quota, Lightning Address, terms, and proxy/routes."),
+    Entry("topup", "manage", "Add prepaid balance to this account, by Lightning or USDC on Base."),
+    Entry("price", "manage", "See your routes and change their prices"),
+    Entry("referral", "manage", "View your referral link and referred accounts, or apply a referral code."),
+    Entry("email", "manage", "Get alerts by email (recommended)"),
+    Entry("site", "manage", "List or delete your hosted gate sites"),
+    Entry("init", "setup", "Set up a new paywall, or change this one"),
+    Entry("init --usdc", "setup", "Get a link to connect a wallet to also accept USDC on Base."),
+    Entry("init --target fly", "setup", "Generate deploy files for Fly.io (or --target cloudflare for Workers)."),
+    Entry("try", "setup", "Pay a demo paywall once, to your own Lightning Address. No API needed."),
+    Entry("update", "info", "Update Satsgate and the files init wrote to the newest version."),
+    Entry("help", "info", "List the satsgate commands and where to read more."),
+    Entry("<command> --help", "more", "Show all flags and options for a specific command.", supports_json=False),
+    Entry("--version", "more", "Print installed satsgate, satsgate-sdk, and satsgate-proxy versions.", supports_json=False),
 )
-_SETUP = (
-    ("init", "Set up a paywall (proxy, FastAPI/Starlette/MCP, SDK, or hosted gate) or reconfigure."),
-    ("init --usdc", "Get a link to connect a wallet to also accept USDC on Base."),
-    ("init --target fly", "Generate deploy files for Fly.io (or --target cloudflare for Workers)."),
-    ("try", "Pay a demo paywall once, to your own Lightning Address. No API needed."),
+
+_SECTION = (
+    ("manage", "Manage your paywall"),
+    ("setup", "Set up or extend"),
+    ("info", "More"),
 )
-_MORE = (
-    ("update", "Update Satsgate and the files init wrote to the newest version."),
-    ("<command> --help", "Show all flags and options for a specific command."),
-    ("--version", "Print installed satsgate, satsgate-sdk, and satsgate-proxy versions."),
-)
+
+
+def _rows(category: str) -> tuple[tuple[str, str], ...]:
+    if category == "info":
+        rows = [entry for entry in ENTRIES if entry.category in {"info", "more"} and entry.name != "help"]
+    else:
+        rows = [entry for entry in ENTRIES if entry.category == category]
+    return tuple((entry.name, entry.summary) for entry in rows)
 
 
 def _command(prefix: str, name: str) -> str:
@@ -46,75 +70,14 @@ def payload() -> dict[str, Any]:
     prefix = invocation.cli()
     commands = [
         {
-            "name": "status",
-            "category": "manage",
-            "command": _command(prefix, "status"),
-            "summary": _MANAGE[0][1],
-            "supports_json": True,
-        },
-        {
-            "name": "topup",
-            "category": "manage",
-            "command": _command(prefix, "topup"),
-            "summary": _MANAGE[1][1],
-            "supports_json": True,
-        },
-        {
-            "name": "price",
-            "category": "manage",
-            "command": _command(prefix, "price"),
-            "summary": _MANAGE[2][1],
-            "supports_json": True,
-        },
-        {
-            "name": "referral",
-            "category": "manage",
-            "command": _command(prefix, "referral"),
-            "summary": _MANAGE[3][1],
-            "supports_json": True,
-        },
-        {
-            "name": "init",
-            "category": "setup",
-            "command": _command(prefix, "init"),
-            "summary": _SETUP[0][1],
-            "supports_json": True,
-        },
-        {
-            "name": "init --usdc",
-            "category": "setup",
-            "command": _command(prefix, "init --usdc"),
-            "summary": _SETUP[1][1],
-            "supports_json": True,
-        },
-        {
-            "name": "init --target fly",
-            "category": "setup",
-            "command": _command(prefix, "init --target fly"),
-            "summary": _SETUP[2][1],
-            "supports_json": True,
-        },
-        {
-            "name": "try",
-            "category": "setup",
-            "command": _command(prefix, "try"),
-            "summary": _SETUP[3][1],
-            "supports_json": True,
-        },
-        {
-            "name": "update",
-            "category": "info",
-            "command": _command(prefix, "update"),
-            "summary": "Update Satsgate and the files init wrote to the newest version.",
-            "supports_json": True,
-        },
-        {
-            "name": "help",
-            "category": "info",
-            "command": _command(prefix, "help"),
-            "summary": "List the satsgate commands and where to read more.",
-            "supports_json": True,
-        },
+            "name": entry.name,
+            "category": entry.category if entry.category != "more" else "info",
+            "command": _command(prefix, entry.name),
+            "summary": entry.summary,
+            "supports_json": entry.supports_json,
+        }
+        for entry in ENTRIES
+        if entry.supports_json
     ]
     body = {
         "schema_version": 1,
@@ -126,6 +89,14 @@ def payload() -> dict[str, Any]:
         "links": {"docs": DOCS, "terms": TERMS, "agents_md": AGENTS},
     }
     return finish(body, status="ok")
+
+
+def menu_rows() -> tuple[tuple[str, str], ...]:
+    """The numbered menu, in the same order and with the same words as `satsgate help`."""
+    rows: list[tuple[str, str]] = []
+    for category, _title in _SECTION:
+        rows.extend(_rows(category))
+    return tuple(rows)
 
 
 def plain_text() -> str:
@@ -141,9 +112,12 @@ def plain_text() -> str:
 
     intro = f"Satsgate CLI {__version__}: manage and configure your Lightning + USDC paywall."
     links = f"  Docs: {DOCS}\n  Terms: {TERMS}\n  Agent guide: {AGENTS}"
-    more = block("More", _MORE) + "\n\n" + links
-    body = "\n\n".join((intro, block("Manage your paywall", _MANAGE), block("Set up or extend", _SETUP), more, FOOTER))
-    return body + "\n" + f"For JSON: {prefix} help --json\n"
+    parts = [intro]
+    for category, title in _SECTION:
+        parts.append(block(title, _rows(category)))
+    parts.append(links)
+    parts.append(FOOTER)
+    return "\n\n".join(parts) + "\n" + f"For JSON: {prefix} help --json\n"
 
 
 def rich_rows(ui: Ui) -> list[str]:
@@ -151,8 +125,6 @@ def rich_rows(ui: Ui) -> list[str]:
     intro = f"Satsgate CLI {__version__}: manage and configure your Lightning + USDC paywall."
 
     def entries(rows: tuple[tuple[str, str], ...]) -> list[str]:
-        # The card's inner width is width - 4. Four spaces mark the description column, so the
-        # words wrap inside what is left and a continuation line starts in that same column.
         words = max(ui.width - 8, 20)
         lines: list[str] = []
         for name, summary in rows:
@@ -161,15 +133,13 @@ def rich_rows(ui: Ui) -> list[str]:
             lines.extend(f"    {piece}" for piece in wrapped)
         return lines
 
-    more = entries(_MORE)
-    more.append("")
-    more.extend((f"Docs: {DOCS}", f"Terms: {TERMS}", f"Agent guide: {AGENTS}"))
-    blocks = [
-        ui.card("Satsgate", [intro]),
-        ui.card("Manage your paywall", entries(_MANAGE)),
-        ui.card("Set up or extend", entries(_SETUP)),
-        ui.card("More", more),
-    ]
+    blocks = [ui.card("Satsgate", [intro])]
+    for category, title in _SECTION:
+        lines = entries(_rows(category))
+        if category == "info":
+            lines.append("")
+            lines.extend((f"Docs: {DOCS}", f"Terms: {TERMS}", f"Agent guide: {AGENTS}"))
+        blocks.append(ui.card(title, lines))
     rows: list[str] = []
     for index, block in enumerate(blocks):
         if index and rows and rows[-1] != "":
@@ -180,6 +150,16 @@ def rich_rows(ui: Ui) -> list[str]:
     for line in ui.wrap(FOOTER, ui.width, ""):
         rows.append(ui.paint("dim", line))
     return rows
+
+
+def _tty(stream: TextIO) -> bool:
+    isatty = getattr(stream, "isatty", None)
+    if not callable(isatty):
+        return False
+    try:
+        return bool(isatty())
+    except Exception:
+        return False
 
 
 def run_help(
@@ -201,3 +181,113 @@ def run_help(
         return 0
     stdout.write(plain_text())
     return 0
+
+
+def _dispatch(name: str, *, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int:
+    if name == "status":
+        from satsgate.status import StatusOptions, run_status
+
+        return run_status(StatusOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "topup":
+        from satsgate.topup import TopupOptions, run_topup
+
+        return run_topup(TopupOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "price":
+        from satsgate.price import PriceOptions, run_price
+
+        return run_price(PriceOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "referral":
+        from satsgate.referral import ReferralOptions, run_referral
+
+        return run_referral(ReferralOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "email":
+        from satsgate.emailcmd import EmailOptions, run_email
+
+        return run_email(EmailOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "site":
+        from satsgate.sitecmd import SiteOptions, run_site
+
+        return run_site(SiteOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "init":
+        from satsgate.init import InitOptions, run_init
+
+        return run_init(InitOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "init --usdc":
+        from satsgate.init import InitOptions, run_init
+
+        return run_init(InitOptions(usdc="live"), stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "init --target fly":
+        from satsgate.init import InitOptions, run_init
+
+        return run_init(InitOptions(target="fly"), stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "try":
+        from satsgate.trial import TryOptions, run_try
+
+        return run_try(TryOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "update":
+        from types import SimpleNamespace
+
+        from satsgate.update import run as run_update
+
+        args = SimpleNamespace(check=False, dry_run=False, yes=False, json=False, no_files=False, finish=False, stamp=None)
+        return run_update(args, stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "<command> --help":
+        stdout.write(f"Add --help after a command. Example: {invocation.cli()} init --help\n")
+        return 0
+    if name == "--version":
+        from satsgate.__main__ import version_line
+
+        stdout.write(version_line())
+        return 0
+    return 2
+
+
+def run_menu(
+    *,
+    stdin: TextIO | None = None,
+    stdout: TextIO | None = None,
+    stderr: TextIO | None = None,
+) -> int:
+    """Numbered menu on a terminal. Enter, q, or Ctrl-C leaves with exit 0."""
+    stdin = stdin if stdin is not None else sys.stdin
+    stdout = stdout if stdout is not None else sys.stdout
+    stderr = stderr if stderr is not None else sys.stderr
+    if not (_tty(stdout) and _tty(stdin)):
+        return run_help(stdout=stdout, stderr=stderr)
+    rows = menu_rows()
+    names = {name.lower(): index for index, (name, _summary) in enumerate(rows)}
+    prefix = invocation.cli()
+    while True:
+        lines = [f"Satsgate CLI {__version__}", ""]
+        for index, (name, summary) in enumerate(rows, start=1):
+            lines.append(f"  {index}) {prefix} {name}")
+            lines.append(f"      {summary}")
+        lines.append("")
+        stdout.write("\n".join(lines) + "\n")
+        stderr.write("Choose an option (number or name, Enter to exit): ")
+        stderr.flush()
+        try:
+            answer = stdin.readline()
+        except KeyboardInterrupt:
+            stdout.write("\n")
+            return 0
+        if not answer:
+            return 0
+        picked = answer.strip().lower()
+        if picked in {"", "q", "quit"}:
+            return 0
+        index: int | None = None
+        if picked.isdigit():
+            number = int(picked)
+            if 1 <= number <= len(rows):
+                index = number - 1
+        elif picked in names:
+            index = names[picked]
+        if index is None:
+            stdout.write("That is not a menu option. Type a number or a command name.\n")
+            continue
+        try:
+            return _dispatch(rows[index][0], stdin=stdin, stdout=stdout, stderr=stderr)
+        except KeyboardInterrupt:
+            stdout.write("\n")
+            return 0

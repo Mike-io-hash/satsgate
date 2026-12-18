@@ -25,6 +25,7 @@ from typing import Any, Mapping, Sequence, TextIO
 from urllib.parse import unquote, urlparse
 
 from satsgate import __version__, files, invocation
+from satsgate.closing import emit_menu
 from satsgate.cloudflare_target import PYPROJECT_MARKER
 from satsgate.envelope import finish as finish_keys
 from satsgate.ui import Ui
@@ -915,6 +916,8 @@ def _emit(stdout: TextIO, console: Console, body: dict[str, Any], error: dict[st
         _say_error(console, error)
     if not console.human:
         _write_json(stdout, body)
+    elif code == 0 and error is None:
+        emit_menu(console)
     return code
 
 

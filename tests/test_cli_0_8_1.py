@@ -222,7 +222,7 @@ def _human(work, core, origin, lines):
 
 def test_person_who_types_the_mode_number_at_the_address_is_asked_again(world):
     core, origin, work = world
-    code, _body, out, err = _human(work, core, origin, ["4\n", "4\n", "merchant@pay.example\n", "y\n", "https://shop.example.com\n", "\n", "\n", "n\n"])
+    code, _body, out, err = _human(work, core, origin, ["4\n", "4\n", "merchant@pay.example\n", "y\n", "y\n", "https://shop.example.com\n", "\n", "\n", "n\n"])
     assert code == 0, (out, err)
     text = out + err
     assert text.count("Lightning Address (Enter if you don't have one): ") == 2
@@ -242,7 +242,11 @@ def test_saved_address_is_kept_with_enter_after_a_typo(world):
     _gate(work, core, origin, public_url=ORIGIN, accept_terms=True, lightning_address=ADDRESS)
     code, _body, out, err = _human(work, core, origin, ["oops\n", "\n"])
     assert code == 0, (out, err)
-    assert "Type it again or press Enter to keep the saved one." in out + err
+    assert f"Payout: {ADDRESS}" in out
+    assert "Mode gate" in out
+    assert "Hosted gate: site shop-api not live yet" in out
+    assert "status to see what is left." in out
+    assert "Ready." not in out
 
 
 def test_agent_with_a_bad_address_still_exits_2_and_gets_a_fix(world):

@@ -121,7 +121,7 @@ def test_init_1_4_api_is_the_agent_default_and_keeps_the_route(core, work: Path)
 
 def test_init_1_5_human_mcp_asks_kind_tool_and_price(core, work: Path) -> None:
     _module, _http, transport = core
-    stdin = Scripted(["\n", "mcp\n", "merchant@pay.example\n", "n\n", "deep_search 21\n", "\n", "n\n"], tty=True)
+    stdin = Scripted(["\n", "mcp\n", "merchant@pay.example\n", "y\n", "n\n", "deep_search 21\n", "\n", "n\n"], tty=True)
     code, body, out, _err = invoke(
         work, transport, stdin=stdin, json_mode=False, lightning_address=None, want_usdc=None, framework=None
     )
@@ -135,7 +135,7 @@ def test_init_1_5_human_mcp_asks_kind_tool_and_price(core, work: Path) -> None:
 def test_init_1_6_human_asks_usdc_once_with_its_cost_and_not_the_snippet(core, work: Path) -> None:
     """The one USDC question says what it takes (a wallet, about 2 minutes). The snippet stays a flag."""
     _module, _http, transport = core
-    stdin = Scripted(["\n", "\n", "merchant@pay.example\n", "n\n", "\n", "n\n"], tty=True)
+    stdin = Scripted(["\n", "\n", "merchant@pay.example\n", "y\n", "n\n", "\n", "n\n"], tty=True)
     code, _body, out, err = invoke(
         work, transport, stdin=stdin, json_mode=False, lightning_address=None, want_usdc=None, framework=None
     )
@@ -173,7 +173,7 @@ def test_init_1_8_lud21_false_in_agent_mode_adds_the_options(core, work: Path) -
     assert body["address_options"] == guide.address_options()
     assert any(guide.providers()["checked_on"] in step for step in body["next_steps"])
     assert any(
-        "satsgate init --lightning-address NEW --replace-lightning-address" in step for step in body["next_steps"]
+        "satsgate init --lightning-address YOUR_NEW_LIGHTNING_ADDRESS --replace-lightning-address" in step for step in body["next_steps"]
     )
 
 
@@ -202,7 +202,7 @@ def test_init_1_9_human_tries_another_address_and_rechecks(core, work: Path, mon
             item = self.lines.pop(0)
             return item() if callable(item) else item
 
-    stdin = _Answers(["\n", "\n", "merchant@pay.example\n", "n\n", "\n", "y\n", other], tty=True)
+    stdin = _Answers(["\n", "\n", "merchant@pay.example\n", "y\n", "n\n", "\n", "y\n", other], tty=True)
     code, _body, out, _err = invoke(
         work, transport, stdin=stdin, json_mode=False, lightning_address=None, want_usdc=None, framework=None
     )
@@ -271,7 +271,7 @@ def test_init_1_13_usdc_off_names_base_in_next_steps(core, work: Path) -> None:
 
     human = work.parent / "human"
     human.mkdir()
-    stdin = Scripted(["\n", "\n", "merchant@pay.example\n", "n\n", "\n", "n\n"], tty=True)
+    stdin = Scripted(["\n", "\n", "merchant@pay.example\n", "y\n", "n\n", "\n", "n\n"], tty=True)
     human_code, _b, out, _e = invoke(
         human, transport, stdin=stdin, json_mode=False, lightning_address=None, want_usdc=None, framework=None
     )

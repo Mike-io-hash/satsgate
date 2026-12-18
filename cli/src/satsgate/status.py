@@ -10,15 +10,19 @@ import json
 import os
 import sys
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
+from urllib.parse import quote
 
 import httpx
 import yaml
 from satsgate_proxy.config import key_fingerprint
 from satsgate_sdk import SatsgateError
 
-from satsgate import invocation
+from satsgate import invocation, liveprice
+from satsgate.closing import emit_menu
+from satsgate.envelope import finish
 from satsgate.ui import Ui
 from satsgate import files, guide, modes
 from satsgate import terms as terms_flow
@@ -234,8 +238,12 @@ def run_status(
         else:
             for line in _human_lines(body, has_referral=has_referral):
                 console.say(line)
+        if not body.get("error"):
+            emit_menu(console)
     else:
-        stdout.write(json.dumps(body) + "\n")
+        body.pop("_notes", None)
+        body.pop("_config", None)
+        stdout.write(json.dumps(finish(body)) + "\n")
     return int(body["exit_code"])
 
 
@@ -274,6 +282,7 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
         "warnings": [],
         "error": None,
     }
+    body["_config"] = options.config
     problem = validate_api_url(api_url)
     if problem:
         body.update(status="usage", exit_code=2, error={"code": "bad_api_url", "message": problem})
@@ -384,11 +393,30 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
     if summary_yaml is not None and summary_yaml.get("readable"):
         body["routes"] = summary_yaml["routes"]
         body["free_paths"] = summary_yaml.get("free_paths")
+        if any(isinstance(route, dict) and route.get("kind") == "mcp" for route in body["routes"] or []):
+            body["kind"] = "mcp"
     elif summary_yaml is not None:
         body["warnings"].append("config_not_readable")
     body["proxy"] = _proxy_health(summary_yaml, health_transport)
     if body["proxy"] is not None and body["proxy"]["running"] is False:
-        body["next_steps"].append("The proxy is not answering. Start it: uvx satsgate-proxy --config " + options.config)
+        body["next_steps"].append(
+            f"The proxy is not answering. Start it: {invocation.proxy()} --config {options.config}"
+        )
+    if (
+        isinstance(body.get("proxy"), dict)
+        and body["proxy"].get("running") is True
+        and summary_yaml
+        and summary_yaml.get("readable")
+    ):
+        sentence = liveprice.note_mismatch(
+            body["warnings"],
+            summary_yaml.get("routes"),
+            str(summary_yaml.get("host") or "127.0.0.1"),
+            int(summary_yaml.get("port") or 8080),
+            transport=health_transport,
+        )
+        if sentence:
+            body.setdefault("_notes", {})["restart_to_apply"] = sentence
     usdc_routes = [r["name"] for r in body["routes"] or [] if r.get("usdc")]
     body["usdc"] = {
         "payee_verified": bool(info.get("payee_evm_verified")),
@@ -512,7 +540,9 @@ def _gate_block(root: Path, sites: dict[str, Any] | None, api_url: str, key: str
     if item is not None and secret:
         try:
             with httpx.Client(timeout=10.0, transport=transport) as http:
-                response = http.get(f"{api_url.rstrip('/')}/v1/sites/{slug}", headers={"X-Api-Key": key})
+                response = http.get(
+                    f"{api_url.rstrip('/')}/v1/sites/{quote(str(slug), safe='')}", headers={"X-Api-Key": key}
+                )
             fp = ((response.json() or {}).get("site") or {}).get("secret_fingerprint")
             block["secret_matches"] = None if not fp else fp == gate_flow.fingerprint(secret)
         except (httpx.HTTPError, ValueError, AttributeError):
@@ -636,7 +666,7 @@ def _human_sections(body: dict[str, Any], *, has_referral: bool = False) -> dict
     warnings: list[str] = []
     status: str | None = None
     for line in lines:
-        if line.startswith("Status:"):
+        if line.startswith("Status:") or line.startswith("! Status:"):
             status = line
         elif _status_warning(line, body):
             warnings.append(line)
@@ -708,7 +738,7 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
         if terms["accepted"]:
             lines.append(f"Terms: accepted (version {terms['version']})")
             if has_referral and terms.get("referral_needs_terms") is True:
-                lines.append("To receive referral credit, accept the current terms: uvx satsgate status --accept-terms")
+                lines.append(f"To receive referral credit, accept the current terms: {invocation.cli()} status --accept-terms")
         elif terms["can_charge"]:
             lines.append(f"Terms: not accepted yet (version {terms['version']}). Charging continues through {terms['grace_until']} UTC.")
         else:
@@ -723,8 +753,8 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
         when = f" (checked {lud21['checked_at']})" if lud21.get("checked_at") else ""
         lines.append(f"LUD-21: {state}{when}")
     quota = body["quota"] or {}
-    lines.append(f"Free unlocks left this month: {quota.get('free_unlocks_left')} (resets {quota.get('resets_at')})")
-    lines.append(f"Prepaid balance: {modes.balance_text(body.get('balance_msat'), body.get('balance_sats'))}")
+    lines.append(f"Free unlocks left this month: {quota.get('free_unlocks_left')} ({_reset_phrase(quota.get('resets_at'))})")
+    lines.append(_balance_line(body))
     for action in body.get("action_required") or []:
         reason = action.get("reason")
         if reason == "balance_low":
@@ -741,7 +771,7 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
         gate = body.get("gate") or {}
         lines.append(
             f"Mode: hosted gate, site {gate.get('site')}, {gate.get('routes')} "
-            f"{'route' if gate.get('routes') == 1 else 'routes'} sold (list or change them: satsgate price)"
+            f"{'route' if gate.get('routes') == 1 else 'routes'} sold (list or change them: {invocation.cli()} price)"
         )
         secret = {True: "in .env, matches the site", False: "in .env, does not match the site", None: "in .env"}[gate.get("secret_matches")]
         lines.append(f"Site secret: {secret if gate.get('secret_in_env') else 'not in .env'}")
@@ -786,12 +816,86 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
                     lines.append(f"  {item['slug']}: not live yet. The origin check has not passed.")
                     continue
                 lines.append(
-                    f"  {item['slug']}: not live yet. {why.get('detail') or 'Ask for the reason with satsgate status --json.'}"
+                    f"  {item['slug']}: not live yet. {why.get('detail') or f'Ask for the reason with {invocation.cli()} status --json.'}"
                 )
     lines.extend(body["next_steps"])
-    warnings = [w for w in body.get("warnings") or [] if w]
-    if body["exit_code"] == 0:
-        lines.append("Status: OK." + (f" Warnings: {', '.join(warnings)}." if warnings else ""))
-    else:
-        lines.append(f"Status: needs attention ({', '.join(warnings) or body['status']}).")
+    for code in body.get("warnings") or []:
+        if not code:
+            continue
+        sentence = _warning_sentence(str(code), body)
+        if sentence and sentence not in lines:
+            lines.append(sentence)
+    lines.append(_status_line(body))
     return lines
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _reset_phrase(raw: Any) -> str:
+    if not isinstance(raw, str) or len(raw) < 10:
+        return f"resets {raw}"
+    try:
+        moment = datetime.strptime(raw[:10], "%Y-%m-%d")
+    except ValueError:
+        return f"resets {raw}"
+    return f"resets on {moment.day} {_MONTHS[moment.month - 1]} {moment.year}"
+
+
+def _balance_line(body: dict[str, Any]) -> str:
+    text = f"Prepaid balance: {modes.balance_text(body.get('balance_msat'), body.get('balance_sats'))}"
+    balance_msat = body.get("balance_msat")
+    if not isinstance(balance_msat, int) or isinstance(balance_msat, bool):
+        sats = body.get("balance_sats")
+        balance_msat = sats * 1000 if isinstance(sats, int) and not isinstance(sats, bool) else None
+    if isinstance(balance_msat, int) and not isinstance(balance_msat, bool):
+        unlocks = balance_msat // 2000
+        if unlocks > 0:
+            word = "unlock" if unlocks == 1 else "unlocks"
+            text += f" (about {unlocks:,} paid {word} at the standard 2-sat rate)"
+    return text
+
+
+def _warning_sentence(code: str, body: dict[str, Any]) -> str:
+    notes = body.get("_notes") if isinstance(body.get("_notes"), dict) else {}
+    custom = notes.get(code) if isinstance(notes, dict) else None
+    if isinstance(custom, str) and custom:
+        return custom
+    known = {
+        "lud21_not_supported": (
+            "! Your Lightning Address does not support automatic payment checks (LUD-21). Agents can still pay with a preimage."
+        ),
+        "config_not_readable": "! The proxy config could not be read.",
+        "prices_file_unreadable": "! The prices file could not be read.",
+        "restart_to_apply": "! The running proxy still charges a different price than the file. Restart it to apply.",
+        "no_lightning_address": "! No Lightning Address is set.",
+        "account_suspended": "! The account is suspended.",
+        "terms_not_accepted": "! The terms are not accepted, so buyers cannot pay yet.",
+        "usdc_payee_flagged": "! Paid service is paused because the payout address is blocked.",
+        "usdc_payee_not_verified": "! USDC is on for a route, but the wallet is not connected.",
+        "balance_zero": "! Prepaid balance is zero and this month's free unlocks are used.",
+        "balance_low": "! Prepaid balance is low.",
+        "free_quota_low": "! Free quota is running low.",
+        "terms_not_recorded": "! The terms acceptance could not be recorded.",
+    }
+    if code in known:
+        return known[code]
+    words = code.replace("_", " ")
+    return f"! {words[:1].upper()}{words[1:]}."
+
+
+def _status_line(body: dict[str, Any]) -> str:
+    if body.get("exit_code") != 0:
+        return f"! Status: needs attention ({body.get('status')})."
+    mode = body.get("mode")
+    proxy = body.get("proxy") if isinstance(body.get("proxy"), dict) else None
+    if mode not in {"protect", "sdk", "gate"} and proxy is not None and proxy.get("running") is False:
+        config = body.get("_config") or "satsgate-proxy.yaml"
+        return f"! Status: not charging. The proxy is not running. Start it: {invocation.proxy()} --config {config}"
+    if mode in {"protect", "sdk"}:
+        return "! Status: app not checked"
+    sites = body.get("sites") if isinstance(body.get("sites"), dict) else None
+    gate = body.get("gate") if isinstance(body.get("gate"), dict) else None
+    if mode == "gate" and (not gate or not gate.get("live") or (sites and sites.get("live") == 0 and sites.get("count"))):
+        return "! Status: site not live yet"
+    return "Status: OK."

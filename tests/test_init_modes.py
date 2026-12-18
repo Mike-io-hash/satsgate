@@ -80,7 +80,7 @@ def _closing(out: str, lines: list[str]) -> None:
 
 
 def test_fresh_human_hears_the_mode_question_and_enter_stays_on_the_proxy(core: Core, work: Path) -> None:
-    stdin = Scripted(["\n", "\n", "merchant@pay.example\n", "n\n", "\n", "n\n"], tty=True)
+    stdin = Scripted(["\n", "\n", "merchant@pay.example\n", "y\n", "n\n", "\n", "n\n"], tty=True)
     code, _body, out, err = invoke(
         work,
         core.transport,
@@ -94,8 +94,8 @@ def test_fresh_human_hears_the_mode_question_and_enter_stays_on_the_proxy(core: 
     assert stdin.lines == []
     assert out.index("Satsgate puts a paywall") < out.index(MODE_QUESTION)
     assert MODE_QUESTION in out
-    assert "Account: a free Satsgate account" in out
-    assert out.index(MODE_QUESTION) < out.index("Account: a free Satsgate account")
+    assert "Account: a new free Satsgate account was created" in out
+    assert out.index(MODE_QUESTION) < out.index("Account: a new free Satsgate account was created")
     assert err.index(MODE_PROMPT) < err.index("What are you charging for? [api/mcp] (Enter for api): ")
     assert (work / "satsgate-proxy.yaml").is_file()
     assert not (work / "satsgate-prices.json").exists()
@@ -109,7 +109,7 @@ def test_human_picks_protect_or_sdk_and_an_invalid_answer_is_asked_again(core: C
     sdk_dir = work / "sdk"
     protect_dir.mkdir()
     sdk_dir.mkdir()
-    protect_in = Scripted(["nope\n", "2\n", "\n", "merchant@pay.example\n", "n\n", "\n", "n\n"], tty=True)
+    protect_in = Scripted(["nope\n", "2\n", "\n", "merchant@pay.example\n", "y\n", "n\n", "\n", "n\n"], tty=True)
     code, _body, out, err = invoke(
         protect_dir,
         core.transport,
@@ -127,7 +127,7 @@ def test_human_picks_protect_or_sdk_and_an_invalid_answer_is_asked_again(core: C
     summary = modes.prices_summary(loaded, "satsgate-prices.json", "off")
     _closing(out, modes.closing_lines("protect", "api", summary))
     assert not (protect_dir / "satsgate-proxy.yaml").exists()
-    sdk_in = Scripted(["3\n", "\n", "shop@pay.example\n", "n\n", "\n", "n\n"], tty=True)
+    sdk_in = Scripted(["3\n", "\n", "shop@pay.example\n", "y\n", "n\n", "\n", "n\n"], tty=True)
     code, _body, out, err = invoke(
         sdk_dir,
         core.transport,

@@ -39,9 +39,18 @@ def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
 
 def _run(monkeypatch: pytest.MonkeyPatch, argv: list[str] | None = None) -> dict:
-    """Call main() with uvicorn and the self-check stubbed; return what uvicorn.run got."""
+    """Call main() with uvicorn and the self-check stubbed; return the listen address."""
     seen: dict = {}
-    monkeypatch.setattr(entry.uvicorn, "run", lambda app, **kw: seen.update(kw))
+
+    class _Server:
+        def __init__(self, config):
+            seen["host"] = config.host
+            seen["port"] = config.port
+
+        def run(self, sockets=None):
+            seen["sockets"] = sockets
+
+    monkeypatch.setattr(entry.uvicorn, "Server", _Server)
     monkeypatch.setattr(entry, "self_check", lambda _settings: "self-check skipped")
     entry.main(argv or [])
     return seen
@@ -108,7 +117,15 @@ def test_platform_mode_with_an_invalid_port_stops_with_code_2(monkeypatch, capsy
     monkeypatch.setenv("SATSGATE_PROXY_YAML", YAML)
     monkeypatch.setenv("PORT", port)
     started: list[object] = []
-    monkeypatch.setattr(entry.uvicorn, "run", lambda *a, **k: started.append(1))
+
+    class _Server:
+        def __init__(self, config):
+            started.append(config)
+
+        def run(self, sockets=None):
+            return None
+
+    monkeypatch.setattr(entry.uvicorn, "Server", _Server)
     if port.strip():
         with pytest.raises(SystemExit) as stop:
             entry.main([])
@@ -171,14 +188,14 @@ def test_json_is_accepted_in_the_variable(monkeypatch):
 def test_startup_log_lines(monkeypatch, tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger="satsgate_proxy"):
         _run(monkeypatch, ["--config", _file(tmp_path)])
-    assert re.search(r"satsgate-proxy 0\.21\.2 listen 127\.0\.0\.1:8080 core http://core\.test key fp ", caplog.text)
+    assert re.search(r"satsgate-proxy 0\.21\.3 listen 127\.0\.0\.1:8080 core http://core\.test key fp ", caplog.text)
     assert "config from file" in caplog.text and "config from SATSGATE_PROXY_YAML" not in caplog.text
     caplog.clear()
     monkeypatch.setenv("SATSGATE_PROXY_YAML", YAML)
     monkeypatch.setenv("PORT", "10000")
     with caplog.at_level(logging.INFO, logger="satsgate_proxy"):
         _run(monkeypatch)
-    assert "satsgate-proxy 0.21.2 listen 0.0.0.0:10000 core http://core.test" in caplog.text
+    assert "satsgate-proxy 0.21.3 listen 0.0.0.0:10000 core http://core.test" in caplog.text
     assert "config from SATSGATE_PROXY_YAML" in caplog.text
     assert KEY not in caplog.text and SECRET not in caplog.text
 
@@ -307,7 +324,7 @@ def test_a_real_process_answers_healthz_on_port(tmp_path):
                 break
             except httpx.HTTPError:
                 time.sleep(0.1)
-        assert body == {"ok": True, "component": "satsgate-proxy", "version": "0.21.2"}, proc.poll()
+        assert body == {"ok": True, "component": "satsgate-proxy", "version": "0.21.3"}, proc.poll()
         assert railway is not None and railway.status_code == 200
     finally:
         proc.terminate()

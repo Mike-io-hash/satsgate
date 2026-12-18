@@ -259,7 +259,7 @@ def test_t_c_5_8_human_answers_reach_the_same_end_state(tmp_path: Path) -> None:
     human = tmp_path / "human"
     agent.mkdir()
     human.mkdir()
-    stdin = Scripted(["\n", "\n", "merchant@pay.example\n", "n\n", "\n", "n\n"], tty=True)
+    stdin = Scripted(["\n", "\n", "merchant@pay.example\n", "y\n", "n\n", "\n", "n\n"], tty=True)
     try:
         agent_code, agent_body, _out, _err = invoke(agent, agent_transport, lightning_address=ADDRESS)
         human_code, _human_body, human_out, _human_err = invoke(

@@ -63,7 +63,7 @@ MERCHANT_ERRORS = frozenset(
     }
 )
 
-CHANGE_ADDRESS = "satsgate init --lightning-address NEW --replace-lightning-address"
+CHANGE_ADDRESS = "satsgate init --lightning-address YOUR_NEW_LIGHTNING_ADDRESS --replace-lightning-address"
 
 
 def seller_fix(error: str | None, *, key_env: str = "SATSGATE_API_KEY", key_from_dotenv: bool = False) -> str:

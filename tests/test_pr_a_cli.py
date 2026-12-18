@@ -346,7 +346,8 @@ def test_fly_backs_up_an_owned_local_yaml(core: Core, tmp_path: Path) -> None:
     assert body["files"]["satsgate-proxy.yaml.bak"] == "created"
     assert body["config_backup"] == "satsgate-proxy.yaml.bak"
     assert any(item.startswith("local_config_replaced: ") for item in body["warnings"])
-    assert list(body)[-1] == "config_backup"
+    assert body["config_backup"] == "satsgate-proxy.yaml.bak"
+    assert list(body)[-1] == "menu_command"
     _owned_yaml(work, LOCAL)
     code, again, out, err = invoke(
         work,
@@ -432,7 +433,7 @@ def test_fly_never_writes_fly_toml_for_a_private_address(core: Core, tmp_path: P
         origin_url=None,
         json_mode=False,
         stdout_tty=True,
-        stdin=Scripted([LOCAL + "\n"], tty=True),
+        stdin=Scripted([LOCAL + "\n", LOCAL + "\n", LOCAL + "\n"], tty=True),
         accept_terms=True,
         lightning_address=ADDRESS,
         framework="none",
@@ -667,7 +668,17 @@ def test_price_default_pins_inherited_rows_and_dry_run_writes_nothing(tmp_path: 
 def test_finish_appends_missing_keys_and_keeps_order() -> None:
     body = {"schema_version": 1, "ok": True, "name": "kept"}
     finish(body, status="shown")
-    assert list(body) == ["schema_version", "ok", "name", "status", "error", "next_steps", "action_required", "warnings"]
+    assert list(body) == [
+        "schema_version",
+        "ok",
+        "name",
+        "status",
+        "error",
+        "next_steps",
+        "action_required",
+        "warnings",
+        "menu_command",
+    ]
     assert body["name"] == "kept" and body["error"] is None
 
 

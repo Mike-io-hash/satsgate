@@ -44,7 +44,7 @@ def guide_step(command: str = "init", *, replace: bool = False) -> str:
     """One `next_steps` line for agent mode. `replace` when the account already has an address."""
     data = providers()
     if replace:
-        how = f"then run satsgate {command} --lightning-address NEW --replace-lightning-address"
+        how = f"then run satsgate {command} --lightning-address YOUR_NEW_LIGHTNING_ADDRESS --replace-lightning-address"
     else:
         how = "then pass it with --lightning-address"
     return (

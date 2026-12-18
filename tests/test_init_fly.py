@@ -180,7 +180,7 @@ def test_json_target_block_and_commands(core: Core, folder: Path, monkeypatch: p
 def test_person_output_has_the_new_lines_and_drops_the_local_start(core: Core, folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _pin_name(monkeypatch)
     human = Scripted(
-        ["\n", f"{UPSTREAM}\n", "merchant@pay.example\n", "\n", "/weather 15\n", "\n", "\n"],
+        ["\n", f"{UPSTREAM}\n", "merchant@pay.example\n", "y\n", "\n", "/weather 15\n", "\n", "\n"],
         tty=True,
     )
     code, _body, out, err = _fly(
@@ -195,7 +195,7 @@ def test_person_output_has_the_new_lines_and_drops_the_local_start(core: Core, f
     assert code == 0, out
     assert human.lines == []
     assert "Mode: a proxy in front of your API, running on Fly.io." in out
-    assert fly_deploy.UPSTREAM_STEP in out
+    assert "Fly runs the proxy on the internet, so it needs your API's public https address (not 127.0.0.1)." in out
     assert "Your API URL:" in err
     assert "What are you charging for? [api/mcp] (Enter for api):" in err
     assert f"Fly.io: wrote fly.toml (app {APP}, image ghcr.io/mike-io-hash/satsgate-proxy:{proxy_version})." in out
@@ -294,6 +294,10 @@ def test_the_five_errors_in_json_and_for_a_person(core: Core, folder: Path) -> N
         person_values = dict(values)
         person_values.update(json_mode=False, stdin=Scripted(["\n", "\n"], tty=True))
         code, _body, out, err = _fly(person, core, **person_values)
+        if code_name == "upstream_required_for_target":
+            assert code == 0, out
+            assert "Stopped. Your local setup is unchanged." in out
+            continue
         assert code == 2, out
         assert body["error"]["message"] in out
         # A person gets the same command without --json and without the example Lightning Address.

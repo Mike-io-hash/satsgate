@@ -65,7 +65,13 @@ class Fetch:
         self.latest = latest or _LATEST
         self.error = error
         self.headers = headers or {"ETag": '"abc"'}
-        self.requires_dist = requires_dist
+        # The fictional satsgate 0.16.0 on PyPI accepts proxy 0.21.x. Without this, the
+        # installed 0.17.0 pin (>=0.21.3) would hide that upgrade.
+        self.requires_dist = (
+            ["satsgate-sdk>=0.11.2,<0.12", "satsgate-proxy>=0.21.1,<0.22"]
+            if requires_dist is None
+            else requires_dist
+        )
         self.urls: list[str] = []
 
     def __call__(self, request, timeout):
@@ -677,7 +683,7 @@ def test_check_json_shape_and_key_order(isolated, style) -> None:
     assert code == 0
     assert list(body) == [
         "schema_version", "ok", "status", "exit_code", "invocation", "install", "packages", "files",
-        "update_command", "error", "next_steps", "action_required", "warnings",
+        "update_command", "error", "next_steps", "action_required", "warnings", "menu_command",
     ]
     assert body["status"] == "update_available" and body["ok"] is True
     assert body["invocation"] == "python -m satsgate"

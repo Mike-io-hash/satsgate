@@ -85,7 +85,8 @@
   "next_steps": [
     "Start the proxy: uvx satsgate-proxy --config satsgate-proxy.yaml",
     "The proxy listens on 127.0.0.1:8080. Buyers reach it through your public URL: https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md",
-    "Get a Lightning Address that advertises LUD-21 verify, then run satsgate init --lightning-address NEW --replace-lightning-address. Providers that advertised it on 2026-11-27: Alby, Blink, Blitz, Coinos, npub.cash, Speed, Stacker News. The live check is what counts.",
+    "The proxy is the charging process in front of your API. Run it wherever your API runs: on your server in production, or in its own terminal window while you test on your computer. Restart it after any change.",
+    "Get a Lightning Address that advertises LUD-21 verify, then run satsgate init --lightning-address YOUR_NEW_LIGHTNING_ADDRESS --replace-lightning-address. Providers that advertised it on 2026-11-27: Alby, Blink, Blitz, Coinos, npub.cash, Speed, Stacker News. The live check is what counts.",
     "Protect the origin: requests that skip the proxy are not charged. Run satsgate init --framework fastapi (or express, nginx) to copy a check that refuses them, and give your server SATSGATE_ORIGIN_SECRET from .env.",
     "Behind Caddy: the packaged Caddy snippet forwards requests but does not check the proxy signature. Pair it with one of the checks above.",
     "A FastAPI or Starlette app can skip the proxy: put @paid(sats=10) under the route decorator of each priced route and add app = protect(app). Both come from satsgate. protect reads SATSGATE_API_KEY from the environment or from ./.env: start the app from this folder, for example python -m uvicorn app:app.",
@@ -95,5 +96,6 @@
   "warnings": [
     "lud21_not_supported"
   ],
-  "error": null
+  "error": null,
+  "menu_command": "uvx satsgate help --json"
 }

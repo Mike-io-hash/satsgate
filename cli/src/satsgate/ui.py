@@ -29,8 +29,9 @@ _VALUE_FLAGS = rf"(?:--(?:{_VALUE_FLAG_NAMES})(?:=| ){_VAL})"
 _COMMAND = re.compile(
     r"(?<![\w./@-])(?:"
     r"(?:(?:uvx |python3? -m )?satsgate(?:-proxy|_proxy)?|uvx satsgate-proxy|python3? -m satsgate_proxy)"
-    r" (?:init|try|topup|status|price|referral|help|update|--version|<command>|--config(?:=| )" + _VAL + r")"
+    r" (?:init|try|topup|status|price|referral|help|update|email|site|menu|--version|<command>|--config(?:=| )" + _VAL + r")"
     r"(?: (?:--[\w-]+=[^\s,;)]*[^\s.,;)]|" + _VALUE_FLAGS + r"|--[\w-]+))*"
+    r"|(?<=Go to Main Menu: )(?:uvx satsgate|python3? -m satsgate|satsgate)(?![\w./-])"
     r"|(?:python3? -m )?pip install (?:-U )?satsgate(?:-sdk)?(?![\w-])"
     r"|uvx satsgate@latest --version"
     r"|uvx satsgate-proxy@latest --help"
@@ -45,7 +46,7 @@ _LABEL = re.compile(r"^([A-Z][A-Za-z ]{1,24}:)(?= )")
 _MARKER = re.compile(r"^(\s*)((?:\d+\)|[-*\u2022]) )")
 _HINT = re.compile(r"(\[(?:y/N|Y/n|y/n|\d+|Enter|Press Enter[^\]]*)\])")
 # A line that starts with one of these is a result: it gets a check mark (or an amber !) in front.
-GOOD_PREFIXES = ("Checked:", "Account:", "Found ", "Check OK:", "Terms accepted", "Ready.")
+GOOD_PREFIXES = ("Checked:", "Account:", "Found ", "Check OK:", "Terms accepted", "Ready.", "Wallet connected.")
 WARN_PREFIXES = ("Action needed:", "Not sold:", "Still sold,", "Not live yet")
 
 _SGR = {"bold": "1", "dim": "2", "cyan": "1;36", "green": "1;32", "yellow": "1;33", "red": "1;31"}
@@ -196,6 +197,24 @@ class Ui:
         label = f" {self.stages}  {title} "
         rule = self.paint("dim", self.h * max(self.width - len(label) - 1, 3))
         return ["", f"\x1b[{_PILL[tone]}m{label}\x1b[0m {rule}"]
+
+    def mini_card(self, text: str, *, tone: str = "cyan") -> list[str]:
+        """A compact rounded box sized to one line. Plain output is that line, with no color and no box."""
+        if not self.color:
+            return [text]
+        width = min(max(len(strip_ansi(text)) + 4, 24), self.width)
+        inner = width - 4
+
+        def paint(piece: str) -> str:
+            return self.paint(tone, piece)
+
+        body = self.inline(text)
+        pad = max(inner - len(strip_ansi(body)), 0)
+        return [
+            paint(self.tl + self.h * (width - 2) + self.tr),
+            paint(self.v) + " " + body + (" " * pad) + " " + paint(self.v),
+            paint(self.bl + self.h * (width - 2) + self.br),
+        ]
 
     def card(self, title: str, lines: Sequence[str], *, tone: str = "dim", icon: str = "") -> list[str]:
         """A rounded box with the title in the top border. Long lines wrap inside it; a command is never split."""
