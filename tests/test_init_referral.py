@@ -154,7 +154,7 @@ def test_malformed_code_is_not_sent_and_uses_b2(tmp_path: Path, raw: str) -> Non
         human, _payload, out, err = _human(_work(tmp_path, "person"), core, ref=raw)
         assert human == 0, out + err
         assert B2 in out
-        assert raw not in out
+        assert re.search(rf"(?<![A-Za-z0-9-]){re.escape(raw)}(?![A-Za-z0-9-])", out) is None
         assert out.index(B2) < out.index("Account ")
     finally:
         core.close()
@@ -483,7 +483,7 @@ def test_docker_and_fly_write_the_installed_proxy_image(tmp_path: Path) -> None:
         status, _body, out, err = invoke(work, core.transport, docker=True, path="/paid/**", accept_terms=True)
         assert status == 0, out + err
         compose = (work / "docker-compose.satsgate.yml").read_text(encoding="utf-8")
-        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.2" in compose
+        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.3" in compose
         fly = _work(tmp_path, "fly")
         status, body, out, err = invoke(
             fly,
@@ -495,8 +495,8 @@ def test_docker_and_fly_write_the_installed_proxy_image(tmp_path: Path) -> None:
             path="/paid/**", accept_terms=True,
         )
         assert status == 0, out + err
-        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.2" in (fly / "fly.toml").read_text(encoding="utf-8")
-        assert body["target"]["image"].endswith(":0.21.2")
+        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.3" in (fly / "fly.toml").read_text(encoding="utf-8")
+        assert body["target"]["image"].endswith(":0.21.3")
     finally:
         core.close()
 

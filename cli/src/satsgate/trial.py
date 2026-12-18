@@ -28,6 +28,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from satsgate import invocation
+from satsgate.closing import emit_menu
 from satsgate.envelope import finish
 from satsgate.ui import Ui
 from satsgate import files, guide, modes
@@ -221,6 +222,8 @@ def _emit(console: _Console, run: _Run, state: _TryState, *, interrupt_command: 
             console.show_error(run.error["message"])
         for step in run.next_steps:
             console.say(step)
+        if run.exit_code == 0:
+            emit_menu(console)
         return
     console.stdout.write(json.dumps(_payload(run, state)) + "\n")
 
@@ -432,9 +435,20 @@ async def _wait_paid(
     attempts = 0
     while attempts < 3:
         attempts += 1
-        answer = console.ask("After paying, paste the payment preimage from your wallet (Enter to stop): ").strip()
+        answer = console.ask(
+            "Paste the payment preimage (64 hex characters). You find it in your wallet's payment details, "
+            'often called "preimage" or "proof of payment". '
+        ).strip()
         if not answer:
-            break
+            run.exit_code = 0
+            run.status = "unconfirmable"
+            run.error = None
+            if console.human:
+                console.say(
+                    "! The payment could not be confirmed automatically because your Lightning Address does not "
+                    "support payment checks (LUD-21). Check it in your wallet."
+                )
+            return
         if not _PREIMAGE.fullmatch(answer):
             console.say("A preimage is 64 hex characters.")
             continue

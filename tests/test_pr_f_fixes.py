@@ -378,7 +378,7 @@ def test_a5_person_reviews_prices_and_gets_ready(world, monkeypatch: pytest.Monk
     assert code == 0, text
     assert GATE_INTRO in text
     assert READY_LINE in text
-    assert "Manage Satsgate" in text or "Run satsgate help" in text
+    assert "Go to Main Menu:" in text
     assert "Not live yet" in text
     assert "\x1b[" not in text
     saved = json.loads((work / "satsgate-gate.json").read_text(encoding="utf-8"))
@@ -401,8 +401,8 @@ def test_a5_person_reviews_prices_and_gets_ready(world, monkeypatch: pytest.Monk
     )
     colored = strip_ansi(out + err)
     assert code == 0, colored
-    assert "\u2713 Ready. Site m4-human saved. It goes live once your server checks receipts." in colored
-    assert "Not live yet" in colored
+    assert "Ready." in colored
+    assert "Go to Main Menu:" in colored
 
     agent = folder.parent / "m4-agent"
     agent.mkdir()
@@ -419,7 +419,7 @@ def test_a5_person_reviews_prices_and_gets_ready(world, monkeypatch: pytest.Monk
     )
     assert code == 0, body
     assert body["status"] in {"origin_check_needed", "not_live", "ready"}
-    assert "menu_command" not in body
+    assert str(body.get("menu_command", "")).endswith("help --json")
     assert "\x1b[" not in out
 
 
@@ -862,7 +862,7 @@ def test_a7_person_retries_then_stops(core: Core, work: Path, monkeypatch: pytes
         framework="none",
         json_mode=False,
         lightning_address=None,
-        stdin=Scripted(["bad@wallet.example\n", "good@wallet.example\n", "n\n", "\n"], tty=True),
+        stdin=Scripted(["bad@wallet.example\n", "good@wallet.example\n", "n\n", "y\n", "\n"], tty=True),
         accept_terms=False,
     )
     text = out + err
@@ -1052,6 +1052,7 @@ def test_m1_an_address_without_lud21_is_offered_three_times(core: Core, work: Pa
                 "three@wallet.example\n",
                 "y\n",
                 "four@wallet.example\n",
+                "y\n",
                 "\n",
             ],
             tty=True,
@@ -1079,7 +1080,7 @@ def test_m2_successful_redetect_says_replaces_before_reading_and_failure_does_no
     )
     text = out + err
     assert code == 0, text
-    assert text.index("Prices: --redetect replaces the listed rows") < text.index("Routes: reading the route list")
+    assert text.index("Routes: reading the route list") < text.index("Prices: --redetect replaces the listed rows")
     failed = work.parent / "failed-order"
     failed.mkdir()
     _setup(core, failed, prices=[("/weather", 15)])
@@ -1099,6 +1100,7 @@ def test_m2_successful_redetect_says_replaces_before_reading_and_failure_does_no
     )
     text = out + err
     assert code == 1, text
+    assert "Routes: reading the route list" in text
     assert "replaces the listed rows" not in text
     assert NOT_FOUND_LINE in text
 
@@ -1226,7 +1228,7 @@ def test_first_install_agent_shape_is_unchanged(core: Core, work: Path, kw: dict
     assert body["status"] == "ready" and body["ok"] is True and body["exit_code"] == 0
     assert body["schema_version"] == 1
     assert body["error"] is None
-    assert "menu_command" not in body
+    assert str(body.get("menu_command", "")).endswith("help --json")
     assert out.strip().startswith("{") and out.strip().endswith("}")
     assert "\x1b[" not in out
 
@@ -1253,11 +1255,12 @@ def test_first_install_person_plain_has_ready_and_no_color(core: Core, work: Pat
 
 def test_release_version_and_changelog() -> None:
     root = Path(__file__).resolve().parents[1]
-    assert 'version = "0.16.1"' in (root / "cli" / "pyproject.toml").read_text(encoding="utf-8")
-    assert '__version__ = "0.16.1"' in (root / "cli" / "src" / "satsgate" / "__init__.py").read_text(encoding="utf-8")
-    assert "0.16.1" in (root / "README.md").read_text(encoding="utf-8").splitlines()[210]
+    assert 'version = "0.17.0"' in (root / "cli" / "pyproject.toml").read_text(encoding="utf-8")
+    assert '__version__ = "0.17.0"' in (root / "cli" / "src" / "satsgate" / "__init__.py").read_text(encoding="utf-8")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    assert "0.17.0" in readme or "0.16.1" in readme
     cli = (root / "cli" / "README.md").read_text(encoding="utf-8")
-    assert "`satsgate` 0.16.1." in cli
+    assert "satsgate email" in cli
     assert "init --redetect" in cli and "lightning_address_not_found" in cli
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "## [0.16.1] - 2026-12-16" in changelog

@@ -878,6 +878,7 @@ def review(
     draw()
     say(editor_help(catalog, expanded))
     while True:
+        say("Press Enter on an empty line to finish.")
         answer = ask("> ").strip()
         if not answer:
             try:

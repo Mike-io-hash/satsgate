@@ -161,7 +161,7 @@ def test_json_keeps_the_core_body_in_order(tmp_path: Path) -> None:
     assert code == 0
     assert list(body)[:2] == ["schema_version", "exit_code"]
     assert list(body)[2 : 2 + len(payload)] == list(payload)
-    assert list(body)[2 + len(payload) :] == ["status", "error", "next_steps", "action_required", "warnings"]
+    assert list(body)[2 + len(payload) :] == ["status", "error", "next_steps", "action_required", "warnings", "menu_command"]
     assert KEY not in text
 
 
@@ -230,6 +230,7 @@ def test_use_prints_core_errors_unchanged(tmp_path: Path, error: str, status: in
         "next_steps": [fix],
         "action_required": [],
         "warnings": [],
+        "menu_command": "uvx satsgate help --json",
     }
     assert KEY not in text and KEY not in raw
 
@@ -245,7 +246,8 @@ def test_use_success_prints_the_date_from_the_core(tmp_path: Path) -> None:
     assert code == 0
     assert text.strip() == (
         "Referral code ref-7KQ2M9 added. Your first paid top-up before 2027-06-08 "
-        "adds extra prepaid credit equal to that top-up, up to 10,000 sats."
+        "adds extra prepaid credit equal to that top-up, up to 10,000 sats.\n"
+        "Go to Main Menu: uvx satsgate"
     )
     assert body is None
 

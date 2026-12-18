@@ -160,7 +160,7 @@ def test_i5_proxy_and_mcp_publish_an_install_section() -> None:
     assert "## Install" in proxy
     assert "pip install -U satsgate-proxy" in proxy
     assert "uvx satsgate-proxy --config" in proxy
-    assert "docker pull ghcr.io/mike-io-hash/satsgate-proxy:0.21.2" in proxy
+    assert "docker pull ghcr.io/mike-io-hash/satsgate-proxy:0.21.3" in proxy
     assert "## Install" in mcp
     assert "pip install -U satsgate-mcp" in mcp
     assert "satsgate-mcp" in mcp

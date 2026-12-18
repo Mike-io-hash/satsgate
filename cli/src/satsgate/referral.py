@@ -17,6 +17,7 @@ import httpx
 from satsgate_sdk import SatsgateError
 
 from satsgate import invocation
+from satsgate.closing import emit_menu
 from satsgate.envelope import finish
 from satsgate.ui import Ui
 from satsgate import modes
@@ -370,6 +371,7 @@ def _emit(console: _Console, *, human_lines_out: list[str], payload: dict, exit_
         else:
             for line in human_lines_out:
                 console.say(line)
+            emit_menu(console)
     else:
         console.stdout.write(json.dumps(payload) + "\n")
     return exit_code

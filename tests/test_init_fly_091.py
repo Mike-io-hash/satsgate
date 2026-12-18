@@ -239,7 +239,7 @@ def test_localhost_fix_then_template_sed_listens_on_all(
 def test_person_first_time_and_with_fly_toml(core: Core, tmp_path: Path) -> None:
     work = tmp_path / "my-api"
     work.mkdir()
-    human = Scripted(["\n", "merchant@pay.example\n", "\n", "\n", "\n", "\n", "\n", "\n"], tty=True)
+    human = Scripted(["\n", "merchant@pay.example\n", "y\n", "\n", "\n", "\n", "\n", "\n", "\n"], tty=True)
     code, _body, out, err = _code(work, core, "protect", json_mode=False, stdin=human, lightning_address=None)
     assert code == 0, out
     assert "Lightning Address (Enter if you don't have one):" in err  # prompts go to stderr

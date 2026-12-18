@@ -70,6 +70,8 @@ class Typist:
         if tail.startswith("Accept the Satsgate terms"):
             self.asked.append(len("".join(self.tape)))
             answer = self.terms.pop(0)
+        elif "Is this exactly your address?" in tail:
+            answer = "y"
         elif "Lightning Address" in tail:
             answer = self.address
         elif "USDC" in tail:

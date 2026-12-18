@@ -320,7 +320,15 @@ def test_price_changes_apply_on_the_gate_with_no_restart(world):
     assert code == 0 and body["status"] == "updated" and body["mode"] == "gate"
     assert body["changes"] == [{"target": "/weather", "before": 10, "after": 25}]
     assert body["restart_required"] is False
-    assert body["next_steps"] == ["Live on the hosted gate now. Nothing to restart."]
+    assert body["next_steps"][0] in {
+        "Live on the hosted gate now. Nothing to restart.",
+        "Saved on the site. It goes live once the origin check passes.",
+    }
+    assert body["next_steps"][0] == (
+        "Live on the hosted gate now. Nothing to restart."
+        if body["gate"]["live"]
+        else "Saved on the site. It goes live once the origin check passes."
+    )
     sold = {r["path"]: r["price_sats"] for r in _sites(core, work)[0]["routes"]}
     assert sold["/weather"] == 25
     assert json.loads((work / gate_flow.GATE_FILE).read_text())["routes"]["/weather"] == 25

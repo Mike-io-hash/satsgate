@@ -179,6 +179,8 @@ def test_person_who_picks_gate_for_an_mcp_server_can_switch_to_protect(tmp_path)
                     raise AssertionError("should not ask about the proxy after protect was accepted")
                 elif tail.startswith("Accept the Satsgate terms"):
                     answer = "y"
+                elif "Is this exactly your address?" in tail:
+                    answer = "y"
                 elif "Lightning Address" in tail:
                     answer = "merchant@pay.example"
                 elif "USDC" in tail or tail.startswith(">") or "Framework" in tail or "Keep these prices" in tail:

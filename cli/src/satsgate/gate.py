@@ -799,7 +799,18 @@ def _finish(
     if site is None:
         if origin is None and console.human:
             console.step("Public URL: the https address where buyers reach your API. The hosted gate sends paid buyers there.")
-            origin = check_origin(console.ask("Public URL (https://...): "))
+            last_error: GateError | None = None
+            for _attempt in range(3):
+                try:
+                    origin = check_origin(console.ask("Public URL (https://...): "))
+                    last_error = None
+                    break
+                except GateError as exc:
+                    last_error = exc
+                    console.say(exc.message)
+                    origin = None
+            if origin is None and last_error is not None:
+                raise last_error
         if origin is None:
             raise GateError(
                 "missing_public_url",

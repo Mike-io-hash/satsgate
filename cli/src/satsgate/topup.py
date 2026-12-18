@@ -19,6 +19,7 @@ import httpx
 from satsgate_proxy.config import key_fingerprint
 
 from satsgate import invocation
+from satsgate.closing import emit_menu
 from satsgate.ui import Ui
 from satsgate import files, modes
 from satsgate.init import (
@@ -77,6 +78,7 @@ _JSON_KEYS = (
     "action_required",
     "warnings",
     "error",
+    "menu_command",
 )
 
 
@@ -173,6 +175,7 @@ def _payload(result: _Outcome) -> dict[str, Any]:
         "action_required": list(result.action_required),
         "warnings": list(result.warnings),
         "error": error,
+        "menu_command": f"{invocation.cli()} help --json",
     }
     return {key: body[key] for key in _JSON_KEYS}
 
@@ -1662,4 +1665,6 @@ def run_topup(
         stdout.write(json.dumps(_payload(result)) + "\n")
     elif result.error_code and not result.spoken:
         console.show_error(result.error_message or "", result.error_fix)
+    elif result.exit_code == 0:
+        emit_menu(console)
     return int(result.exit_code)

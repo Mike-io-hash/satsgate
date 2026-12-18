@@ -319,7 +319,7 @@ def test_case_a_has_no_preflight(core: Core, tmp_path: Path) -> None:
 
 def test_person_sees_the_preflight_before_the_commands(core: Core, tmp_path: Path) -> None:
     work = _folder(tmp_path / "f", {REQ: "fastapi\n", "main.py": FASTAPI_MAIN})
-    stdin = Scripted(["\n", "merchant@pay.example\n", "\n", "\n", "\n", "\n", "\n", "\n"], tty=True)
+    stdin = Scripted(["\n", "merchant@pay.example\n", "y\n", "\n", "\n", "\n", "\n", "\n", "\n"], tty=True)
     code, _body, out, err = _code(work, core, "protect", json_mode=False, stdin=stdin, lightning_address=None)
     assert code == 0, out
     assert "Lightning Address (Enter if you don't have one):" in err

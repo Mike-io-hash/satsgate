@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from satsgate import invocation
+
 
 def finish(
     body: dict[str, Any],
@@ -28,4 +30,6 @@ def finish(
         body["action_required"] = [] if action_required is None else list(action_required)
     if "warnings" not in body:
         body["warnings"] = [] if warnings is None else list(warnings)
+    if "menu_command" not in body:
+        body["menu_command"] = f"{invocation.cli()} help --json"
     return body

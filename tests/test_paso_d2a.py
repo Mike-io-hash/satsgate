@@ -355,6 +355,6 @@ def test_d2a_fixes_only_name_commands_of_the_published_cli() -> None:
     commands = set(sdk_client.FIXES.values()) | set(core_client._FIXES.values())
     for command in commands:
         if command.startswith("satsgate "):
-            assert command in allowed or command.startswith("satsgate init --lightning-address NEW"), command
+            assert command in allowed or command.startswith("satsgate init --lightning-address YOUR_NEW_LIGHTNING_ADDRESS"), command
     source = (ROOT / "proxy" / "src" / "satsgate_proxy" / "protect.py").read_text(encoding="utf-8")
     assert "--mode" not in source and "--prices-out" not in source

@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from satsgate import catalog as price_table
+from satsgate import invocation
+from satsgate.closing import emit_menu
 from satsgate import gate as gate_flow
 
 
@@ -137,7 +139,10 @@ def run(options: Any, root: Path, console: Any, *, human: bool, stdout: TextIO, 
         changed = any(c["before"] != c["after"] for c in body["changes"])
         body["status"] = "shown" if not wanted else ("unchanged" if not changed else ("dry_run" if options.dry_run else "updated"))
         if body["status"] == "updated":
-            body["next_steps"] = ["Live on the hosted gate now. Nothing to restart."]
+            if live:
+                body["next_steps"] = ["Live on the hosted gate now. Nothing to restart."]
+            else:
+                body["next_steps"] = ["Saved on the site. It goes live once the origin check passes."]
             if changed_set:
                 body["next_steps"].append(
                     f"{gate_flow.GATE_FILE} lists the new set of paths. If your server runs from another copy of this folder, "
@@ -145,6 +150,8 @@ def run(options: Any, root: Path, console: Any, *, human: bool, stdout: TextIO, 
                 )
         body["catalog"] = _catalog(routes)
         body.update(ok=True, exit_code=0)
+        if human and not wanted and not options.dry_run and getattr(console.stdin, "isatty", lambda: False)():
+            return _edit_gate_prices(console, api, slug, routes, doc, root)
     except gate_flow.GateError as stop:
         body.update(status=stop.status, exit_code=stop.exit_code)
         body["error"] = {"code": stop.code, "message": stop.message}
@@ -157,6 +164,7 @@ def run(options: Any, root: Path, console: Any, *, human: bool, stdout: TextIO, 
     finally:
         if api is not None:
             api.close()
+    body["menu_command"] = f"{invocation.cli()} help --json"
     if not human:
         stdout.write(json.dumps(body) + "\n")
         return int(body["exit_code"])
@@ -178,4 +186,59 @@ def run(options: Any, root: Path, console: Any, *, human: bool, stdout: TextIO, 
     console.say("  Paths not listed are not sold.")
     for step in body["next_steps"]:
         console.say(step)
+    emit_menu(console)
     return int(body["exit_code"])
+
+
+def _edit_gate_prices(console: Any, api: Any, slug: str, routes: dict[str, int], doc: dict, root: Path) -> int:
+    """Bare `satsgate price` on a terminal in a hosted-gate folder."""
+    table = price_table.new_catalog("api")
+    for path, sats in sorted(routes.items()):
+        price_table.apply_change(table, path, sats, source="edited")
+    before = dict(routes)
+
+    def ask(prompt: str) -> str:
+        line = console.ask(prompt)
+        if line == "":
+            raise EOFError
+        return line
+
+    try:
+        price_table.review(table, ask, console.say, can_toggle_usdc=False)
+    except (KeyboardInterrupt, EOFError):
+        console.say("Stopped. Nothing was changed.")
+        emit_menu(console)
+        return 130
+    after: dict[str, int] = {}
+    for row in table.rows:
+        if row.target == price_table.CATCH_ALL or row.source == "free_default":
+            continue
+        value = price_table.effective(table, row)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            after[row.target] = value
+    if after == before:
+        console.say("No changes. Nothing was changed on the hosted gate.")
+        emit_menu(console)
+        return 0
+    site = next((item for item in api.mine() if item.get("slug") == slug), None) or {}
+    current = {str(item["path"]): item for item in site.get("routes") or [] if isinstance(item, dict)}
+    for path, sats in after.items():
+        have = current.get(path)
+        if have is None:
+            api.add_route(slug, path, sats)
+        elif int(have.get("price_sats") or 0) != sats:
+            api.set_price(slug, int(have["id"]), sats)
+    for path, have in current.items():
+        if path not in after and have.get("id") is not None:
+            api.remove_route(slug, int(have["id"]))
+    fresh = next((item for item in api.mine() if item.get("slug") == slug), site)
+    saved = {str(item["path"]): int(item["price_sats"]) for item in fresh.get("routes") or [] if item.get("price_sats")}
+    document = {**doc, "routes": dict(sorted(saved.items()))}
+    gate_flow.write_gate_file(root, document)
+    live, _reasons = gate_flow.activation_lines(fresh)
+    console.say(f"Prices on the hosted gate, site {slug} ({'live' if live else 'not live yet'}):")
+    for path, sats in sorted(saved.items()):
+        console.say(f"  {path}  {sats} sats")
+    console.say("Live on the hosted gate now. Nothing to restart." if live else "Saved on the site. It goes live once the origin check passes.")
+    emit_menu(console)
+    return 0

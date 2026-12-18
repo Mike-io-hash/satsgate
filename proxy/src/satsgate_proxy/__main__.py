@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
+import errno
 import logging
 import os
+import socket
 import sys
 import threading
 
@@ -82,6 +85,61 @@ def log_self_check(log: logging.Logger, line: str) -> None:
     (log.warning if line.startswith("self-check failed") else log.info)(line)
 
 
+def _parse_listen(value: str) -> tuple[str, int]:
+    text = value.strip()
+    if text.startswith("["):
+        end = text.find("]")
+        if end < 2 or not text[end + 1 :].startswith(":"):
+            raise ValueError(value)
+        host, port_text = text[1:end], text[end + 2 :]
+    else:
+        if text.count(":") != 1:
+            raise ValueError(value)
+        host, port_text = text.split(":", 1)
+    if not host or not port_text:
+        raise ValueError(value)
+    port = int(port_text)
+    if port < 1 or port > 65535:
+        raise ValueError(value)
+    return host, port
+
+
+def _listen_error() -> None:
+    print("satsgate-proxy: --listen must be HOST:PORT (for example 127.0.0.1:8081).", file=sys.stderr)
+
+
+def _bind_listen_socket(host: str, port: int) -> socket.socket | None:
+    """Bind the listen socket before uvicorn, so a busy port is an English message and exit 3."""
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        if sys.platform != "win32":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        else:
+            exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if exclusive is not None:
+                sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        sock.bind((host, port))
+    except OSError as exc:
+        sock.close()
+        if exc.errno in {errno.EADDRINUSE, 10048}:
+            alt_port = port + 1 if port < 65535 else 8081
+            shown = f"[{host}]:{alt_port}" if ":" in host else f"{host}:{alt_port}"
+            print(
+                f"\u2717 Port {port} is already in use, probably by a satsgate proxy that is already running. "
+                "Stop that proxy first (on your computer: Ctrl-C in the window where it runs; on a server: "
+                "the service that started it, for example docker compose down), then start it again. "
+                f"Or use another port: --listen {shown}.",
+                file=sys.stderr,
+            )
+            raise SystemExit(3) from exc
+        if exc.errno in {errno.EADDRNOTAVAIL, 99}:
+            return None
+        raise
+    sock.set_inheritable(True)
+    return sock
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="satsgate-proxy")
     parser.add_argument(
@@ -93,8 +151,23 @@ def main(argv: list[str] | None = None) -> None:
             "are read from ./.env (the environment wins)."
         ),
     )
+    parser.add_argument(
+        "--listen",
+        default=None,
+        help="Listen address as HOST:PORT, for example 127.0.0.1:8081. Overrides server.host and server.port.",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+    if args.listen:
+        try:
+            listen_host, listen_port = _parse_listen(args.listen)
+        except ValueError:
+            _listen_error()
+            raise SystemExit(2) from None
+    else:
+        listen_host = listen_port = None
     platform_yaml = os.environ.get(PLATFORM_YAML_ENV, "")
     platform_mode = bool(platform_yaml.strip())
     try:
@@ -111,6 +184,8 @@ def main(argv: list[str] | None = None) -> None:
     except ConfigError as exc:
         print(f"satsgate-proxy: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
+    if listen_host is not None and listen_port is not None:
+        settings = dataclasses.replace(settings, host=listen_host, port=listen_port)
     log = logging.getLogger("satsgate_proxy")
     names = ", ".join(name for name, _value in settings.inject_headers)
     log.info(
@@ -130,8 +205,13 @@ def main(argv: list[str] | None = None) -> None:
     if platform_mode and args.config is not None:
         log.warning("%s is set, so --config %s is ignored.", PLATFORM_YAML_ENV, args.config)
     log.info("%s", CLIENT_IP_LINES[settings.client_ip_source])
+    sock = _bind_listen_socket(settings.host, settings.port)
     threading.Thread(target=lambda: log_self_check(log, self_check(settings)), daemon=True).start()
-    uvicorn.run(build_app(settings), host=settings.host, port=settings.port, log_level="info")
+    config = uvicorn.Config(build_app(settings), host=settings.host, port=settings.port, log_level="info")
+    if sock is None:
+        uvicorn.Server(config).run()
+    else:
+        uvicorn.Server(config).run(sockets=[sock])
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ from eth_account import Account
 import test_paso_e2 as e2
 from init_harness import Bound, invoke, options
 from satsgate import lud21
-from satsgate.init import _LUD21_NO, _LUD21_UNKNOWN, _LUD21_YES, run_init
+from satsgate.init import _LUD21_NO, _LUD21_UNKNOWN, run_init
 from test_paso_e2 import ORIGIN, _sites
 from test_paso_e2_terms import MODES, Stream
 from test_x402 import _verify_payee
@@ -124,6 +124,8 @@ def typed(work, core, addresses, *, upstream=None, lnurl=None, usdc="n", **kw):
                 answer = "y"
             elif tail.startswith("Lightning Address (") or tail.startswith("Lightning Address: "):
                 answer = queue.pop(0)
+            elif "Is this exactly your address?" in tail:
+                answer = "y"
             elif tail.startswith("Try another Lightning Address"):
                 answer = "y" if queue else "n"
             elif "USDC" in tail:
@@ -160,10 +162,11 @@ def test_person_sees_lud21_right_after_typing_and_switches_before_the_account(pl
     spec = {k: v for k, v in MODES[name].items() if k != "path"}
     code, out = typed(work, core, [PLAIN, GOOD], lnurl=wallet(), accept_terms=True, **spec)
     assert code == 0, out
-    assert out.index(_LUD21_NO) < out.index(TRY) < out.index("Account: a free Satsgate account")
-    before = out[: out.index("Account: a free Satsgate account")]
-    assert before.count(TRY) == 1 and before.count(_LUD21_NO) == 1
-    assert f"Checked: {_LUD21_YES}" in out
+    assert out.index("does not support automatic QR checks (LUD-21)") < out.index(TRY)
+    assert out.index(TRY) < out.index("Account: a new free Satsgate account was created")
+    before = out[: out.index("Account: a new free Satsgate account was created")]
+    assert before.count(TRY) == 1 and before.count("does not support automatic QR checks (LUD-21)") == 1
+    assert "LUD-21: your Lightning Address supports automatic QR payments." in out
     assert f"Lightning Address {GOOD}" in out
     payee = core.http.get("/v1/client", headers={"X-Api-Key": core.account_key(work)}).json()["payee_lightning_address"]
     assert payee == GOOD
@@ -173,7 +176,7 @@ def test_person_keeps_an_address_without_lud21_and_is_not_asked_twice(plain) -> 
     core, work = plain
     code, out = typed(work, core, [PLAIN], lnurl=wallet(), accept_terms=True, mode="proxy", path="/paid/**")
     assert code == 0, out
-    assert out.count(TRY) == 1 and out.count(_LUD21_NO) == 1
+    assert out.count(TRY) == 1 and out.count("does not support automatic QR checks (LUD-21)") == 1
 
 
 def test_offline_check_says_nothing_and_the_late_check_still_runs(plain) -> None:
@@ -219,8 +222,8 @@ def test_gate_person_switches_address_before_the_account(world) -> None:
     core, origin, work = world
     code, out = typed(work, core, [PLAIN, GOOD], upstream=origin, lnurl=wallet(), mode="gate", public_url=ORIGIN)
     assert code == 0, out
-    assert out.index(TRY) < out.index("Account: a free Satsgate account")
-    assert out.count(TRY) == 1 and f"Checked: {_LUD21_YES}" in out
+    assert out.index(TRY) < out.index("Account: a new free Satsgate account was created")
+    assert out.count(TRY) == 1 and "LUD-21: your Lightning Address supports automatic QR payments." in out
 
 
 def test_gate_unchecked_address_says_so(world) -> None:

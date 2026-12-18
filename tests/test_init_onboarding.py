@@ -68,10 +68,10 @@ def test_6c_1_human_rerun_uses_the_saved_account_and_keeps_the_address_with_ente
         work, core, upstream=_openapi(SPEC), stdin=stdin, json_mode=False, lightning_address=None, framework=None
     )
     assert again == 0, out + err
-    assert "Open a new account?" not in out + err
-    assert "using the account saved in .satsgate/" in out
-    assert "Lightning Address [merchant@pay.example] (Press Enter to keep it)" in err
-    assert "Keep these prices? [Y/n, or e to edit]" in err
+    assert "Payout: merchant@pay.example" in out
+    assert "Mode proxy (API)" in out
+    assert "Ready." in out
+    assert "Lightning Address [" not in err
     assert len(posts(core, "/v1/accounts")) == 1
 
 
@@ -138,7 +138,7 @@ def test_6c_5_a_failing_address_provider_names_the_cause_and_the_fix(core, work:
     assert failed == 1, body
     message = body["error"]["message"]
     assert words in message and "merchant@pay.example" in message
-    assert "satsgate init --lightning-address NEW --replace-lightning-address" in message
+    assert "satsgate init --lightning-address YOUR_NEW_LIGHTNING_ADDRESS --replace-lightning-address" in message
     assert "Run satsgate status to check the account" not in message
     assert body["catalog"] and _targets(body)["/weather"] == 10
     assert body["detection"] is not None
@@ -169,10 +169,10 @@ def test_6c_6_proxy_log_and_self_check_name_the_fix() -> None:
     assert line == (
         "self-check failed: buyers get a 502 because the Lightning Address provider did not respond. "
         "Check the address with its provider, or change it. "
-        'error=payee_fetch_failed fix="satsgate init --lightning-address NEW --replace-lightning-address"'
+        'error=payee_fetch_failed fix="satsgate init --lightning-address YOUR_NEW_LIGHTNING_ADDRESS --replace-lightning-address"'
     )
     assert line.count("payee_fetch_failed") == 1
-    assert line.count("satsgate init --lightning-address NEW --replace-lightning-address") == 1
+    assert line.count("satsgate init --lightning-address YOUR_NEW_LIGHTNING_ADDRESS --replace-lightning-address") == 1
     ok = self_check(settings, httpx.MockTransport(lambda _r: httpx.Response(200, json={"ok": True})))
     assert ok == "self-check ok: Satsgate answered route weather with an unpaid 402. Nothing was paid."
     free = SimpleNamespace(routes=[SimpleNamespace(mcp=None, price_sats=0, resource="x", name="x")], mode="paywall", api_key="k", core_base_url="http://core.test")
@@ -273,7 +273,9 @@ def test_6c_12_status_lud21_is_a_warning_and_ends_with_a_summary_line(tmp_path: 
     assert code == 0 and body["status"] == "ok" and "lud21_not_supported" in body["warnings"]
     lines = _human_lines(body)
     assert lines[0].startswith("Account ") and "(fingerprint " in lines[0]
-    assert lines[-1] == "Status: OK. Warnings: lud21_not_supported."
+    assert lines[-1] == "Status: OK."
+    assert "lud21_not_supported" not in "\n".join(lines)
+    assert any("LUD-21" in line for line in lines)
 
 
 def test_6c_13_sdk_accept_terms_and_errors_carry_the_detail() -> None:
@@ -321,5 +323,4 @@ def test_6c_15_price_summary_counts_free_routes_the_owner_chose(core, work: Path
     code, body, _out, _err = invoke(work, core, upstream=_openapi(SPEC), prices=[("/stats", "free")])
     assert code == 0, body
     line = next(step for step in body["next_steps"] if step.startswith("Prices:"))
-    assert line.startswith("Prices: 2 routes listed (1 paid, 1 free), every other path 10 sats.")
-    assert "Free by your choice: /stats." in line and "Always free: /health" in line
+    assert line.startswith("Prices: 1 priced route, 6 free paths, every other path 10 sats.")

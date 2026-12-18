@@ -65,7 +65,8 @@ def test_try_1_1_human_lud21_payment_unlocks_and_revokes_the_key(core: Core, wor
     assert "Paid. The proxy confirmed 10 sats to merchant@pay.example and unlocked GET /hello in" in out
     assert '"paid_sats": "10"' in out
     assert "Free unlocks left this month: 499." in out
-    assert "satsgate init" in out.splitlines()[-1]
+    assert "Go to Main Menu:" in out.splitlines()[-1]
+    assert any("satsgate init" in line for line in out.splitlines())
     keys = core.keys(work)
     assert len(keys) == 1
     assert keys[0]["label"] == "satsgate try"
@@ -147,14 +148,11 @@ def test_try_1_4_human_without_lud21_takes_the_preimage(core: Core, work: Path) 
     assert cached["lud21"] is False
 
 
-def test_try_1_5_skipping_the_preimage_is_exit_3_with_the_guide(core: Core, work: Path) -> None:
+def test_try_1_5_skipping_the_preimage_is_exit_0_without_a_guide(core: Core, work: Path) -> None:
     code, _body, out, err = run(work, core, stdin=Answers(["\n"]), stdout_tty=True, json_mode=False)
-    assert code == 3
-    assert "If you already paid, the sats are in your wallet." in out
-    data = guide.providers()
-    assert f"Providers that advertised it on {data['checked_on']}" in out
-    for name in data["providers"]:
-        assert name in out
+    assert code == 0, out + err
+    assert "does not support payment checks (LUD-21)" in out
+    assert "Go to Main Menu:" in out
     assert core.keys(work)[0]["revoked_at"] is not None
 
 
@@ -511,7 +509,8 @@ def test_try_1_25_human_check_prints_the_unlock_lines(core: Core, work: Path, mo
     assert 'The demo origin answered: {"message": "Hello from behind the paywall.", "paid_sats": "10"}' in out
     assert "Free unlocks left this month: 499." in out
     assert "This payment was already unlocked" not in out
-    assert out.splitlines()[-1] == "Next: put the same paywall in front of your API or MCP server with satsgate init."
+    assert "Next: put the same paywall in front of your API or MCP server with satsgate init." in out
+    assert out.splitlines()[-1].startswith("Go to Main Menu:")
     code, _parsed, again, _err = run(
         work, core, stdin=Answers([]), stdout_tty=True, json_mode=False, check=payment_hash, lightning_address=None
     )

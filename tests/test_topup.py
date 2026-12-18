@@ -39,6 +39,7 @@ KEYS = [
     "action_required",
     "warnings",
     "error",
+    "menu_command",
 ]
 OFFER_KEYS = [
     "usd",
@@ -447,7 +448,8 @@ def test_human_menu_and_no_bonus_plans(tmp_path: Path, monkeypatch: pytest.Monke
         assert "1,000,000 sats (+20% bonus)" in text
         assert text.index("Other amount") > text.index("1,000,000 sats (+20% bonus)")
         assert "Choose 1, 2, 3, 4 or 5 [1]:" in err
-        assert text.strip().splitlines()[-1] == "Ready."
+        assert "Ready." in text
+        assert text.strip().splitlines()[-1] == "Go to Main Menu: uvx satsgate"
         assert "Paid. 1,000 sats added." in text
         assert key not in text + err
 

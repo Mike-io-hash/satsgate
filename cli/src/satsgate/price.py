@@ -15,7 +15,8 @@ from typing import Any, TextIO
 
 import yaml
 
-from satsgate import invocation
+from satsgate import invocation, liveprice
+from satsgate.closing import emit_menu
 from satsgate.envelope import finish
 from satsgate.ui import Ui
 from satsgate import catalog as price_table
@@ -333,9 +334,11 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
         )
     except (KeyboardInterrupt, EOFError):
         console.say("Stopped. Nothing was changed.")
+        emit_menu(console)
         return 130
     if target.write(before) == target.write(target.table):
         console.say(f"No changes. {file_name} was not changed.")
+        emit_menu(console)
         return 0
     try:
         files.atomic_write(target.path, target.write(target.table), mode=0o644)
@@ -345,10 +348,12 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
     for item in _editor_lines(before, target.table):
         _say_change(console, item)
     console.say(f"Saved in {file_name}.")
+    _warn_running(target, console, transport=None)
     command = target.restart
     console.say(
         f"Redeploy to apply it: {command}" if command.startswith(("fly deploy ", cf_deploy.DEPLOY)) else command
     )
+    emit_menu(console)
     return 0
 
 
@@ -393,6 +398,7 @@ def run_price(
         target = _locate(root, options)
         body.update(mode=target.mode, kind=target.kind, file=target.label or target.path.name)
         wants_change = bool(options.changes) or options.default is not None
+        unknown = _undetected_routes(target.table, options.changes) if wants_change else []
         if wants_change:
             try:
                 body["changes"], pinned = _apply(target.table, options)
@@ -411,6 +417,13 @@ def run_price(
             body["status"] = "shown"
         body["catalog"] = price_table.to_json(target.table)
         body.update(ok=True, exit_code=0)
+        if unknown:
+            warnings = body.setdefault("warnings", [])
+            if "route_not_detected" not in warnings:
+                warnings.append("route_not_detected")
+            body["_route_notes"] = unknown
+        if body["exit_code"] == 0 and target.mode == "proxy" and wants_change and not options.dry_run:
+            _note_price_restart(body, target, transport)
     except _Stop as stop:
         body.update(status=stop.status, exit_code=stop.exit_code)
         if body["file"] is None and stop.file:
@@ -429,6 +442,8 @@ def run_price(
         pinned = []
     if options.default is not None and body["exit_code"] == 0:
         body["pinned"] = pinned
+    route_notes = body.pop("_route_notes", None) or []
+    restart_note = body.pop("_restart_note", None)
     if not human:
         stdout.write(json.dumps(body) + "\n")
         return int(body["exit_code"])
@@ -458,4 +473,73 @@ def run_price(
         console.say(
             f"Redeploy to apply it: {command}" if command.startswith(("fly deploy ", cf_deploy.DEPLOY)) else command
         )
+    for route in route_notes:
+        console.say(f"! {route} is not in the routes your API publishes. Saved anyway; check the spelling.")
+    if restart_note:
+        console.say(str(restart_note))
+    emit_menu(console)
     return int(body["exit_code"])
+
+
+def _known_route(target: str, pool: list[str]) -> bool:
+    def covers(pattern: str, path: str) -> bool:
+        if pattern == path:
+            return True
+        if pattern.endswith("/**"):
+            prefix = pattern[:-3]
+            return path == prefix or path.startswith(prefix + "/")
+        return False
+
+    return any(covers(target, item) or covers(item, target) for item in pool)
+
+
+def _undetected_routes(table: price_table.Catalog, changes: list[tuple[str, int | str | None]]) -> list[str]:
+    """Routes the user priced that the saved catalog never published. Empty when nothing was detected."""
+    if table.kind != "api":
+        return []
+    pool = [
+        row.target
+        for row in table.rows
+        if row.source not in {"default", "free_default"} and row.target != price_table.CATCH_ALL
+    ]
+    if not pool:
+        return []
+    missing: list[str] = []
+    for target, price in changes:
+        if price is None or not str(target).startswith("/"):
+            continue
+        if _known_route(str(target), pool):
+            continue
+        if str(target) not in missing:
+            missing.append(str(target))
+    return missing
+
+
+def _note_price_restart(body: dict[str, Any], target: _Target, transport: Any) -> None:
+    if transport is not None and not hasattr(transport, "health"):
+        return
+    try:
+        data = yaml.safe_load(target.path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return
+    server = data.get("server") if isinstance(data, dict) and isinstance(data.get("server"), dict) else {}
+    host = str(server.get("host") or "127.0.0.1")
+    port = int(server.get("port") or 8080)
+    routes = []
+    for row in target.table.rows:
+        if row.target == price_table.CATCH_ALL or any(mark in row.target for mark in "*?["):
+            continue
+        value = price_table.effective(target.table, row)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            routes.append({"kind": "api", "path": row.target, "price_sats": value})
+    health = None if transport is None else getattr(transport, "health")
+    sentence = liveprice.note_mismatch(body.setdefault("warnings", []), routes, host, port, transport=health)
+    if sentence:
+        body["_restart_note"] = sentence
+
+
+def _warn_running(target: _Target, console: _Console, transport: Any) -> None:
+    holder: dict[str, Any] = {"warnings": []}
+    _note_price_restart(holder, target, transport)
+    if holder.get("_restart_note"):
+        console.say(str(holder["_restart_note"]))
