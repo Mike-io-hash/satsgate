@@ -65,7 +65,7 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [0.22.0] - 2026-12-17"
+    assert heading == "## [0.22.0] - 2026-12-18"
     projects_section, after = after.split("## [0.21.3] - 2026-12-17\n", 1)
     assert "Projects under one global account" in projects_section
     assert "## [" not in projects_section
