@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { formatAddressBlocks } from '../src/address.js'
-import { confirmView, renderConfirmScreen } from '../src/confirm-email.js'
+import { confirmView, emailConfirmFailure, renderEmailPage } from '../src/confirm-email.js'
 import { COPY, ERROR_MESSAGES, GENERIC_ERROR, emailSaveFailed, expirySentence, messageForError } from '../src/copy.js'
 import { continuePlan, emailMode, saveEmailThenContinue } from '../src/email-step.js'
 import { isUserRejection, phoneSignHint } from '../src/errors.js'
@@ -79,6 +79,9 @@ describe('error copy', () => {
       smart_wallet_not_on_base: 'This smart wallet is not on Base. Deploy it on Base, or use another wallet.',
       smart_wallet_check_unavailable:
         'We could not reach Base to check this wallet. Nothing changed. Try again in a minute.',
+      alert_email_already_set: 'Change it with python -m satsgate email you@example.com.',
+      email_unavailable:
+        'Alert email is not available on this server. You can add it later with python -m satsgate email you@example.com.',
       connect_link_invalid:
         'This link is missing, expired, or already used. Ask for a new one with POST /v1/client/payee/evm/connect using your account key.',
       rate_limited: 'Too many attempts. Wait a minute and try again.',
@@ -276,41 +279,97 @@ describe('alert email step', () => {
     assert.equal(note, 'no')
     assert.equal(
       emailSaveFailed('That does not look like an email address.'),
-      "We couldn't save the email: That does not look like an email address. You can add it later with the API.",
+      "We couldn't save the email: That does not look like an email address. You can add it later with python -m satsgate email you@example.com.",
     )
   })
 })
 
+function emailDom() {
+  const document = {
+    title: '',
+    createElement(tag) {
+      return {
+        tag,
+        className: '',
+        type: '',
+        textContent: '',
+        children: [],
+        listeners: {},
+        setAttribute() {},
+        addEventListener(name, fn) { this.listeners[name] = fn },
+        append(...nodes) { this.children.push(...nodes) },
+      }
+    },
+  }
+  const root = { children: [], replaceChildren(...nodes) { this.children = nodes } }
+  return { document, root }
+}
+
+function textOf(node) {
+  const parts = []
+  const walk = (item) => {
+    if (!item || typeof item !== 'object') return
+    if (item.textContent) parts.push(item.textContent)
+    for (const child of item.children || []) walk(child)
+  }
+  walk(node)
+  return parts.join('\n')
+}
+
 describe('email confirmation screen', () => {
-  test('renders the confirm button and does not confirm until it is pressed', () => {
+  test('each state has its own screen and does not confirm until the button is pressed', async () => {
     const clicks = []
-    const root = { children: [], replaceChildren(...nodes) { this.children = nodes }, append(node) { this.children.push(node) } }
-    const document = {
-      createElement(tag) {
-        return {
-          tag,
-          type: '',
-          textContent: '',
-          listeners: {},
-          setAttribute() {},
-          addEventListener(name, fn) { this.listeners[name] = fn },
-          append() {},
-        }
-      },
-    }
-    const view = confirmView({ pending: 's***@proton.me', clientId: 12 })
-    assert.equal(view.body, 'Confirm s***@proton.me for security alerts on Satsgate account #12.')
-    assert.equal(view.button, 'Confirm')
-    renderConfirmScreen(document, root, view, () => clicks.push('confirm'))
+    const pending = confirmView({ pending: 's***@passmail.com', clientId: 26 })
+    assert.equal(pending.heading, 'Confirm your alert email')
+    assert.equal(pending.body, 'Confirm s***@passmail.com for security alerts on Satsgate account #26.')
+    assert.equal(pending.button, 'Confirm email')
+    assert.match(pending.note, /Nothing changes until you confirm/)
+    assert.match(pending.never, /seed phrase/)
+
+    const { document, root } = emailDom()
+    renderEmailPage(document, root, pending, () => clicks.push('confirm'))
+    assert.equal(document.title, 'Confirm alert email — Satsgate')
     assert.equal(clicks.length, 0)
-    const button = root.children.find((node) => node.tag === 'button')
-    assert.equal(button.textContent, 'Confirm')
+    const page = textOf(root)
+    assert.match(page, /Confirm email/)
+    assert.equal(page.includes('USDC'), false)
+    assert.equal(page.includes('exchange'), false)
+    assert.equal(page.includes('non-custodial'), false)
+    assert.equal(page.includes('wallet'), false)
+    const button = root.children[0].children.find((node) => node.tag === 'button')
+    assert.equal(button.className, 'primary confirm-email')
     button.listeners.click()
     assert.deepEqual(clicks, ['confirm'])
+
+    const loading = confirmView({ loading: true })
+    assert.equal(loading.body, 'Checking this link…')
+    assert.equal(loading.button, null)
+
     const invalid = confirmView({ invalid: true })
     assert.equal(invalid.button, null)
-    assert.match(invalid.body, /PUT \/v1\/client\/alert-email/)
-    assert.equal(confirmView({ done: true }).body, COPY.confirmedEmail)
+    assert.equal(invalid.body, 'This link is missing, expired, or already used.')
+    assert.match(invalid.next, /python -m satsgate email you@example.com/)
+
+    const done = confirmView({ done: true, clientId: 26 })
+    assert.match(done.body, /✓ Email confirmed\. Security alerts are on for Satsgate account #26\./)
+    assert.equal(done.next, 'You can close this page.')
+
+    const previewRetry = emailConfirmFailure({ code: 'unreachable' }, { loading: true })
+    assert.equal(confirmView(previewRetry).body, 'We could not confirm right now. Try again in a minute.')
+    assert.equal(confirmView(previewRetry).button, null)
+    const confirmRetry = emailConfirmFailure({ code: 'rate_limited' }, { pending: 's***@passmail.com', clientId: 26 })
+    assert.equal(confirmView(confirmRetry).button, 'Confirm email')
+    assert.equal(emailConfirmFailure({ code: 'email_link_invalid' }, { pending: 's***@passmail.com' }).invalid, true)
+
+    const main = await readFile(fileURLToPath(new URL('../src/main.js', import.meta.url)), 'utf8')
+    const shell = main.slice(main.indexOf('function shell'), main.indexOf('function renderInvalid'))
+    assert.match(shell, /COPY\.title/)
+    assert.match(shell, /baseNote\(\)/)
+    assert.match(shell, /exchangeNote\(\)/)
+    assert.match(shell, /footer\(\)/)
+    assert.equal(main.includes('function renderEmailConfirm() {\n  renderEmailPage('), true)
+    assert.equal(COPY.title, 'Connect the wallet that will receive USDC on Base')
+    assert.match(COPY.footer, /non-custodial/)
   })
 })
 

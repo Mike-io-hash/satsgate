@@ -130,7 +130,7 @@ def _balance_low(*, client_id: int, params: dict) -> tuple[str, str, str]:
             f"Account #{int(client_id)}",
             f"Your prepaid balance is low: {_balance_words(params.get('balance_msat'))}.",
             f"About {estimate} unlocks remaining at the standard 2-sat rate. This is an estimate.",
-            "Top up with POST /v1/topup/lightning or POST /v1/topup/usdc.",
+            "Top up with: python -m satsgate topup",
         ]
     )
     return "Satsgate: prepaid balance is low", text, _html_of(text)
@@ -182,7 +182,7 @@ def _balance_zero(*, client_id: int, params: dict) -> tuple[str, str, str]:
             f"Account #{int(client_id)}",
             "Your prepaid balance is 0 sats.",
             "About 0 unlocks remaining at the standard 2-sat rate. This is an estimate.",
-            "Top up with POST /v1/topup/lightning or POST /v1/topup/usdc. Free monthly unlocks still apply until they reset.",
+            "Top up with: python -m satsgate topup. Free monthly unlocks still apply until they reset.",
         ]
     )
     return "Satsgate: prepaid balance is zero", text, _html_of(text)
@@ -278,8 +278,7 @@ def _payout_paragraphs(*, client_id: int, params: dict, rail: str) -> tuple[str,
         if params.get("funded") is False:
             parts.append(
                 "Live USDC payments are refused until you top up: your prepaid balance is empty "
-                "and this month's free unlocks are used. Top up with POST /v1/topup/lightning "
-                "or POST /v1/topup/usdc."
+                "and this month's free unlocks are used. Top up with: python -m satsgate topup."
             )
         parts.append(_if_it_wasnt_you())
         parts.append("If this was you, you don't need to do anything.")
@@ -358,7 +357,7 @@ def _removed(*, client_id: int, params: dict) -> tuple[str, str, str]:
     text = "\n\n".join(
         [
             f"Account #{int(client_id)}",
-            "Security alerts were turned off. Satsgate will not email this address about payout changes.",
+            "Security alerts were turned off. This address will no longer receive Satsgate security alerts.",
             _if_it_wasnt_you(),
             "If this was you, you don't need to do anything.",
         ]
@@ -401,6 +400,7 @@ def _confirmed(*, client_id: int, params: dict) -> tuple[str, str, str]:
     del params
     text = (
         f"Security alerts are on for Satsgate account #{int(client_id)}. "
-        "You'll get an email if your payout address changes."
+        "You'll get an email about low or zero balance, payout address changes, account key rotation, "
+        "alert email changes, referral rewards and webhook problems."
     )
     return "Satsgate: security alerts are on", text, _html_of(text)

@@ -89,7 +89,10 @@ def test_status_protect_api_mcp_and_sdk(core: Core, work: Path) -> None:
     assert body["prices"]["usdc"] == "off"
     assert "lud21_not_supported" in body["warnings"]
     guide_line = guide.guide_step("init", replace=True)
-    assert guide_line in lines
+    assert guide_line in body["next_steps"]
+    assert guide_line not in lines
+    assert any("does not support automatic payment checks (LUD-21)" in line for line in lines)
+    assert any(line.startswith("To fix it:") for line in lines)
     mcp = work / "mcp"
     mcp.mkdir()
     assert invoke(mcp, core.transport, mode="protect", kind="mcp", prices=MCP_PRICES, usdc="off", lightning_address="mcp@pay.example")[0] == 0

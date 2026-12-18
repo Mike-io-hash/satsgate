@@ -135,6 +135,16 @@ button:disabled {
   color: #fff;
 }
 
+.email-confirm .confirm-email {
+  display: block;
+  width: 100%;
+  max-width: 24rem;
+  min-height: 3.25rem;
+  margin-top: 1.25rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
 .ghost {
   background: #fff;
   border-color: #c5ced0;

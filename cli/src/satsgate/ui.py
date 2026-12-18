@@ -45,6 +45,7 @@ _COMMAND = re.compile(
 _LABEL = re.compile(r"^([A-Z][A-Za-z ]{1,24}:)(?= )")
 _MARKER = re.compile(r"^(\s*)((?:\d+\)|[-*\u2022]) )")
 _HINT = re.compile(r"(\[(?:y/N|Y/n|y/n|\d+|Enter|Press Enter[^\]]*)\])")
+_NUMBER = re.compile(r"^(\d+\))(?= )")
 # A line that starts with one of these is a result: it gets a check mark (or an amber !) in front.
 GOOD_PREFIXES = ("Checked:", "Account:", "Found ", "Check OK:", "Terms accepted", "Ready.", "Wallet connected.")
 WARN_PREFIXES = ("Action needed:", "Not sold:", "Still sold,", "Not live yet")
@@ -156,6 +157,7 @@ class Ui:
     def _inline_body(self, text: str) -> str:
         text = _LABEL.sub(lambda m: self.paint("bold", m.group(1)), text, count=1)
         text = _COMMAND.sub(lambda m: self.paint("cyan", m.group(0)), text)
+        text = _NUMBER.sub(lambda m: self.paint("cyan", m.group(1)), text, count=1)
         parts = re.split(r"(\x1b\[[0-9;]*m)", text)
         out: list[str] = []
         inside = False

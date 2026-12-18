@@ -23,6 +23,8 @@ python -m satsgate init
 
 `python -m satsgate ...` works the same on Windows, macOS and Linux and needs nothing on your `PATH`. If `python` is not found, use `python3` (macOS, Linux) or `py` (Windows). In the rest of this file, `satsgate ...` stands for `uvx satsgate ...` (Option 1) or `python -m satsgate ...` (Option 2): use the one you started with.
 
+On Windows, pip may warn: "The script satsgate.exe is installed in ... which is not on PATH". This is expected and nothing is broken: use python -m satsgate instead of satsgate. If you prefer to type satsgate, add that Scripts folder to your PATH and open a new PowerShell window.
+
 To update later, run `python -m satsgate update` (with uv: `uvx satsgate update`; from 0.16.0). Before 0.16.0: `pip install -U satsgate` (Option 2) or `uvx satsgate@latest --version` (Option 1). Docker, Fly and more: [Update](cli/README.md#update).
 
 Once you have a Lightning Address, `satsgate try` shows a real payment unlock a request in about five minutes, before you configure your own paywall. It needs no API of your own. It pays a demo paywall in the same process, to your own address. Option 1 (`uv`): `uvx satsgate try`. Option 2 (`pip`): `python -m satsgate try`.
@@ -227,7 +229,7 @@ Not built yet:
 
 ## Security and trust
 
-The account key (`sg_`) is shown once. Rotate it yourself. A restricted key (`sgr_`) cannot change the payout address. An alert email and a signed webhook report payout changes. The proxy debits the unlock fee only after the origin returns 2xx.
+The account key (`sg_`) is shown once. Rotate it yourself. A restricted key (`sgr_`) cannot change the payout address. An alert email and a signed webhook report security events such as payout changes and account key rotation. The proxy debits the unlock fee only after the origin returns 2xx.
 
 Customer quickstart, including key rotation: [CUSTOMER_QUICKSTART.md](CUSTOMER_QUICKSTART.md#rotate-the-account-key).
 

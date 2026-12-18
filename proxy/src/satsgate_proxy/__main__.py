@@ -7,9 +7,11 @@ import dataclasses
 import errno
 import logging
 import os
+import shutil
 import socket
 import sys
 import threading
+from pathlib import Path
 
 import uvicorn
 
@@ -110,7 +112,80 @@ def _listen_error() -> None:
     print("satsgate-proxy: --listen must be HOST:PORT (for example 127.0.0.1:8081).", file=sys.stderr)
 
 
-def _bind_listen_socket(host: str, port: int) -> socket.socket | None:
+def proxy_program(
+    *,
+    argv0: str | None = None,
+    orig_argv: list[str] | None = None,
+    prefix: str | None = None,
+    environ: dict[str, str] | None = None,
+    which=None,
+) -> str:
+    """How this proxy was started: ``python -m``, ``uvx``, or the script on PATH."""
+    argv0 = sys.argv[0] if argv0 is None else argv0
+    orig = list(getattr(sys, "orig_argv", []) if orig_argv is None else orig_argv)
+    prefix = sys.prefix if prefix is None else prefix
+    environ = os.environ if environ is None else environ
+    which = shutil.which if which is None else which
+    for index, item in enumerate(orig[:-1]):
+        if item == "-m" and orig[index + 1] == "satsgate_proxy":
+            return "python -m satsgate_proxy"
+    path = Path(argv0) if argv0 else Path()
+    # `python -m satsgate_proxy` is already caught from orig_argv. This covers a direct run of this package's
+    # __main__.py. Another tool's __main__.py (a test runner) is not this proxy.
+    if path.name.lower() == "__main__.py" and "satsgate_proxy" in path.parts:
+        return "python -m satsgate_proxy"
+    if "archive-v0" in Path(prefix).parts:
+        return "uvx satsgate-proxy"
+    found = which("satsgate-proxy")
+    on_path = False
+    if found and argv0:
+        try:
+            on_path = os.path.samefile(found, argv0)
+        except OSError:
+            on_path = False
+    if environ.get("UV") and not on_path:
+        return "uvx satsgate-proxy"
+    if found:
+        return "satsgate-proxy"
+    return "python -m satsgate_proxy"
+
+
+def alternate_listen_command(
+    shown: str,
+    argv: list[str] | None = None,
+    *,
+    argv0: str | None = None,
+    orig_argv: list[str] | None = None,
+    prefix: str | None = None,
+    environ: dict[str, str] | None = None,
+    which=None,
+) -> str:
+    """The full command to start again on ``shown``, keeping every flag except ``--listen``."""
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    kept: list[str] = []
+    skip = False
+    replaced = False
+    for item in tokens:
+        if skip:
+            skip = False
+            continue
+        if item == "--listen":
+            kept.extend(["--listen", shown])
+            skip = True
+            replaced = True
+            continue
+        if item.startswith("--listen="):
+            kept.extend(["--listen", shown])
+            replaced = True
+            continue
+        kept.append(item)
+    if not replaced:
+        kept.extend(["--listen", shown])
+    program = proxy_program(argv0=argv0, orig_argv=orig_argv, prefix=prefix, environ=environ, which=which)
+    return program + (" " + " ".join(kept) if kept else "")
+
+
+def _bind_listen_socket(host: str, port: int, argv: list[str] | None = None) -> socket.socket | None:
     """Bind the listen socket before uvicorn, so a busy port is an English message and exit 3."""
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     sock = socket.socket(family, socket.SOCK_STREAM)
@@ -131,7 +206,7 @@ def _bind_listen_socket(host: str, port: int) -> socket.socket | None:
                 f"\u2717 Port {port} is already in use, probably by a satsgate proxy that is already running. "
                 "Stop that proxy first (on your computer: Ctrl-C in the window where it runs; on a server: "
                 "the service that started it, for example docker compose down), then start it again. "
-                f"Or use another port: --listen {shown}.",
+                f"Or use another port: {alternate_listen_command(shown, argv)}",
                 file=sys.stderr,
             )
             raise SystemExit(3) from exc
@@ -158,7 +233,8 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="Listen address as HOST:PORT, for example 127.0.0.1:8081. Overrides server.host and server.port.",
     )
-    args = parser.parse_args(argv)
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    args = parser.parse_args(tokens)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
@@ -207,7 +283,7 @@ def main(argv: list[str] | None = None) -> None:
     if platform_mode and args.config is not None:
         log.warning("%s is set, so --config %s is ignored.", PLATFORM_YAML_ENV, args.config)
     log.info("%s", CLIENT_IP_LINES[settings.client_ip_source])
-    sock = _bind_listen_socket(settings.host, settings.port)
+    sock = _bind_listen_socket(settings.host, settings.port, tokens)
     threading.Thread(target=lambda: log_self_check(log, self_check(settings)), daemon=True).start()
     config = uvicorn.Config(build_app(settings), host=settings.host, port=settings.port, log_level="info")
     if sock is None:

@@ -61,7 +61,7 @@ SHARE_NOW = (
     "You can share your link now. Your part of a reward is added once this account has a paid live unlock "
     "and an accepted payout address (it waits up to 180 days)."
 )
-NEEDS_TERMS = "To receive referral credit, accept the current terms: uvx satsgate status --accept-terms"
+NEEDS_TERMS = "To receive referral credit, accept the newest terms: uvx satsgate status --accept-terms"
 
 
 class SignupRejected(Exception):

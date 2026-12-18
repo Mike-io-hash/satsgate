@@ -7,9 +7,12 @@ terms_version null, and nothing here runs.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import httpx
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 DECLARATION = (
     "By accepting, you declare that you are not in Cuba, Iran, North Korea, or the Crimea, Donetsk, or Luhansk "
@@ -18,6 +21,26 @@ DECLARATION = (
 )
 DEFAULT_URL = "https://satsgate.org/terms"
 NOT_RECORDED = "Terms could not be recorded. Your setup is saved. Run satsgate status --accept-terms to try again."
+
+
+def human_day(raw: Any) -> str | None:
+    """An English UTC calendar day, such as ``15 Dec 2026``. None when ``raw`` is not a date."""
+    if not isinstance(raw, str) or len(raw) < 10:
+        return None
+    try:
+        moment = datetime.strptime(raw[:10], "%Y-%m-%d")
+    except ValueError:
+        return None
+    return f"{moment.day} {_MONTHS[moment.month - 1]} {moment.year}"
+
+
+def grace_sentence(raw: Any) -> str:
+    """Human form of a terms grace date. An unparseable value keeps the original text."""
+    day = human_day(raw)
+    if day is None:
+        shown = raw if isinstance(raw, str) and raw else "an unknown date"
+        return f"Charging continues through {shown} UTC."
+    return f"Charging continues through {day} (UTC)."
 
 
 def view(info: dict[str, Any]) -> dict[str, Any] | None:
@@ -104,7 +127,7 @@ def settle(
         url = info.get("terms_url") or DEFAULT_URL
         if say is not None and again:
             if current["can_charge"] and current.get("grace_until"):
-                say(f"Terms: not accepted yet. Charging continues through {current['grace_until']} UTC.")
+                say(f"Terms: not accepted yet. {grace_sentence(current['grace_until'])}")
             else:
                 say("Terms: not accepted yet. Buyers cannot pay until you accept.")
             say(f"Read the terms: {url}")

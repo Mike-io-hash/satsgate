@@ -152,6 +152,34 @@ def rich_rows(ui: Ui) -> list[str]:
     return rows
 
 
+def rich_menu(ui: Ui) -> list[str]:
+    """The numbered menu with the same cards as `satsgate help`. Plain output does not use this."""
+    prefix = invocation.cli()
+    blocks = [ui.card("Satsgate", [f"Satsgate CLI {__version__}"])]
+    number = 1
+    words = max(ui.width - 8, 20)
+    for category, title in _SECTION:
+        lines: list[str] = []
+        for name, summary in _rows(category):
+            lines.append(f"{number}) {_command(prefix, name)}")
+            wrapped = ui.wrap(summary, words, "")
+            lines.extend(f"    {piece}" for piece in wrapped)
+            number += 1
+        blocks.append(ui.card(title, lines))
+    rows: list[str] = []
+    for index, block in enumerate(blocks):
+        if index and rows and rows[-1] != "":
+            rows.append("")
+        rows.extend(block)
+    return rows
+
+
+def _raw_stream(stream: TextIO) -> TextIO:
+    if isinstance(stream, invocation._Localized):
+        return stream._stream  # type: ignore[attr-defined]
+    return stream
+
+
 def _tty(stream: TextIO) -> bool:
     isatty = getattr(stream, "isatty", None)
     if not callable(isatty):
@@ -257,14 +285,19 @@ def run_menu(
     rows = menu_rows()
     names = {name.lower(): index for index, (name, _summary) in enumerate(rows)}
     prefix = invocation.cli()
+    ui = Ui.for_streams(stdout, stderr, human=True)
+    raw = _raw_stream(stdout)
     while True:
-        lines = [f"Satsgate CLI {__version__}", ""]
-        for index, (name, summary) in enumerate(rows, start=1):
-            lines.append(f"  {index}) {prefix} {name}")
-            lines.append(f"      {summary}")
-        lines.append("")
-        stdout.write("\n".join(lines) + "\n")
-        stderr.write("Choose an option (number or name, Enter to exit): ")
+        if ui.rich:
+            raw.write("\n".join(rich_menu(ui)) + "\n")
+        else:
+            lines = [f"Satsgate CLI {__version__}", ""]
+            for index, (name, summary) in enumerate(rows, start=1):
+                lines.append(f"  {index}) {prefix} {name}")
+                lines.append(f"      {summary}")
+            lines.append("")
+            stdout.write("\n".join(lines) + "\n")
+        stderr.write(ui.prompt("Choose an option (number or name, Enter to exit): "))
         stderr.flush()
         try:
             answer = stdin.readline()
@@ -284,7 +317,10 @@ def run_menu(
         elif picked in names:
             index = names[picked]
         if index is None:
-            stdout.write("That is not a menu option. Type a number or a command name.\n")
+            if ui.rich:
+                raw.write("\n".join(ui.line("! That is not a menu option. Type a number or a command name.")) + "\n")
+            else:
+                stdout.write("That is not a menu option. Type a number or a command name.\n")
             continue
         try:
             return _dispatch(rows[index][0], stdin=stdin, stdout=stdout, stderr=stderr)
