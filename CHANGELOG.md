@@ -33,6 +33,8 @@ CLI `satsgate` 0.17.0 and `satsgate-proxy` 0.21.3. No core, hosted gate, SDK, or
 - `satsgate site delete` checks the site name before it asks or calls the service, so a malformed name cannot reach another address.
 - Re-running `satsgate init` in a hosted gate folder shows whether the site is live and lists its prices.
 - `satsgate init --usdc` no longer says Ready when the wallet was not connected.
+- The hosted gate summary in init no longer claims unlisted paths are charged and counts the saved free paths.
+- `init --usdc` shows the blocked-address message once and reports USDC as on when the wallet was already connected.
 - The free-unlocks reset date is always in English.
 - `satsgate-proxy` rejects an empty `--listen` value.
 - `init --redetect` prints `Routes: reading...` / `Tools: reading...` before running detection so users see progress immediately and even when detection fails.

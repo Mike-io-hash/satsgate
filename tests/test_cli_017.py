@@ -382,15 +382,36 @@ def test_site_delete_checks_the_name_before_asking_or_calling(tmp_path: Path) ->
     assert code == 0 and body["site"] == "my-api" and paths == ["/v1/sites/my-api"]
 
 
-def _gate_folder(root: Path, *, site: str | None = "my-api", routes: dict | None = None) -> None:
-    _account(root)
+def _gate_folder(root: Path, *, site: str | None = "my-api", routes: dict | None = None, free: list | None = None) -> None:
+    if not (root / ".satsgate" / "account.env").is_file():
+        _account(root)
     (root / ".satsgate" / "mode.json").write_text(json.dumps({"mode": "gate", "kind": "api"}) + "\n", encoding="utf-8")
     document: dict = {"version": 1, "api_url": "https://api.test"}
     if site is not None:
         document["site"] = site
     if routes is not None:
         document["routes"] = routes
+    if free is not None:
+        document["free"] = free
     (root / "satsgate-gate.json").write_text(json.dumps(document) + "\n", encoding="utf-8")
+
+
+def _gate_price_line(paid: int, free: int = 0) -> str:
+    route_word = "route" if paid == 1 else "routes"
+    command = f"{invocation.cli()} price"
+    if free == 0:
+        return f"Prices: {paid} paid {route_word}. Paths not listed are not sold. Full list: {command}"
+    path_word = "path" if free == 1 else "paths"
+    return f"Prices: {paid} paid {route_word}, {free} free {path_word}. Paths not listed are not sold. Full list: {command}"
+
+
+def _live_mine(live: bool = True):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/v1/sites/mine"):
+            return httpx.Response(200, json={"sites": [{"slug": "my-api", "activation": {"live": live}}]})
+        return httpx.Response(200, json=_client_ok())
+
+    return handler
 
 
 def _client_ok() -> dict:
@@ -433,7 +454,9 @@ def test_gate_rerun_shows_a_live_site_and_its_prices(tmp_path: Path, monkeypatch
     code, text, run = _rerun_gate(tmp_path, handler, monkeypatch)
     assert code == 0
     assert "Hosted gate: site my-api is live" in text
-    assert "Prices:" in text and "Full list:" in text and text.index("Prices:") < text.index("Ready.")
+    assert _gate_price_line(1) in text
+    assert "every other path" not in text
+    assert text.index("Prices:") < text.index("Ready.")
     assert "Go to Main Menu" in text
     assert _payload(run)["gate"] == {"site": "my-api", "live": True}
 
@@ -451,7 +474,8 @@ def test_gate_rerun_when_the_site_is_not_live(tmp_path: Path, monkeypatch: pytes
     code, text, run = _rerun_gate(tmp_path, handler, monkeypatch)
     assert code == 0
     assert "Hosted gate: site my-api not live yet" in text
-    assert "Prices:" in text and "Full list:" in text
+    assert _gate_price_line(1) in text
+    assert "every other path" not in text
     assert "Ready." not in text
     assert "status to see what is left." in text
     assert "Go to Main Menu" in text
@@ -471,6 +495,8 @@ def test_gate_rerun_when_the_lookup_fails(tmp_path: Path, monkeypatch: pytest.Mo
     code, text, run = _rerun_gate(tmp_path, handler, monkeypatch)
     assert code == 0
     assert "Hosted gate: site my-api (could not check right now)" in text
+    assert _gate_price_line(1) in text
+    assert "every other path" not in text
     assert "Ready." not in text
     assert "status to see what is left." in text
     assert _payload(run)["gate"] == {"site": "my-api", "live": None}
@@ -490,6 +516,50 @@ def test_gate_rerun_when_no_site_is_saved(tmp_path: Path, monkeypatch: pytest.Mo
     assert "init --mode gate to set it up." in text
     assert "Ready." not in text
     assert "Prices:" not in text
+    assert "every other path" not in text
+    assert _payload(run)["gate"] == {"site": None, "live": None}
+
+
+def test_gate_rerun_prices_follow_the_saved_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _gate_folder(tmp_path, routes={"/weather": 15, "/quote": 20}, free=["/stats"])
+    _code, text, _run = _rerun_gate(tmp_path, _live_mine(), monkeypatch)
+    assert _gate_price_line(2, 1) in text
+    assert "every other path" not in text
+
+    _gate_folder(tmp_path, routes={"/weather": 15, "/quote": 20})
+    _code, text, _run = _rerun_gate(tmp_path, _live_mine(), monkeypatch)
+    assert _gate_price_line(2) in text
+    assert "every other path" not in text
+
+    _gate_folder(tmp_path, routes={"/weather": "free"})
+    _code, text, _run = _rerun_gate(tmp_path, _live_mine(), monkeypatch)
+    assert _gate_price_line(0, 1) in text
+    assert "every other path" not in text
+
+    _gate_folder(tmp_path, routes={})
+    _code, text, _run = _rerun_gate(tmp_path, _live_mine(), monkeypatch)
+    assert "Hosted gate: site my-api is live" in text
+    assert "Prices:" not in text
+    assert "every other path" not in text
+
+
+def test_gate_rerun_skips_prices_when_the_site_is_gone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from satsgate.init import _payload
+
+    _gate_folder(tmp_path, routes={"/weather": 15, "/quote": 20}, free=["/stats"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/v1/sites/mine"):
+            return httpx.Response(200, json={"sites": [{"slug": "other-api", "activation": {"live": True}}]})
+        return httpx.Response(200, json=_client_ok())
+
+    code, text, run = _rerun_gate(tmp_path, handler, monkeypatch)
+    assert code == 0
+    assert "Hosted gate: no site set up in this folder." in text
+    assert "Prices:" not in text
+    assert "every other path" not in text
+    assert "Ready." not in text
+    assert "status to see what is left." in text
     assert _payload(run)["gate"] == {"site": None, "live": None}
 
 
@@ -535,7 +605,7 @@ def _usdc_rerun(tmp_path: Path, handler, stdin, monkeypatch: pytest.MonkeyPatch)
     return code, stdout.getvalue(), seen["run"]
 
 
-def _usdc_handler(*, verified_later: bool = False, flagged_later: bool = False):
+def _usdc_handler(*, verified_now: bool = False, verified_later: bool = False, flagged_later: bool = False):
     state = {"gets": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -550,7 +620,7 @@ def _usdc_handler(*, verified_later: bool = False, flagged_later: bool = False):
                 "ok": True,
                 "client_id": 7,
                 "payee_lightning_address": "merchant@pay.example",
-                "payee_evm_verified": False,
+                "payee_evm_verified": verified_now,
                 "payee_flagged": False,
             }
             if state["gets"] > 1:
@@ -582,16 +652,25 @@ def test_focused_usdc_does_not_say_ready_when_the_wallet_is_not_connected(tmp_pa
 
     code, text, run = _usdc_rerun(tmp_path, _usdc_handler(flagged_later=True), _Hold(), monkeypatch)
     body = _payload(run)
-    assert code == 3 and "Ready." not in text and _BLOCKED_NEXT_STEP in text
+    assert code == 3 and "Ready." not in text
+    assert text.count(_BLOCKED_NEXT_STEP) == 1
+    assert f"{invocation.cli()} status" in text
     assert body["status"] == "payee_flagged" and body["exit_code"] == 3
     assert body["error"]["code"] == "payee_flagged"
     assert body["error"]["message"] == _BLOCKED_NEXT_STEP
+    assert body["error"]["fix"].endswith("status")
     assert body["usdc"]["status"] != "on"
 
     code, text, run = _usdc_rerun(tmp_path, _usdc_handler(verified_later=True), _Hold(later=30), monkeypatch)
     assert code == 0
     assert text.index("Wallet connected. USDC is on.") < text.index("Ready.")
-    assert _payload(run)["usdc"]["status"] == "on"
+    connected = _payload(run)["usdc"]
+    assert connected["status"] == "on" and connected["enabled"] is True and connected["mode"] == "live"
+
+    code, text, already = _usdc_rerun(tmp_path, _usdc_handler(verified_now=True), _Stream(tty=True), monkeypatch)
+    assert code == 0
+    assert text.index("Wallet connected. USDC is on.") < text.index("Ready.")
+    assert _payload(already)["usdc"] == connected
 
 
 def test_proxy_empty_listen_is_rejected(capsys: pytest.CaptureFixture[str]) -> None:

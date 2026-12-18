@@ -184,6 +184,7 @@ class _Run:
     kind_locked: bool = False
     key_other_account: int = 0  # client_id that owns the .env key, when it is not this account's
     kind_detected_note: str | None = None
+    error_spoken: bool = False  # the person already saw this error, so the closing prints only the fix
     gate: dict[str, Any] | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
     found_routes: list[str] = field(default_factory=list)  # what detection listed; not in the JSON
@@ -862,6 +863,10 @@ def _emit(console: _Console, run: _Run) -> None:
     if run.focused and console.human:
         if run.exit_code != 0 and run.error:
             fix = _person_fix(run.fix, run.options) if run.fix else None
+            if run.error_spoken:
+                if fix:
+                    console.say(fix)
+                return
             console.show_error(run.error["message"], fix)
             return
         if run.exit_code == 0:
@@ -4528,19 +4533,45 @@ def _focused_address(
     return True
 
 
-def _gate_price_table(routes: dict[str, Any]) -> price_table.Catalog | None:
-    """The prices line for a hosted gate, from the routes saved in satsgate-gate.json."""
-    table = price_table.new_catalog("api")
-    added = False
+def _hosted_gate_prices_line(doc: dict[str, Any] | None) -> str | None:
+    """Prices for a hosted gate: only the routes and free paths saved in this folder.
+
+    A path that is not listed is not sold. The proxy's default free paths do not apply here.
+    """
+    if not isinstance(doc, dict):
+        return None
+    routes = doc.get("routes") if isinstance(doc.get("routes"), dict) else {}
+    paid: list[str] = []
+    free_in_routes: list[str] = []
     for path, sats in routes.items():
-        if not isinstance(path, str) or isinstance(sats, bool) or not isinstance(sats, int):
+        if not isinstance(path, str) or not path:
             continue
-        try:
-            price_table.apply_change(table, path, sats, source="edited")
-        except price_table.CatalogError:
+        if isinstance(sats, str) and sats.strip().lower() == "free":
+            free_in_routes.append(path)
             continue
-        added = True
-    return table if added else None
+        if isinstance(sats, int) and not isinstance(sats, bool):
+            paid.append(path)
+    saved = doc.get("free")
+    listed = [str(path) for path in saved if isinstance(path, str) and path] if isinstance(saved, list) else []
+    paid_set = set(paid)
+    free = [path for path in listed if path not in paid_set]
+    seen = set(free)
+    for path in free_in_routes:
+        if path not in seen and path not in paid_set:
+            free.append(path)
+            seen.add(path)
+    paid_count, free_count = len(paid), len(free)
+    if paid_count == 0 and free_count == 0:
+        return None
+    route_word = "route" if paid_count == 1 else "routes"
+    command = f"{invocation.cli()} price"
+    if free_count == 0:
+        return f"Prices: {paid_count} paid {route_word}. Paths not listed are not sold. Full list: {command}"
+    path_word = "path" if free_count == 1 else "paths"
+    return (
+        f"Prices: {paid_count} paid {route_word}, {free_count} free {path_word}. "
+        f"Paths not listed are not sold. Full list: {command}"
+    )
 
 
 def _summarize_hosted_gate(
@@ -4549,7 +4580,6 @@ def _summarize_hosted_gate(
     """One line for the site in this folder, plus its prices. A lookup that fails does not fail the run."""
     doc = gate_flow.read_gate_file(root)
     slug: str | None = None
-    routes: dict[str, Any] = {}
     if isinstance(doc, dict):
         raw = doc.get("site")
         if isinstance(raw, str):
@@ -4557,9 +4587,6 @@ def _summarize_hosted_gate(
                 slug = gate_flow.check_slug(raw)
             except gate_flow.GateError:
                 slug = None
-        saved = doc.get("routes")
-        if isinstance(saved, dict):
-            routes = saved
     state = "missing"
     if slug:
         from satsgate.status import _sites
@@ -4589,9 +4616,10 @@ def _summarize_hosted_gate(
     if not console.human:
         return
     console.say(line)
-    table = _gate_price_table(routes)
-    if table is not None:
-        console.say(f"{_price_summary(table, options)} Full list: {invocation.cli()} price")
+    if state in {"live", "waiting", "unknown"}:
+        prices = _hosted_gate_prices_line(doc)
+        if prices:
+            console.say(prices)
     if state == "live" and run.exit_code == 0:
         console.say("Ready.")
     else:
@@ -4639,6 +4667,9 @@ def _focused_usdc(
             return True
         if info.get("payee_evm_verified"):
             run.evm_verified = True
+            run.usdc_status = "on"
+            run.usdc_mode = request
+            run.x402 = True
             _store_usdc_mode(options, root, existing, run.api_url, request)
             console.say("Wallet connected. USDC is on.")
             console.say("Ready.")
@@ -4661,10 +4692,12 @@ def _focused_usdc(
         if _wait_for_wallet(console, client, int(link.get("expires_at") or 0), run=run):
             run.evm_verified = True
             run.usdc_status = "on"
+            run.usdc_mode = request
             run.x402 = True
             _store_usdc_mode(options, root, existing, run.api_url, request)
             console.say("Ready.")
         elif run.payee_flagged:
+            run.error_spoken = True
             _fail(
                 run,
                 code="payee_flagged",
