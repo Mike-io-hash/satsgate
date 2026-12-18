@@ -244,7 +244,9 @@ def test_saved_address_is_kept_with_enter_after_a_typo(world):
     assert code == 0, (out, err)
     assert f"Payout: {ADDRESS}" in out
     assert "Mode gate" in out
-    assert "Ready." in out
+    assert "Hosted gate: site shop-api not live yet" in out
+    assert "status to see what is left." in out
+    assert "Ready." not in out
 
 
 def test_agent_with_a_bad_address_still_exits_2_and_gets_a_fix(world):

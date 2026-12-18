@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import socket
+import time
 from pathlib import Path
 
 import httpx
@@ -325,6 +326,304 @@ def test_site_list_and_delete(tmp_path: Path) -> None:
     assert code == 3 and body["error"]["code"] == "site_not_found"
 
 
+def test_site_delete_checks_the_name_before_asking_or_calling(tmp_path: Path) -> None:
+    from satsgate.sitecmd import SiteOptions, run_site
+
+    _account(tmp_path)
+    transport = _Api(lambda _request: httpx.Response(200, json={"ok": True}))
+    bad = "../client/alert-email"
+    confirmed = _Stream()
+    code = run_site(
+        SiteOptions(action="delete", slug=bad, yes=True, json_mode=True, cwd=tmp_path, api_url="https://api.test"),
+        transport=transport,
+        stdout=confirmed,
+        stderr=_Stream(),
+    )
+    body = json.loads(confirmed.getvalue())
+    assert code == 2 and body["ok"] is False and body["status"] == "usage"
+    assert body["error"]["code"] == "invalid_site"
+    assert transport.calls == []
+    unconfirmed = _Stream()
+    code = run_site(
+        SiteOptions(action="delete", slug=bad, json_mode=True, cwd=tmp_path, api_url="https://api.test"),
+        transport=transport,
+        stdout=unconfirmed,
+        stderr=_Stream(),
+    )
+    body = json.loads(unconfirmed.getvalue())
+    assert code == 2 and body["status"] == "usage" and body["error"]["code"] == "invalid_site"
+    assert transport.calls == []
+    human = _Stream(tty=True)
+    err = _Stream(tty=True)
+    code = run_site(
+        SiteOptions(action="delete", slug=bad, cwd=tmp_path, api_url="https://api.test"),
+        transport=transport,
+        stdin=_Stream("y\n", tty=True),
+        stdout=human,
+        stderr=err,
+    )
+    text = human.getvalue() + err.getvalue()
+    assert code == 2 and "[y/N]" not in text and "cannot be a site name" in text
+    assert transport.calls == []
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(200, json={"ok": True})
+
+    named = _Stream()
+    code = run_site(
+        SiteOptions(action="delete", slug="  My-API ", yes=True, json_mode=True, cwd=tmp_path, api_url="https://api.test"),
+        transport=_Api(handler),
+        stdout=named,
+        stderr=_Stream(),
+    )
+    body = json.loads(named.getvalue())
+    assert code == 0 and body["site"] == "my-api" and paths == ["/v1/sites/my-api"]
+
+
+def _gate_folder(root: Path, *, site: str | None = "my-api", routes: dict | None = None) -> None:
+    _account(root)
+    (root / ".satsgate" / "mode.json").write_text(json.dumps({"mode": "gate", "kind": "api"}) + "\n", encoding="utf-8")
+    document: dict = {"version": 1, "api_url": "https://api.test"}
+    if site is not None:
+        document["site"] = site
+    if routes is not None:
+        document["routes"] = routes
+    (root / "satsgate-gate.json").write_text(json.dumps(document) + "\n", encoding="utf-8")
+
+
+def _client_ok() -> dict:
+    return {"ok": True, "client_id": 7, "payee_lightning_address": "merchant@pay.example"}
+
+
+def _rerun_gate(tmp_path: Path, handler, monkeypatch: pytest.MonkeyPatch):
+    from satsgate import init as init_mod
+    from satsgate.init import InitOptions, run_init
+
+    seen: dict = {}
+    real = init_mod._emit
+
+    def wrap(console, run) -> None:
+        seen["run"] = run
+        real(console, run)
+
+    monkeypatch.setattr(init_mod, "_emit", wrap)
+    stdout = _Stream(tty=True)
+    code = run_init(
+        InitOptions(cwd=tmp_path, api_url="https://api.test"),
+        transport=_Api(handler),
+        stdin=_Stream(tty=True),
+        stdout=stdout,
+        stderr=_Stream(tty=True),
+    )
+    return code, stdout.getvalue(), seen["run"]
+
+
+def test_gate_rerun_shows_a_live_site_and_its_prices(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from satsgate.init import _payload
+
+    _gate_folder(tmp_path, routes={"/weather": 15})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/v1/sites/mine"):
+            return httpx.Response(200, json={"sites": [{"slug": "my-api", "activation": {"live": True}}]})
+        return httpx.Response(200, json=_client_ok())
+
+    code, text, run = _rerun_gate(tmp_path, handler, monkeypatch)
+    assert code == 0
+    assert "Hosted gate: site my-api is live" in text
+    assert "Prices:" in text and "Full list:" in text and text.index("Prices:") < text.index("Ready.")
+    assert "Go to Main Menu" in text
+    assert _payload(run)["gate"] == {"site": "my-api", "live": True}
+
+
+def test_gate_rerun_when_the_site_is_not_live(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from satsgate.init import _payload
+
+    _gate_folder(tmp_path, routes={"/weather": 15})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/v1/sites/mine"):
+            return httpx.Response(200, json={"sites": [{"slug": "my-api", "activation": {"live": False}}]})
+        return httpx.Response(200, json=_client_ok())
+
+    code, text, run = _rerun_gate(tmp_path, handler, monkeypatch)
+    assert code == 0
+    assert "Hosted gate: site my-api not live yet" in text
+    assert "Prices:" in text and "Full list:" in text
+    assert "Ready." not in text
+    assert "status to see what is left." in text
+    assert "Go to Main Menu" in text
+    assert _payload(run)["gate"] == {"site": "my-api", "live": False}
+
+
+def test_gate_rerun_when_the_lookup_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from satsgate.init import _payload
+
+    _gate_folder(tmp_path, routes={"/weather": 15})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/v1/sites/mine"):
+            return httpx.Response(500, json={"ok": False})
+        return httpx.Response(200, json=_client_ok())
+
+    code, text, run = _rerun_gate(tmp_path, handler, monkeypatch)
+    assert code == 0
+    assert "Hosted gate: site my-api (could not check right now)" in text
+    assert "Ready." not in text
+    assert "status to see what is left." in text
+    assert _payload(run)["gate"] == {"site": "my-api", "live": None}
+
+
+def test_gate_rerun_when_no_site_is_saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from satsgate.init import _payload
+
+    _gate_folder(tmp_path, site=None, routes=None)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_client_ok())
+
+    code, text, run = _rerun_gate(tmp_path, handler, monkeypatch)
+    assert code == 0
+    assert "Hosted gate: no site set up in this folder." in text
+    assert "init --mode gate to set it up." in text
+    assert "Ready." not in text
+    assert "Prices:" not in text
+    assert _payload(run)["gate"] == {"site": None, "live": None}
+
+
+class _Hold:
+    """First line is an answer. Later reads wait, so a wallet poll can finish first."""
+
+    def __init__(self, first: str = "n\n", later: float = 30.0) -> None:
+        self.first = first
+        self.later = later
+        self.reads = 0
+
+    def isatty(self) -> bool:
+        return True
+
+    def readline(self) -> str:
+        self.reads += 1
+        if self.reads == 1:
+            return self.first
+        time.sleep(self.later)
+        return "\n"
+
+
+def _usdc_rerun(tmp_path: Path, handler, stdin, monkeypatch: pytest.MonkeyPatch):
+    from satsgate import init as init_mod
+    from satsgate.init import InitOptions, run_init
+
+    seen: dict = {}
+    real = init_mod._emit
+
+    def wrap(console, run) -> None:
+        seen["run"] = run
+        real(console, run)
+
+    monkeypatch.setattr(init_mod, "_emit", wrap)
+    stdout = _Stream(tty=True)
+    code = run_init(
+        InitOptions(cwd=tmp_path, api_url="https://api.test", usdc="live"),
+        transport=_Api(handler),
+        stdin=stdin,
+        stdout=stdout,
+        stderr=_Stream(tty=True),
+    )
+    return code, stdout.getvalue(), seen["run"]
+
+
+def _usdc_handler(*, verified_later: bool = False, flagged_later: bool = False):
+    state = {"gets": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/payee/evm/connect"):
+            return httpx.Response(
+                200,
+                json={"ok": True, "connect_url": "https://connect.example/link", "expires_at": int(time.time()) + 3600},
+            )
+        if request.url.path.endswith("/v1/client"):
+            state["gets"] += 1
+            body = {
+                "ok": True,
+                "client_id": 7,
+                "payee_lightning_address": "merchant@pay.example",
+                "payee_evm_verified": False,
+                "payee_flagged": False,
+            }
+            if state["gets"] > 1:
+                body["payee_evm_verified"] = verified_later
+                body["payee_flagged"] = flagged_later
+            return httpx.Response(200, json=body)
+        return httpx.Response(404, json={"ok": False, "error": "missing"})
+
+    return handler
+
+
+def test_focused_usdc_does_not_say_ready_when_the_wallet_is_not_connected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from satsgate import init as init_mod
+    from satsgate.init import _BLOCKED_NEXT_STEP, _payload
+
+    _gate_folder(tmp_path, routes={"/weather": 15})
+    code, text, run = _usdc_rerun(tmp_path, _usdc_handler(), _Stream("n\n", tty=True), monkeypatch)
+    assert code == 0 and "Ready." not in text and "USDC is on" not in text
+    assert "Going on without USDC" in text
+    assert _payload(run)["usdc"]["status"] == "pending"
+    assert _payload(run)["usdc"]["status"] != "on"
+
+    monkeypatch.setattr(init_mod, "_CONNECT_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(init_mod, "_CONNECT_POLL_SECONDS", 0.01)
+    code, text, run = _usdc_rerun(tmp_path, _usdc_handler(), _Hold(), monkeypatch)
+    assert code == 0 and "Ready." not in text
+    assert "was not connected in time" in text
+    assert _payload(run)["usdc"]["status"] == "pending"
+
+    code, text, run = _usdc_rerun(tmp_path, _usdc_handler(flagged_later=True), _Hold(), monkeypatch)
+    body = _payload(run)
+    assert code == 3 and "Ready." not in text and _BLOCKED_NEXT_STEP in text
+    assert body["status"] == "payee_flagged" and body["exit_code"] == 3
+    assert body["error"]["code"] == "payee_flagged"
+    assert body["error"]["message"] == _BLOCKED_NEXT_STEP
+    assert body["usdc"]["status"] != "on"
+
+    code, text, run = _usdc_rerun(tmp_path, _usdc_handler(verified_later=True), _Hold(later=30), monkeypatch)
+    assert code == 0
+    assert text.index("Wallet connected. USDC is on.") < text.index("Ready.")
+    assert _payload(run)["usdc"]["status"] == "on"
+
+
+def test_proxy_empty_listen_is_rejected(capsys: pytest.CaptureFixture[str]) -> None:
+    from satsgate_proxy.__main__ import _parse_listen, main
+
+    with pytest.raises(ValueError):
+        _parse_listen("")
+    with pytest.raises(ValueError):
+        _parse_listen("   ")
+    with pytest.raises(SystemExit) as raised:
+        main(["--listen", ""])
+    assert raised.value.code == 2
+    assert "satsgate-proxy: --listen must be HOST:PORT" in capsys.readouterr().err
+
+
+def test_gate_price_reports_a_gate_error_as_not_ok(tmp_path: Path) -> None:
+    from satsgate.price import PriceOptions, run_price
+
+    _gate_folder(tmp_path, routes={"/weather": 15})
+    out = _Stream()
+    code = run_price(
+        PriceOptions(json_mode=True, cwd=tmp_path, changes=[("/weather", 20)]),
+        transport=_Api(lambda _request: httpx.Response(500, json={"ok": False, "error": "boom"})),
+        stdout=out,
+        stderr=_Stream(),
+    )
+    body = json.loads(out.getvalue())
+    assert body["ok"] is False
+    assert code == body["exit_code"] == 3
+    assert body["status"] == "boom"
+
+
 def test_proxy_port_in_use_and_listen_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     from satsgate_proxy.__main__ import main
 
@@ -393,6 +692,7 @@ def test_status_phrases() -> None:
     from satsgate.status import _balance_line, _reset_phrase, _status_line, _warning_sentence
 
     assert _reset_phrase("2027-01-01T00:00:00Z") == "resets on 1 Jan 2027"
+    assert _reset_phrase("2026-12-18T00:00:00Z") == "resets on 18 Dec 2026"
     line = _balance_line({"balance_msat": 1_000_000, "balance_sats": 1000})
     assert "about 500 paid unlocks at the standard 2-sat rate" in line
     human = _warning_sentence("lud21_not_supported", {})

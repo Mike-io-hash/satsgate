@@ -9,11 +9,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
+from urllib.parse import quote
+
 import httpx
 
 from satsgate import invocation
 from satsgate.closing import emit_menu
 from satsgate.envelope import finish
+from satsgate.gate import GateError, check_slug
 from satsgate.init import (
     DEFAULT_API,
     _Console,
@@ -136,6 +139,21 @@ def run_site(
             stdout=stdout,
         )
     slug = options.slug or ""
+    if action == "delete":
+        try:
+            slug = check_slug(slug)
+        except GateError as stop:
+            return _emit(
+                console,
+                _body(
+                    ok=False,
+                    status="usage",
+                    exit_code=2,
+                    error={"code": stop.code, "message": stop.message, "fix": f"{invocation.cli()} site list"},
+                ),
+                human=human,
+                stdout=stdout,
+            )
     if action == "delete" and not options.yes and not human:
         return _emit(
             console,
@@ -165,7 +183,7 @@ def run_site(
     try:
         with httpx.Client(timeout=20.0, transport=transport, headers={"X-Api-Key": key}) as http:
             if action == "delete":
-                response = http.delete(f"{api_url.rstrip('/')}/v1/sites/{slug}")
+                response = http.delete(f"{api_url.rstrip('/')}/v1/sites/{quote(slug, safe='')}")
             else:
                 response = http.get(f"{api_url.rstrip('/')}/v1/sites/mine")
             try:

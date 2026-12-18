@@ -87,6 +87,8 @@ def log_self_check(log: logging.Logger, line: str) -> None:
 
 def _parse_listen(value: str) -> tuple[str, int]:
     text = value.strip()
+    if not text:
+        raise ValueError(value)
     if text.startswith("["):
         end = text.find("]")
         if end < 2 or not text[end + 1 :].startswith(":"):
@@ -160,7 +162,7 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
-    if args.listen:
+    if args.listen is not None:
         try:
             listen_host, listen_port = _parse_listen(args.listen)
         except ValueError:

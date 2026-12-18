@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
+from urllib.parse import quote
 
 import httpx
 import yaml
@@ -539,7 +540,9 @@ def _gate_block(root: Path, sites: dict[str, Any] | None, api_url: str, key: str
     if item is not None and secret:
         try:
             with httpx.Client(timeout=10.0, transport=transport) as http:
-                response = http.get(f"{api_url.rstrip('/')}/v1/sites/{slug}", headers={"X-Api-Key": key})
+                response = http.get(
+                    f"{api_url.rstrip('/')}/v1/sites/{quote(str(slug), safe='')}", headers={"X-Api-Key": key}
+                )
             fp = ((response.json() or {}).get("site") or {}).get("secret_fingerprint")
             block["secret_matches"] = None if not fp else fp == gate_flow.fingerprint(secret)
         except (httpx.HTTPError, ValueError, AttributeError):
@@ -826,6 +829,9 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
     return lines
 
 
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
 def _reset_phrase(raw: Any) -> str:
     if not isinstance(raw, str) or len(raw) < 10:
         return f"resets {raw}"
@@ -833,7 +839,7 @@ def _reset_phrase(raw: Any) -> str:
         moment = datetime.strptime(raw[:10], "%Y-%m-%d")
     except ValueError:
         return f"resets {raw}"
-    return f"resets on {moment.day} {moment.strftime('%b %Y')}"
+    return f"resets on {moment.day} {_MONTHS[moment.month - 1]} {moment.year}"
 
 
 def _balance_line(body: dict[str, Any]) -> str:

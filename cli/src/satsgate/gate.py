@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -60,6 +60,11 @@ def slug_from_folder(root: Path) -> str:
     if len(raw) < 3:
         raw = "my-api"
     return raw
+
+
+def _site_segment(slug: str) -> str:
+    """One URL segment. A hand-edited site name cannot climb out of /v1/sites/."""
+    return quote(str(slug), safe="")
 
 
 def check_slug(slug: str) -> str:
@@ -231,22 +236,22 @@ class SitesApi:
         return self._call("POST", "/v1/sites", body)
 
     def update(self, slug: str, **fields: Any) -> dict:
-        return self._call("PATCH", f"/v1/sites/{slug}", fields)["site"]
+        return self._call("PATCH", f"/v1/sites/{_site_segment(slug)}", fields)["site"]
 
     def add_route(self, slug: str, path: str, sats: int) -> dict:
-        return self._call("POST", f"/v1/sites/{slug}/routes", {"path": path, "price_sats": sats})["route"]
+        return self._call("POST", f"/v1/sites/{_site_segment(slug)}/routes", {"path": path, "price_sats": sats})["route"]
 
     def set_price(self, slug: str, route_id: int, sats: int) -> dict:
-        return self._call("PATCH", f"/v1/sites/{slug}/routes/{route_id}", {"price_sats": sats})["route"]
+        return self._call("PATCH", f"/v1/sites/{_site_segment(slug)}/routes/{route_id}", {"price_sats": sats})["route"]
 
     def remove_route(self, slug: str, route_id: int) -> None:
-        self._call("DELETE", f"/v1/sites/{slug}/routes/{route_id}")
+        self._call("DELETE", f"/v1/sites/{_site_segment(slug)}/routes/{route_id}")
 
     def verify(self, slug: str) -> dict:
-        return self._call("POST", f"/v1/sites/{slug}/verify-origin")
+        return self._call("POST", f"/v1/sites/{_site_segment(slug)}/verify-origin")
 
     def rotate(self, slug: str) -> dict:
-        return self._call("POST", f"/v1/sites/{slug}/rotate-secret")
+        return self._call("POST", f"/v1/sites/{_site_segment(slug)}/rotate-secret")
 
 
 _CORE_FIXES = {

@@ -153,13 +153,13 @@ def run(options: Any, root: Path, console: Any, *, human: bool, stdout: TextIO, 
         if human and not wanted and not options.dry_run and getattr(console.stdin, "isatty", lambda: False)():
             return _edit_gate_prices(console, api, slug, routes, doc, root)
     except gate_flow.GateError as stop:
-        body.update(status=stop.status, exit_code=stop.exit_code)
+        body.update(ok=False, status=stop.status, exit_code=stop.exit_code)
         body["error"] = {"code": stop.code, "message": stop.message}
         if stop.fix:
             body["error"]["fix"] = stop.fix
             body["next_steps"] = [stop.fix]
     except price_table.CatalogError as exc:
-        body.update(status="usage", exit_code=2)
+        body.update(ok=False, status="usage", exit_code=2)
         body["error"] = {"code": "bad_price", "message": str(exc)}
     finally:
         if api is not None:

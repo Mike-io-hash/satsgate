@@ -4528,6 +4528,76 @@ def _focused_address(
     return True
 
 
+def _gate_price_table(routes: dict[str, Any]) -> price_table.Catalog | None:
+    """The prices line for a hosted gate, from the routes saved in satsgate-gate.json."""
+    table = price_table.new_catalog("api")
+    added = False
+    for path, sats in routes.items():
+        if not isinstance(path, str) or isinstance(sats, bool) or not isinstance(sats, int):
+            continue
+        try:
+            price_table.apply_change(table, path, sats, source="edited")
+        except price_table.CatalogError:
+            continue
+        added = True
+    return table if added else None
+
+
+def _summarize_hosted_gate(
+    options: InitOptions, console: _Console, transport: Any, run: _Run, root: Path, key: str
+) -> None:
+    """One line for the site in this folder, plus its prices. A lookup that fails does not fail the run."""
+    doc = gate_flow.read_gate_file(root)
+    slug: str | None = None
+    routes: dict[str, Any] = {}
+    if isinstance(doc, dict):
+        raw = doc.get("site")
+        if isinstance(raw, str):
+            try:
+                slug = gate_flow.check_slug(raw)
+            except gate_flow.GateError:
+                slug = None
+        saved = doc.get("routes")
+        if isinstance(saved, dict):
+            routes = saved
+    state = "missing"
+    if slug:
+        from satsgate.status import _sites
+
+        looked = _sites(run.api_url, key, transport)
+        if looked is None:
+            state = "unknown"
+        else:
+            item = next((row for row in looked.get("items") or [] if row.get("slug") == slug), None)
+            if item is None:
+                slug = None
+                state = "missing"
+            else:
+                state = "live" if item.get("live") else "waiting"
+    if state == "live":
+        line = f"Hosted gate: site {slug} is live"
+        run.gate = {"site": slug, "live": True}
+    elif state == "waiting":
+        line = f"Hosted gate: site {slug} not live yet"
+        run.gate = {"site": slug, "live": False}
+    elif state == "unknown":
+        line = f"Hosted gate: site {slug} (could not check right now)"
+        run.gate = {"site": slug, "live": None}
+    else:
+        line = f"Hosted gate: no site set up in this folder. Run {invocation.cli()} init --mode gate to set it up."
+        run.gate = {"site": None, "live": None}
+    if not console.human:
+        return
+    console.say(line)
+    table = _gate_price_table(routes)
+    if table is not None:
+        console.say(f"{_price_summary(table, options)} Full list: {invocation.cli()} price")
+    if state == "live" and run.exit_code == 0:
+        console.say("Ready.")
+    else:
+        console.say(f"Run {invocation.cli()} status to see what is left.")
+
+
 def _store_usdc_mode(options: InitOptions, root: Path, existing: _Existing, api_url: str, mode: str) -> None:
     """Turn USDC on or off in the saved price file. A mode that is already saved is left as it is."""
     if options.mode in {"protect", "sdk"}:
@@ -4590,8 +4660,26 @@ def _focused_usdc(
                 pass
         if _wait_for_wallet(console, client, int(link.get("expires_at") or 0), run=run):
             run.evm_verified = True
+            run.usdc_status = "on"
+            run.x402 = True
             _store_usdc_mode(options, root, existing, run.api_url, request)
-        console.say("Ready.")
+            console.say("Ready.")
+        elif run.payee_flagged:
+            _fail(
+                run,
+                code="payee_flagged",
+                step="usdc",
+                message=_BLOCKED_NEXT_STEP,
+                exit_code=3,
+                status="payee_flagged",
+            )
+            run.fix = f"{invocation.cli()} status"
+            if run.error is not None:
+                run.error["fix"] = run.fix
+        else:
+            run.usdc_status = "pending"
+            run.usdc_mode = request
+            run.x402 = False
     finally:
         client.close()
     return True
@@ -4638,7 +4726,8 @@ def _focused_summary(
                 running = False
         console.say(f"Proxy {host}:{port}: {'running' if running else 'not running'}")
     elif mode == "gate":
-        console.say("Hosted gate: site not live yet")
+        _summarize_hosted_gate(options, console, sdk_transport, run, root, key)
+        return True
     elif mode == "protect":
         console.say("App: not checked from here")
     else:
