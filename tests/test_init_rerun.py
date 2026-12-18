@@ -256,7 +256,7 @@ def test_t_c_5_8_human_answers_reach_the_same_end_state(tmp_path: Path) -> None:
     human = tmp_path / "human"
     agent.mkdir()
     human.mkdir()
-    stdin = Scripted(["\n", "\n", "merchant@pay.example\n", "n\n", "\n", "n\n"], tty=True)
+    stdin = Scripted(["\n", "\n", "human@pay.example\n", "n\n", "\n", "n\n"], tty=True)
     try:
         agent_code, agent_body, _out, _err = invoke(agent, transport)
         human_code, _human_body, human_out, _human_err = invoke(
@@ -287,8 +287,12 @@ def test_t_c_5_8_human_answers_reach_the_same_end_state(tmp_path: Path) -> None:
             "mode": stat.S_IMODE((root / ".env").stat().st_mode) == 0o600,
         }
 
-    assert shape(agent) == shape(human)
-    assert shape(agent)["payee"] == ADDRESS
+    agent_shape = shape(agent)
+    human_shape = shape(human)
+    assert agent_shape["payee"] == ADDRESS
+    assert human_shape["payee"] == "human@pay.example"
+    agent_shape["payee"] = human_shape["payee"] = None
+    assert agent_shape == human_shape
 
 
 def test_t_c_5_10_symlink_targets_are_not_written(tmp_path: Path) -> None:

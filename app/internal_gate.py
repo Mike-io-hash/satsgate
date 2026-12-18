@@ -436,6 +436,7 @@ def _lock_lightning_offer(
     plan: dict,
     pay_to: str | None,
     client_id: int,
+    api_key_id: int | None = None,
     resource: str,
     resource_url: str,
     buyer_ip_hash: str | None,
@@ -511,6 +512,7 @@ def _lock_lightning_offer(
         offer = db_x402.create_offer(
             config.DB_PATH,
             client_id=client_id,
+            api_key_id=api_key_id,
             resource=resource,
             resource_url=resource_url,
             buyer_ip_hash=buyer_ip_hash,

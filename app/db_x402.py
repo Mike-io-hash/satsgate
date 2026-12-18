@@ -656,6 +656,7 @@ def create_offer(
     expires_at: int | None = None,
     enforce: bool = True,
     grant_credits: int | None = None,
+    api_key_id: int | None = None,
     now: int | None = None,
 ) -> dict:
     now = int(time.time()) if now is None else int(now)
@@ -701,12 +702,13 @@ def create_offer(
               rate_num, rate_den, rate_fetched_at, expires_at, max_uses, access_seconds, payment_hash,
               scheme, network, asset, pay_to, requirements_json, buyer_ip_hash, created_at,
               resource_url, grant_credits
-            ) VALUES(?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 offer_id,
                 int(client_id),
                 resource,
+                None if api_key_id is None else int(api_key_id),
                 price_currency,
                 None if amount_sats is None else int(amount_sats),
                 None if amount_usd_atomic is None else int(amount_usd_atomic),
@@ -866,6 +868,7 @@ def _offer_dict(row) -> dict:
         "id": row["id"],
         "client_id": int(row["client_id"]),
         "resource": row["resource"],
+        "api_key_id": None if row["api_key_id"] is None else int(row["api_key_id"]),
         "price_currency": row["price_currency"],
         "amount_sats": None if row["amount_sats"] is None else int(row["amount_sats"]),
         "amount_usd_atomic": None if row["amount_usd_atomic"] is None else int(row["amount_usd_atomic"]),

@@ -764,3 +764,222 @@ def test_geoblock_suspension_and_project_ofac(tmp_path: Path, monkeypatch: pytes
         with module.db._connect(module.config.DB_PATH) as conn:
             flagged_at = conn.execute("SELECT payee_flagged_at FROM clients WHERE id = 1").fetchone()[0]
         assert flagged_at is not None
+
+
+def _project_evm(http: TestClient, key: str, name: str, account) -> str:
+    from eth_account.messages import encode_defunct
+
+    challenge = http.post(
+        f"/v1/projects/{name}/payee/evm/challenge",
+        headers=_headers(key),
+        json={"address": account.address},
+    )
+    assert challenge.status_code == 200, challenge.text
+    signed = account.sign_message(encode_defunct(text=challenge.json()["message"]))
+    hexed = signed.signature.hex()
+    signature = hexed if hexed.startswith("0x") else "0x" + hexed
+    saved = http.post(
+        f"/v1/projects/{name}/payee/evm",
+        headers=_headers(key),
+        json={"address": account.address, "signature": signature},
+    )
+    assert saved.status_code == 200, saved.text
+    return account.address
+
+
+def _x402_challenge(http: TestClient, key: str, resource: str = "notes/1") -> dict:
+    offered = http.post(
+        "/v1/paywall/challenge",
+        headers=_headers(key),
+        json={
+            "resource": resource,
+            "amount_sats": 21,
+            "x402": True,
+            "x402_mode": "test",
+            "resource_url": f"https://origin.example/{resource}",
+        },
+    )
+    assert offered.status_code == 200, offered.text
+    body = offered.json()
+    assert body.get("x402", {}).get("payTo")
+    return body
+
+
+def test_project_usdc_quote_uses_the_project_evm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A project key quotes its own verified EVM address, then the account address when it has none."""
+    from eth_account import Account
+    from test_x402 import _load_app as load_priced
+    from test_x402 import _patch_dns as patch_dns
+    from test_x402 import _verify_payee
+
+    module = load_priced(tmp_path, SATSGATE_FREE_QUOTA="500", SATSGATE_OFAC_EVM_FILE=str(tmp_path / "no-ofac.txt"))
+    patch_dns(monkeypatch, module)
+    with TestClient(module.app) as http:
+        key = _open_account(http)
+        freight = _project(http, key, "freight-api")
+        own = Account.create()
+        _project_evm(http, key, "freight-api", own)
+        quoted = _x402_challenge(http, freight["api_key"])
+        assert quoted["x402"]["payTo"] == own.address
+
+        account_wallet = Account.create()
+        _verify_payee(http, key, account_wallet)
+        project_wallet = Account.create()
+        weather = _project(http, key, "weather-mcp")
+        _project_evm(http, key, "weather-mcp", project_wallet)
+        project_quote = _x402_challenge(http, weather["api_key"], "weather/now")
+        assert project_quote["x402"]["payTo"] == project_wallet.address
+        account_quote = _x402_challenge(http, key, "account/now")
+        assert account_quote["x402"]["payTo"] == account_wallet.address
+
+        plain = _project(http, key, "plain-api")
+        fallback = _x402_challenge(http, plain["api_key"], "plain/now")
+        assert fallback["x402"]["payTo"] == account_wallet.address
+
+
+def _lightning(http: TestClient, key: str, resource: str = "notes/1") -> dict:
+    offered = http.post(
+        "/v1/paywall/challenge",
+        headers=_headers(key),
+        json={"resource": resource, "amount_sats": 21},
+    )
+    assert offered.status_code == 200, offered.text
+    body = offered.json()
+    preimage = http.get(f"/dev/mock/pay/{body['payment_hash']}").json()["preimage"]
+    body["authorization"] = f"L402 {body['macaroon']}:{preimage}"
+    return body
+
+
+def _reject_foreign(http: TestClient, key: str, body: dict) -> None:
+    headers = {**_headers(key), "Authorization": body["authorization"]}
+    verified = http.post(
+        "/v1/paywall/verify",
+        headers=headers,
+        json={"expected_resource": body["resource"]},
+    )
+    assert verified.status_code == 401 and verified.json()["error"] == "client mismatch"
+    status = http.get(
+        f"/v1/paywall/status/{body['payment_hash']}",
+        headers=headers,
+        params={"expected_resource": body["resource"]},
+    )
+    assert status.status_code == 401 and status.json()["error"] == "client mismatch"
+    charged = http.post(
+        "/v1/paywall/charge",
+        headers=headers,
+        json={"expected_resource": body["resource"], "payment_hash": body["payment_hash"]},
+    )
+    assert charged.status_code == 401 and charged.json()["error"] == "client mismatch"
+
+
+def test_project_key_cannot_unlock_another_projects_challenge(tmp_path: Path) -> None:
+    module = _load_app(tmp_path)
+    with TestClient(module.app) as http:
+        key = _open_account(http)
+        http.post(
+            "/v1/client/payee",
+            headers=_headers(key),
+            json={"payee_lightning_address": "merchant@pay.example"},
+        )
+        first = _project(http, key, "freight-api")
+        second = _project(http, key, "weather-mcp")
+        foreign = _lightning(http, second["api_key"], "notes/1")
+        _reject_foreign(http, first["api_key"], foreign)
+        owned = http.post(
+            "/v1/paywall/verify",
+            headers={**_headers(second["api_key"]), "Authorization": foreign["authorization"]},
+            json={"expected_resource": "notes/1"},
+        )
+        assert owned.status_code == 200, owned.text
+        account_level = _lightning(http, key, "account/1")
+        _reject_foreign(http, first["api_key"], account_level)
+        by_account = http.post(
+            "/v1/paywall/verify",
+            headers={**_headers(key), "Authorization": account_level["authorization"]},
+            json={"expected_resource": "account/1"},
+        )
+        assert by_account.status_code == 200, by_account.text
+        project_again = _lightning(http, second["api_key"], "notes/2")
+        by_account_on_project = http.post(
+            "/v1/paywall/verify",
+            headers={**_headers(key), "Authorization": project_again["authorization"]},
+            json={"expected_resource": "notes/2"},
+        )
+        assert by_account_on_project.status_code == 200, by_account_on_project.text
+        with sqlite3.connect(module.config.DB_PATH) as conn:
+            spent = conn.execute("SELECT COUNT(*) FROM verifications").fetchone()[0]
+        assert spent == 3
+
+
+def test_project_key_cannot_settle_another_projects_usdc_offer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from eth_account import Account
+    from test_x402 import _install_poster, _patch_dns as patch_dns, _payload, _poster
+    from test_x402 import _load_app as load_priced
+    from test_x402 import _verify_payee
+
+    module = load_priced(tmp_path, SATSGATE_FREE_QUOTA="500", SATSGATE_OFAC_EVM_FILE=str(tmp_path / "no-ofac.txt"))
+    patch_dns(monkeypatch, module)
+    buyer = Account.create()
+    _calls, post = _poster(buyer)
+    _install_poster(post)
+    with TestClient(module.app) as http:
+        key = _open_account(http)
+        _verify_payee(http, key, Account.create())
+        http.post(
+            "/v1/client/payee",
+            headers=_headers(key),
+            json={"payee_lightning_address": "merchant@pay.example"},
+        )
+        first = _project(http, key, "freight-api")
+        second = _project(http, key, "weather-mcp")
+        offered = _x402_challenge(http, second["api_key"], "notes/1")
+        encoded = _payload(offered["payment_required"], buyer, offered["x402"]["expires_at"])
+        body = {
+            "resource": "notes/1",
+            "resource_url": "https://origin.example/notes/1",
+            "payment_signature": encoded,
+        }
+        with sqlite3.connect(module.config.DB_PATH) as conn:
+            before = conn.execute("SELECT COUNT(*) FROM x402_authorizations").fetchone()[0]
+        for path in ("/v1/paywall/x402/verify", "/v1/paywall/x402/settle"):
+            refused = http.post(path, headers=_headers(first["api_key"]), json=body)
+            assert refused.status_code == 401 and refused.json()["error"] == "client mismatch", path
+        with sqlite3.connect(module.config.DB_PATH) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM x402_authorizations").fetchone()[0] == before
+        served = http.post("/v1/paywall/x402/verify", headers=_headers(second["api_key"]), json=body)
+        assert served.status_code == 200 and served.json()["serve"] is True, served.text
+        settled = http.post("/v1/paywall/x402/settle", headers=_headers(second["api_key"]), json=body)
+        assert settled.status_code == 200, settled.text
+
+        account_offer = _x402_challenge(http, key, "account/1")
+        account_encoded = _payload(
+            account_offer["payment_required"],
+            buyer,
+            account_offer["x402"]["expires_at"],
+            authorization={"nonce": "0x" + "cd" * 32},
+        )
+        account_body = {
+            "resource": "account/1",
+            "resource_url": "https://origin.example/account/1",
+            "payment_signature": account_encoded,
+        }
+        refused_account = http.post(
+            "/v1/paywall/x402/verify", headers=_headers(first["api_key"]), json=account_body
+        )
+        assert refused_account.status_code == 401 and refused_account.json()["error"] == "client mismatch"
+        account_served = http.post("/v1/paywall/x402/verify", headers=_headers(key), json=account_body)
+        assert account_served.status_code == 200 and account_served.json()["serve"] is True, account_served.text
+
+        other_buyer = Account.create()
+        _install_poster(_poster(other_buyer)[1])
+        project_offer = _x402_challenge(http, second["api_key"], "notes/2")
+        project_encoded = _payload(project_offer["payment_required"], other_buyer, project_offer["x402"]["expires_at"])
+        project_body = {
+            "resource": "notes/2",
+            "resource_url": "https://origin.example/notes/2",
+            "payment_signature": project_encoded,
+        }
+        account_on_project = http.post("/v1/paywall/x402/verify", headers=_headers(key), json=project_body)
+        assert account_on_project.status_code == 200 and account_on_project.json()["serve"] is True, account_on_project.text

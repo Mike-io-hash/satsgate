@@ -3139,6 +3139,38 @@ def _with_powered_by(body: dict, client: db.Client, asked: bool) -> dict:
     return out
 
 
+def _effective_evm_payee(auth: db_keys.Principal) -> str | None:
+    """Verified EVM payee for this caller. A project address wins over the account.
+
+    A flagged account has no payable address. An account key keeps the account address.
+    """
+    if auth.client.payee_flagged_at is not None:
+        return None
+    if auth.project_id is None:
+        return db_x402.payee_verified(config.DB_PATH, client_id=auth.client.id)
+    from .db_projects import resolve_project_payee
+
+    with db._connect(config.DB_PATH) as conn:
+        _lightning, evm = resolve_project_payee(conn, auth.client.id, int(auth.project_id))
+    if not evm:
+        return None
+    return x402_mod.checksum_address(evm[0])
+
+
+def _offer_project_id(offer: dict) -> int | None:
+    """Project that created this offer, from its key or from a hosted-gate site."""
+    with db._connect(config.DB_PATH) as conn:
+        api_key_id = offer.get("api_key_id")
+        if api_key_id is not None:
+            row = conn.execute("SELECT project_id FROM api_keys WHERE id = ?", (int(api_key_id),)).fetchone()
+            if row is None or row["project_id"] is None:
+                return None
+            return int(row["project_id"])
+        return db_x402._project_id_for_charge(
+            conn, resource=str(offer.get("resource") or ""), api_key_id=None
+        )
+
+
 def _attach_x402_quote(
     lightning_body: dict,
     body: PaywallChallengeIn,
@@ -3150,7 +3182,7 @@ def _attach_x402_quote(
     """Keep the Lightning challenge and attach the locked USDC quote when a rate exists."""
     from . import x402_service
 
-    pay_to = db_x402.payee_verified(config.DB_PATH, client_id=auth.client.id)
+    pay_to = _effective_evm_payee(auth)
     if not pay_to:
         return JSONResponse(
             status_code=400,
@@ -3182,6 +3214,7 @@ def _attach_x402_quote(
         plan=plan,
         pay_to=pay_to,
         client_id=auth.client.id,
+        api_key_id=auth.api_key_id,
         resource=body.resource,
         resource_url=resource_url,
         buyer_ip_hash=buyer_hash,
@@ -3256,7 +3289,7 @@ def v1_paywall_challenge(
                 content={"ok": False, "error": "invalid_resource_url"},
                 headers={"Cache-Control": "no-store"},
             )
-        if not db_x402.payee_verified(config.DB_PATH, client_id=auth.client.id):
+        if not _effective_evm_payee(auth):
             return JSONResponse(
                 status_code=400,
                 content={"ok": False, "error": "payee_evm_not_verified"},
@@ -3647,6 +3680,7 @@ def _unlock_paywall(
     mode: str = "settle",
     receipt_site: dict | None = None,
     receipt_route: dict | None = None,
+    project_id: int | None = None,
 ) -> JSONResponse | dict:
     if payee_flags.paid_service_paused(client.id):
         return _paid_service_paused_response()
@@ -3676,6 +3710,10 @@ def _unlock_paywall(
     row = db.get_paywall_challenge(config.DB_PATH, token_hash)
     if row is None or int(row["client_id"]) != int(client.id):
         raise L402Error("client mismatch")
+    if project_id is not None:
+        stored_project = row["project_id"]
+        if stored_project is None or int(stored_project) != int(project_id):
+            raise L402Error("client mismatch")
     issued_resource = str(row["resource"])
     if issued_resource != expected_resource or payload.get("res") != expected_resource:
         return _resource_mismatch_response(expected_resource=expected_resource, resource=issued_resource)
@@ -3893,6 +3931,7 @@ def v1_paywall_verify(
             api_key_id=auth.api_key_id,
             consume=bool(body.consume),
             mode="confirm" if body.charge is False else "settle",
+            project_id=auth.project_id,
         )
     except L402Error as e:
         return _paywall_auth_error(e, expected_resource=body.expected_resource)
@@ -3955,6 +3994,7 @@ def v1_paywall_status(
             api_key_id=auth.api_key_id,
             consume=bool(consume),
             mode="confirm" if charge is False else "settle",
+            project_id=auth.project_id,
         )
     except L402Error as e:
         return _paywall_auth_error(e, expected_resource=expected_resource)
@@ -4000,6 +4040,7 @@ def v1_paywall_charge(
             api_key_id=auth.api_key_id,
             consume=False,
             mode="deliver",
+            project_id=auth.project_id,
         )
     except L402Error as e:
         return _paywall_auth_error(e, expected_resource=body.expected_resource)
@@ -4066,6 +4107,13 @@ def _paywall_x402(
         test_offer = network == x402_mod.network_for_mode("test")
     except x402_mod.X402Error:
         test_offer = False
+    else:
+        if auth.project_id is not None and _offer_project_id(offer) != int(auth.project_id):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "error": "client mismatch"},
+                headers={"Cache-Control": "no-store"},
+            )
     try:
         if settle:
             result = x402_service.settle_payment(

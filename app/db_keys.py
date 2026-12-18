@@ -26,8 +26,8 @@ from dataclasses import dataclass
 from .db import Client, _client_from_row, _connect, hash_api_key
 
 # Account keys are "sg_" + token. Restricted keys are "sgr_" + token.
-# Project keys are "sgp_" + token. "sgp_" starts with "sg_", so project is
-# tested before account. "sgr_" does not start with "sg_".
+# Project keys are "sgp_" + token. "sgp_" starts with "sg", not "sg_",
+# and key_kind tests "sgp_" before "sg_".
 ACCOUNT_KEY_PREFIX = "sg_"
 RESTRICTED_KEY_PREFIX = "sgr_"
 PROJECT_KEY_PREFIX = "sgp_"
