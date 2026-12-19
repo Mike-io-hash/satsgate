@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-18
 
+CLI `satsgate` 0.18.0, `satsgate-proxy` 0.21.5, and core 0.22.2. One Satsgate account for every project on this computer, a project dashboard, and the 2026-12-18 terms. No API or database changes; no new dependencies or environment variables.
+
+### Added
+- A global account in the user folder (`~/.satsgate/` on Linux and macOS, `%USERPROFILE%\.satsgate\` on Windows). The account key is never written into a project folder.
+- Projects under that account: `satsgate project list|create|status|payee|rotate-key|delete`, `satsgate account`, and `satsgate account rotate-key`.
+- `satsgate --project <name>` from any directory, using the local folder map in `~/.satsgate/projects.json`.
+- A clean cut for folders that still use the 0.17 format (one account per folder). Nothing is migrated in silence: a person chooses, and an agent gets `legacy_folder_format` with the exact commands.
+- Hosted gate terms dated 2026-12-18, covering accounts and projects. The 2026-12-10 text stays at `https://satsgate.org/terms/2026-12-10`.
+
+### Changed
+- `satsgate init` creates or reuses the global account, then creates a project and writes the project key (`sgp_`) to `.env`.
+- Outside a project folder, `satsgate` and `satsgate status` show the account card and the project list.
+- Inside a project folder, the menu and project views show `Project <name> · account <preview> · Mode <mode>`.
+- Cards for the menu, status, prices, and top-up use cyan titles and borders. Saved prices use a green card. USDC `on` is green and `off` is red.
+- `satsgate` 0.18.0 requires `satsgate-proxy>=0.21.5`.
+
+### Fixed
+- `satsgate-proxy` 0.21.5 stops cleanly on Ctrl+C, including the Windows shutdown path, and prints `satsgate-proxy: stopped.`
+- `satsgate topup` says `Cancelled. Nothing was created.` when Ctrl+C happens before an invoice exists.
+- `satsgate topup --check` with no unpaid top-up tells a person to run `satsgate topup`.
+
+## [Package release] - 2026-12-18
+
 CLI `satsgate` 0.17.1, `satsgate-proxy` 0.21.4, core 0.22.1 and connect page 0.18.5. Clarity and visual fixes from a real Windows test. No API, database, SDK, hosted gate, or MCP changes; no new dependencies or environment variables.
 
 ### Changed

@@ -77,10 +77,12 @@ def _account(core: Core, root: Path) -> str:
     opened = core.http.post("/v1/accounts", json={})
     assert opened.status_code == 201, opened.text
     key = opened.json()["api_key"]
-    folder = root / ".satsgate"
-    folder.mkdir(parents=True)
+    folder = Path.home() / ".satsgate"
+    folder.mkdir(parents=True, exist_ok=True)
     (folder / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY={key}\n", encoding="utf-8")
     os.chmod(folder / "account.env", 0o600)
+    project = root / ".satsgate"
+    project.mkdir(parents=True, exist_ok=True)
     return key
 
 
@@ -208,21 +210,21 @@ def test_account_discovery_validates_the_key_before_any_invoice(tmp_path: Path) 
 
         restricted = tmp_path / "restricted"
         key = _account(core, restricted)
-        (restricted / ".satsgate" / "account.env").write_text("SATSGATE_API_KEY=sgr_only\n", encoding="utf-8")
+        (Path.home() / ".satsgate" / "account.env").write_text("SATSGATE_API_KEY=sgr_only\n", encoding="utf-8")
         before = len(core.transport.requests)
         code, body, text, err = _run(core, restricted, sats="1000")
         assert code == 2 and body["error"]["code"] == "restricted_key"
         assert len(core.transport.requests) == before
         assert "sgr_only" not in text + err
 
-        (restricted / ".satsgate" / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY=sgr_{key[3:]}\n", encoding="utf-8")
+        (Path.home() / ".satsgate" / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY=sgr_{key[3:]}\n", encoding="utf-8")
         code, body, _text, _err = _run(core, restricted, sats="1000")
         assert body["error"]["code"] == "restricted_key"
 
         rejected = tmp_path / "rejected"
         rejected.mkdir()
-        folder = rejected / ".satsgate"
-        folder.mkdir()
+        folder = Path.home() / ".satsgate"
+        folder.mkdir(parents=True, exist_ok=True)
         (folder / "account.env").write_text("SATSGATE_ACCOUNT_KEY=sg_not-a-real-key\n", encoding="utf-8")
         core.transport.requests.clear()
         code, body, text, err = _run(core, rejected, sats="1000")
@@ -242,7 +244,7 @@ def test_account_discovery_validates_the_key_before_any_invoice(tmp_path: Path) 
 
         other = tmp_path / "named"
         secret = _account(core, other)
-        code, body, text, err = _run(core, other, sats="1", account_env=str(other / ".satsgate" / "account.env"))
+        code, body, text, err = _run(core, other, sats="1", account_env=str(Path.home() / ".satsgate" / "account.env"))
         assert code == 2 and body["error"]["code"] == "amount_too_small"
         assert "The minimum is 1000 sats." in body["error"]["message"]
         assert secret not in text + err

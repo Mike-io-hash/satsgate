@@ -1,6 +1,8 @@
-"""CLI 0.17.1 and proxy 0.21.4: menu, sub-flows, email, site, and a busy listen port."""
+"""CLI 0.18.0 and proxy 0.21.5: menu, sub-flows, email, site, and a busy listen port."""
 
 from __future__ import annotations
+
+from account_home import account_env
 
 import io
 import json
@@ -36,7 +38,8 @@ def test_menu_and_help_share_one_registry() -> None:
     assert descriptions["price"] == "See your routes and change their prices"
     assert descriptions["email"] == "Get alerts by email (recommended)"
     assert descriptions["site"] == "List or delete your hosted gate sites"
-    assert "account" not in descriptions and "project" not in descriptions
+    assert descriptions["project"] == "List, create, configure, rotate keys, or delete projects"
+    assert descriptions["account"] == "View your global account or rotate your account key"
     cursor = 0
     for name, summary in rows:
         found = text.index(summary, cursor)
@@ -184,9 +187,15 @@ class _Api(httpx.BaseTransport):
 
 
 def _account(root: Path, key: str = "sg_test_account_key_value") -> None:
-    folder = root / ".satsgate"
-    folder.mkdir()
+    folder = Path.home() / ".satsgate"
+    folder.mkdir(parents=True, exist_ok=True)
     (folder / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY={key}\n", encoding="utf-8")
+    project = root / ".satsgate"
+    project.mkdir(exist_ok=True)
+    (project / "project.json").write_text(
+        '{"name": "my-project", "id": 1, "account_fingerprint": "", "modes": ["proxy"]}\n',
+        encoding="utf-8",
+    )
 
 
 def test_email_sets_and_removes(tmp_path: Path) -> None:
@@ -236,8 +245,10 @@ def test_email_sets_and_removes(tmp_path: Path) -> None:
     body = json.loads(removed.getvalue())
     assert code == 0 and body["status"] == "removed"
     missing = _Stream()
-    code = run_email(EmailOptions(address="a@b.c", json_mode=True, cwd=tmp_path / "empty", api_url="https://api.test"), stdout=missing, stderr=_Stream())
     (tmp_path / "empty").mkdir()
+    import shutil
+
+    shutil.rmtree(Path.home() / ".satsgate", ignore_errors=True)
     code = run_email(
         EmailOptions(address="a@b.c", json_mode=True, cwd=tmp_path / "empty", api_url="https://api.test"),
         stdout=missing,
@@ -384,7 +395,7 @@ def test_site_delete_checks_the_name_before_asking_or_calling(tmp_path: Path) ->
 
 
 def _gate_folder(root: Path, *, site: str | None = "my-api", routes: dict | None = None, free: list | None = None) -> None:
-    if not (root / ".satsgate" / "account.env").is_file():
+    if not account_env().is_file():
         _account(root)
     (root / ".satsgate" / "mode.json").write_text(json.dumps({"mode": "gate", "kind": "api"}) + "\n", encoding="utf-8")
     document: dict = {"version": 1, "api_url": "https://api.test"}

@@ -1,6 +1,6 @@
 # Satsgate hosted gate: terms of use
 
-Effective date: 2026-12-10.
+Effective date: 2026-12-18.
 
 These terms cover the hosted gate at `https://gate.satsgate.org` and the prepaid balance a vendor holds with Satsgate. They are the agreement for that service as of the effective date above. If you do not accept a new version, stop using the service, unless that version says that an earlier version you accepted still applies.
 
@@ -24,21 +24,23 @@ A buyer who is an agent can pay a Lightning invoice to any Lightning Address. A 
 
 ## Vendor content
 
-The vendor is solely responsible for the content, services, and conduct of any site or route they connect to Satsgate. Satsgate does not review, host, or deliver that content. After payment, the buyer redeems a receipt at the vendor's own origin.
+The vendor is solely responsible for the content, services, payout addresses, and conduct of any site, project, or route they connect to Satsgate. Satsgate does not review, host, or deliver that content. After payment, the buyer redeems a receipt at the vendor's own origin.
 
 A route may be an HTTP API or a tool on a remote MCP server. A successful paid call to such a tool is a live unlock. It uses the same prepaid balance and the same monthly free quota.
 
-## Accounts
+## Accounts and projects
 
 A vendor may open an account without paying and without giving personal data. Email is optional and is used only for security alerts and balance alerts the vendor asked for.
 
+An account may contain one or more projects, each with its own project API key and optional payout addresses. Projects are part of the account, and the account holder is responsible for all of its projects and for safeguarding both the account API key and every project API key. All projects under an account share that account's prepaid balance and monthly free quota.
+
 Test mode is free. It does not debit the prepaid balance and it does not use the monthly free quota.
 
-The `satsgate init` command opens that free account, can create a test route, and can run a free test payment. It does not debit the prepaid balance.
+The `satsgate init` command opens that free account or reuses an existing account, can create a project and a test route, and can run a free test payment. It does not debit the prepaid balance.
 
 ## Live unlocks
 
-Each account has 500 free successful live unlocks per UTC calendar month. Unused free unlocks do not carry over. They reset at 00:00:00 UTC on day 1. Accounts that settle to the same verified EVM address or the same Lightning Address share one monthly quota.
+Each account has 500 free successful live unlocks per UTC calendar month, shared across all of its projects. Unused free unlocks do not carry over. They reset at 00:00:00 UTC on day 1. Accounts that settle to the same verified EVM address or the same Lightning Address share one monthly quota.
 
 After the free quota, Satsgate charges 2 sats per successful live unlock, capped at 10% of the item. On USDC, until batch settlement exists, the charge is also at least US$0.001. No date is promised for batch settlement. Lightning does not use that floor.
 
@@ -47,7 +49,6 @@ After the free quota, Satsgate charges 2 sats per successful live unlock, capped
 The prepaid balance is a closed-loop credit counted in millisatoshis. It is not money. It is not redeemable for sats, USDC, or fiat. It does not expire. The monthly free quota does expire, as described above.
 
 A top-up has a minimum (1,000 sats on Lightning, US$1 on USDC). A bonus may apply to a single top-up. It is not stacked and it is not based on lifetime volume. Referral credit is separate from the bonus; see Referral program. If the BTC accounting rate is missing or older than one hour, a USDC top-up is rejected. Lightning top-ups are not.
-
 
 ## Referral program
 
@@ -77,7 +78,7 @@ Satsgate does not provide its service to vendors or buyers located in, resident 
 
 EVM payout addresses are checked against a sanctions list. A receipt lasts up to 24 hours. After it expires, or after its uses are spent, the buyer needs a new payment.
 
-Satsgate has no duty to monitor vendor content or activity. It may disable a site or account used for illegal or sanctioned activity.
+Satsgate has no duty to monitor vendor content or activity. It may disable a site, project, or account used for illegal or sanctioned activity.
 
 These checks are reasonable efforts. They are not a guarantee that every request from a blocked country or region is detected. Nothing in this section limits the vendor's own responsibility to comply with sanctions laws that apply to the vendor.
 
@@ -93,4 +94,4 @@ Buyers do not get Satsgate accounts. Satsgate does not collect buyer personal da
 
 A new version is identified by its effective date. If you do not accept it, stop using the service, unless the new version says that an earlier version you accepted still applies.
 
-The version of 2026-11-27 remains available at `https://satsgate.org/terms/2026-11-27`.
+The versions of 2026-11-27 and 2026-12-10 remain available at `https://satsgate.org/terms/2026-11-27` and `https://satsgate.org/terms/2026-12-10`.

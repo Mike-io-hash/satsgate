@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from account_home import account_env, account_key
+
 import json
 import os
 import stat
@@ -111,7 +113,7 @@ def test_t_c_5_3_existing_yaml_is_not_overwritten(tmp_path: Path) -> None:
     assert body["error"]["code"] == "file_exists"
     assert target.read_bytes() == before
     assert posts(transport, "/v1/accounts") == []
-    assert not (work / ".satsgate" / "account.env").exists()
+    assert not account_env().exists()
     assert not (work / ".env").exists()
 
 
@@ -130,10 +132,10 @@ def test_t_c_5_4_env_appends_missing_keys_and_conflicts_stop(tmp_path: Path) -> 
         text = env.read_text(encoding="utf-8")
         assert code == 0, body
         assert text.startswith("HELLO=world\nKEEP=1\n")
-        assert "SATSGATE_API_KEY=sgr_" in text
+        assert "SATSGATE_API_KEY=sgp_" in text
         assert "SATSGATE_ORIGIN_SECRET=" in text
         assert stat.S_IMODE(env.stat().st_mode) == 0o640
-        conflict = "HELLO=world\nSATSGATE_API_KEY=sgr_not-the-saved-key\n"
+        conflict = "HELLO=world\nSATSGATE_API_KEY=sgp_not-the-saved-key\n"
         env.write_text(conflict, encoding="utf-8")
         os.chmod(env, 0o640)
         again, again_body, _out2, _err2 = invoke(work, transport)
@@ -156,7 +158,7 @@ def test_t_c_5_5_payee_difference_stops_unless_replaced(tmp_path: Path) -> None:
     try:
         first, first_body, _out, _err = invoke(work, transport, lightning_address=ADDRESS)
         blocked, blocked_body, _out2, _err2 = invoke(work, transport, lightning_address=OTHER)
-        account = (work / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
+        account = account_key()
         unchanged = http.get("/v1/client", headers={"X-Api-Key": account})
         replaced, replaced_body, _out3, _err3 = invoke(
             work, transport, lightning_address=OTHER, replace_lightning_address=True
@@ -183,15 +185,17 @@ def test_t_c_5_6_agent_stdout_is_one_json_object_and_stdin_is_unread(tmp_path: P
     try:
         code, body, out, _err = invoke(work, transport, stdin=Closed())
         cases.append((0, code, body, out))
-        code, body, out, _err = invoke(work / "usage", transport, stdin=Closed(), lightning_address=None)
         (work / "usage").mkdir()
-        code, body, out, _err = invoke(work / "usage", transport, stdin=Closed(), lightning_address=None)
+        code, body, out, _err = invoke(work / "usage", transport, stdin=Closed(), lightning_address="not-an-address")
         cases.append((2, code, body, out))
         yaml = work / "exists"
         yaml.mkdir()
         (yaml / "satsgate-proxy.yaml").write_text("other: true\n", encoding="utf-8")
         code, body, out, _err = invoke(yaml, transport, stdin=Closed())
         cases.append((3, code, body, out))
+        import shutil
+
+        shutil.rmtree(Path.home() / ".satsgate", ignore_errors=True)
         monkeypatch.setenv("SATSGATE_SIGNUP_MAX_PER_IP_PER_DAY", "0")
         monkeypatch.setenv("SATSGATE_SIGNUP_MAX_GLOBAL_PER_DAY", "0")
         limited_http, _limited = _core(
@@ -235,9 +239,9 @@ def test_t_c_5_7_rejected_account_key_does_not_sign_up(tmp_path: Path) -> None:
 
     transport = RecordingSync(http)
     work = tmp_path / "work"
-    account = work / ".satsgate"
-    account.mkdir(parents=True)
-    (account / "account.env").write_text("SATSGATE_ACCOUNT_KEY=sg_not-a-real-account-key\n", encoding="utf-8")
+    from account_home import save_account
+
+    save_account("sg_not-a-real-account-key")
     try:
         code, body, _out, _err = invoke(work, transport)
     finally:
@@ -252,9 +256,7 @@ def test_t_c_5_8_human_answers_reach_the_same_end_state(tmp_path: Path) -> None:
     from init_harness import RecordingSync
 
     agent_http, _agent_module = _core(tmp_path / "agent-core")
-    human_http, _human_module = _core(tmp_path / "human-core")
     agent_transport = RecordingSync(agent_http)
-    human_transport = RecordingSync(human_http)
     agent = tmp_path / "agent"
     human = tmp_path / "human"
     agent.mkdir()
@@ -262,37 +264,49 @@ def test_t_c_5_8_human_answers_reach_the_same_end_state(tmp_path: Path) -> None:
     stdin = Scripted(["\n", "\n", "merchant@pay.example\n", "y\n", "n\n", "\n", "n\n"], tty=True)
     try:
         agent_code, agent_body, _out, _err = invoke(agent, agent_transport, lightning_address=ADDRESS)
-        human_code, _human_body, human_out, _human_err = invoke(
-            human,
-            human_transport,
-            stdin=stdin,
-            json_mode=False,
-            lightning_address=None,
-            want_usdc=None,
-            framework=None,
-        )
+        agent_saved = account_key()
+        import shutil
+
+        shutil.rmtree(Path.home() / ".satsgate", ignore_errors=True)
+        human_http, _human_module = _core(tmp_path / "human-core")
+        human_transport = RecordingSync(human_http)
+        try:
+            human_code, _human_body, human_out, _human_err = invoke(
+                human,
+                human_transport,
+                stdin=stdin,
+                json_mode=False,
+                lightning_address=None,
+                want_usdc=None,
+                framework=None,
+            )
+        finally:
+            _close(human_http)
     finally:
         _close(agent_http)
-        _close(human_http)
-    assert agent_code == 0, agent_body
+        assert agent_code == 0, agent_body
     assert human_code == 0, human_out
     assert not human_out.strip().startswith("{")
 
-    def shape(root: Path, http: TestClient) -> dict[str, object]:
-        key = (root / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
+    def shape(root: Path, http: TestClient, key: str) -> dict[str, object]:
         info = http.get("/v1/client", headers={"X-Api-Key": key}).json()
         env = (root / ".env").read_text(encoding="utf-8")
         return {
             "payee": info["payee_lightning_address"],
-            "keys": len(http.get("/v1/api-keys", headers={"X-Api-Key": key}).json()["keys"]),
-            "has_api": "SATSGATE_API_KEY=sgr_" in env,
+            "keys": len(info.get("projects") or []),
+            "has_api": "SATSGATE_API_KEY=sgp_" in env,
             "has_origin": "SATSGATE_ORIGIN_SECRET=" in env,
             "yaml": (root / "satsgate-proxy.yaml").is_file(),
             "mode": stat.S_IMODE((root / ".env").stat().st_mode) == 0o600,
         }
 
-    assert shape(agent, agent_http) == shape(human, human_http)
-    assert shape(agent, agent_http)["payee"] == ADDRESS
+    agent_http, _agent_module = _core(tmp_path / "agent-core")
+    try:
+        human_saved = account_key()
+        assert shape(agent, agent_http, agent_saved) == shape(human, human_http, human_saved)
+        assert shape(agent, agent_http, agent_saved)["payee"] == ADDRESS
+    finally:
+        _close(agent_http)
 
 
 def test_t_c_5_10_symlink_targets_are_not_written(tmp_path: Path) -> None:
@@ -334,8 +348,8 @@ def test_b1_new_account_keeps_the_old_key_and_mints_a_new_proxy_key(tmp_path: Pa
     try:
         first, first_body, _out, _err = invoke(work, transport)
         assert first == 0, first_body
-        old_account = (work / ".satsgate" / "account.env").read_text(encoding="utf-8")
-        old_key = old_account.split("=", 1)[1].strip()
+        old_account = account_env().read_text(encoding="utf-8")
+        old_key = account_key()
         old_id = first_body["account"]["client_id"]
         old_proxy = _env_line(work, "SATSGATE_API_KEY")
         blocked, blocked_body, blocked_out, blocked_err = invoke(
@@ -344,27 +358,26 @@ def test_b1_new_account_keeps_the_old_key_and_mints_a_new_proxy_key(tmp_path: Pa
         assert blocked == 3
         assert blocked_body["status"] == "env_conflict"
         assert "--replace-api-key" in blocked_body["error"]["message"]
-        assert (work / ".satsgate" / "account.env").read_text(encoding="utf-8") == old_account
+        assert account_env().read_text(encoding="utf-8") == old_account
         assert len(posts(transport, "/v1/accounts")) == 1
         code, body, out, err = invoke(
             work, transport, new_account=True, replace_api_key=True, lightning_address="fresh@pay.example"
         )
         assert code == 0, body
         new_proxy = _env_line(work, "SATSGATE_API_KEY")
-        old_who = http.get("/v1/balance", headers={"X-Api-Key": old_proxy}).json()["client_id"]
-        new_who = http.get("/v1/balance", headers={"X-Api-Key": new_proxy}).json()["client_id"]
+        old_who = http.get("/v1/project", headers={"X-Api-Key": old_proxy}).json()["project"]["id"]
+        new_who = http.get("/v1/project", headers={"X-Api-Key": new_proxy}).json()["project"]["id"]
     finally:
         _close(http)
     assert code == 0, body
     assert body["account"]["client_id"] != old_id
     assert body["account"]["reused"] is False
-    assert body["files"][".satsgate/account.env"] == "updated"
-    new_account = (work / ".satsgate" / "account.env").read_text(encoding="utf-8")
-    new_key = new_account.split("=", 1)[1].strip()
+    assert any(str(path).endswith("account.env") and state == "updated" for path, state in body["files"].items())
+    new_key = account_key()
     assert new_key != old_key
     backups = [
         path
-        for path in (work / ".satsgate").glob("account.*.env")
+        for path in (Path.home() / ".satsgate").glob("account.*.env")
         if path.name != "account.env"
     ]
     assert len(backups) == 1

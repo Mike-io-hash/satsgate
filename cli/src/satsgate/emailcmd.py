@@ -17,7 +17,6 @@ from satsgate.envelope import finish
 from satsgate.init import (
     DEFAULT_API,
     _Console,
-    _read_account_key,
     _tty,
     network_message,
     validate_api_url,
@@ -56,7 +55,16 @@ def _body(**kwargs: Any) -> dict[str, Any]:
 def _emit(console: _Console, body: dict[str, Any], *, human: bool, stdout: TextIO) -> int:
     if human and body["exit_code"] == 0:
         for line in body.get("_lines") or []:
-            console.say(line)
+            if console.ui.rich and line.startswith("Alerts for low or zero balance"):
+                console._write(console.stdout, [console.ui.paint("yellow", line)])
+            elif console.ui.rich and line.startswith("We sent a confirmation link to "):
+                first, _, rest = line.partition(". ")
+                painted = console.ui.paint("green", console.ui.ok) + " " + console.ui.paint("green", first + ".")
+                if rest:
+                    painted += " " + rest
+                console._write(console.stdout, [painted])
+            else:
+                console.say(line)
         if body["status"] == "removed":
             console.say("Ready. Alert email removed.")
         else:
@@ -74,10 +82,10 @@ def _emit(console: _Console, body: dict[str, Any], *, human: bool, stdout: TextI
 
 
 def _account_key(root: Path) -> str | None:
-    path = root / ".satsgate" / "account.env"
-    if not path.exists() or path.is_symlink():
-        return None
-    return _read_account_key(path)
+    del root
+    from satsgate.account_store import read_account_key
+
+    return read_account_key()
 
 
 def run_email(
@@ -102,6 +110,19 @@ def run_email(
         return _emit(console, body, human=human, stdout=stdout)
     key = _account_key(root)
     if not key:
+        from satsgate.account_store import read_project_key
+
+        if read_project_key(root):
+            body = _body(
+                status="account_key_needed",
+                exit_code=3,
+                error={
+                    "code": "account_key_needed",
+                    "message": "This command needs your Satsgate account key, which is not on this computer.",
+                    "fix": "Run it on the computer that has your Satsgate account.",
+                },
+            )
+            return _emit(console, body, human=human, stdout=stdout)
         body = _body(
             status="not_set_up",
             exit_code=3,
@@ -111,7 +132,10 @@ def run_email(
     address = (options.address or "").strip()
     if not address and not options.remove:
         if human:
-            address = console.ask("Alert email address (Enter to cancel): ").strip()
+            prompt = "Alert email address (Enter to cancel): "
+            if console.ui.rich:
+                prompt = console.ui.paint("cyan", prompt)
+            address = console.ask(prompt).strip()
             if not address:
                 console.say("Stopped. Nothing was changed.")
                 emit_menu(console)

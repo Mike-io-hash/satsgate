@@ -27,9 +27,12 @@ def _open(core: Core, root: Path, address: str = "merchant@pay.example") -> tupl
     opened = core.http.post("/v1/accounts", json={})
     assert opened.status_code == 201, opened.text
     key = opened.json()["api_key"]
-    folder = root / ".satsgate"
-    folder.mkdir(parents=True)
+    folder = Path.home() / ".satsgate"
+    folder.mkdir(parents=True, exist_ok=True)
     (folder / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY={key}\n", encoding="utf-8")
+    project = root / ".satsgate"
+    project.mkdir(parents=True, exist_ok=True)
+    (project / "project.json").write_text('{"name": "my-project", "id": 1, "account_fingerprint": "", "modes": ["proxy"]}\n', encoding="utf-8")
     paid = core.http.post(
         "/v1/client/payee",
         headers={"X-Api-Key": key},

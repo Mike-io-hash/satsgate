@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import dataclasses
 import errno
 import logging
@@ -286,10 +287,17 @@ def main(argv: list[str] | None = None) -> None:
     sock = _bind_listen_socket(settings.host, settings.port, tokens)
     threading.Thread(target=lambda: log_self_check(log, self_check(settings)), daemon=True).start()
     config = uvicorn.Config(build_app(settings), host=settings.host, port=settings.port, log_level="info")
-    if sock is None:
-        uvicorn.Server(config).run()
-    else:
-        uvicorn.Server(config).run(sockets=[sock])
+    try:
+        if sock is None:
+            uvicorn.Server(config).run()
+        else:
+            uvicorn.Server(config).run(sockets=[sock])
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        print("satsgate-proxy: stopped.", file=sys.stderr)
+        raise SystemExit(0) from None
+    finally:
+        if sock is not None:
+            sock.close()
 
 
 if __name__ == "__main__":

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from account_home import account_env
+
 import json
 from pathlib import Path
 
@@ -88,6 +90,7 @@ def test_st_1_3_no_account_is_usage(core: Core, work: Path) -> None:
 
 def test_st_1_4_check_address_reads_live_without_a_charge(core: Core, work: Path, monkeypatch) -> None:
     run(work, core, no_wait=True)
+    invoke(work, core.transport, path="/paid/**", accept_terms=True)
     core.advertise_verify(monkeypatch, lambda: False)
     code, body, _out, _err = status(work, core, check_address=True)
     assert code == 0, body
@@ -97,11 +100,12 @@ def test_st_1_4_check_address_reads_live_without_a_charge(core: Core, work: Path
     assert cached["lud21"] is True
     summary = core.http.get("/v1/usage/summary", headers={"X-Api-Key": core.account_key(work)}).json()["summary"]
     assert summary["verify_events"] == 0
-    assert body["proxy"] is None
+    assert body["proxy"]["running"] is False
 
 
 def test_st_1_5_cache_for_another_address_is_not_used(core: Core, work: Path) -> None:
     run(work, core, no_wait=True)
+    invoke(work, core.transport, path="/paid/**", accept_terms=True)
     path = work / ".satsgate" / "last-check.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["lightning_address"] = "old@pay.example"
@@ -136,7 +140,7 @@ def test_st_1_6_mcp_routes_and_usdc_are_listed(core: Core, work: Path) -> None:
 
 def test_st_1_7_rejected_key_is_attention(core: Core, work: Path) -> None:
     run(work, core, no_wait=True)
-    (work / ".satsgate" / "account.env").write_text("SATSGATE_ACCOUNT_KEY=sg_" + "x" * 40 + "\n", encoding="utf-8")
+    account_env().write_text("SATSGATE_ACCOUNT_KEY=sg_" + "x" * 40 + "\n", encoding="utf-8")
     code, body, _out, _err = status(work, core)
     assert code == 3
     assert body["error"]["message"] == "The account key was rejected."

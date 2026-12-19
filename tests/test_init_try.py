@@ -13,6 +13,7 @@ import httpx
 import pytest
 import segno
 
+from account_home import account_env
 from init_harness import Closed
 from satsgate import guide
 from satsgate.qr import invoice_blocks
@@ -72,7 +73,8 @@ def test_try_1_1_human_lud21_payment_unlocks_and_revokes_the_key(core: Core, wor
     assert keys[0]["label"] == "satsgate try"
     assert keys[0]["resource_prefix"] == "route:try"
     assert keys[0]["revoked_at"] is not None
-    assert _written(work) == {".satsgate/.gitignore", ".satsgate/account.env", ".satsgate/last-check.json"}
+    assert _written(work) == {".satsgate/.gitignore", ".satsgate/last-check.json"}
+    assert account_env().is_file()
     cached = json.loads((work / ".satsgate" / "last-check.json").read_text(encoding="utf-8"))
     assert cached["lightning_address"] == ADDRESS
     assert cached["lud21"] is True
@@ -364,7 +366,8 @@ def test_try_1_18_files_are_owner_only(core: Core, work: Path) -> None:
     if os.name == "nt":
         pytest.skip("POSIX modes")
     assert stat.S_IMODE((work / ".satsgate").stat().st_mode) == 0o700
-    for name in ("account.env", "try.json", "last-check.json"):
+    assert stat.S_IMODE(account_env().stat().st_mode) == 0o600
+    for name in ("try.json", "last-check.json"):
         assert stat.S_IMODE((work / ".satsgate" / name).stat().st_mode) == 0o600
 
 

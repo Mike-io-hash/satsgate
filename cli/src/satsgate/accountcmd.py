@@ -1,0 +1,154 @@
+"""`satsgate account`: the global account card and account-key rotation."""
+
+from __future__ import annotations
+
+import json
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TextIO
+
+from satsgate import account_store, invocation
+from satsgate.closing import emit_menu
+from satsgate.context import ContextError, require_account_key
+from satsgate.coreapi import ApiError, raise_for_status, request
+from satsgate.envelope import finish
+from satsgate.init import DEFAULT_API, _Console, _tty, key_preview, validate_api_url
+from satsgate.ui import Ui
+from satsgate_proxy.config import key_fingerprint
+
+
+@dataclass
+class AccountOptions:
+    action: str | None = None
+    yes: bool = False
+    json_mode: bool = False
+    api_url: str | None = None
+    cwd: Path | None = None
+
+
+def _body(**kwargs: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {"schema_version": 1, "ok": False, "exit_code": 1}
+    base.update(kwargs)
+    return finish(base)
+
+
+def _emit(console: _Console, body: dict[str, Any], *, human: bool, stdout: TextIO) -> int:
+    if human and body["exit_code"] == 0:
+        for line in body.get("_lines") or []:
+            console.say(line)
+        emit_menu(console)
+        return 0
+    if human:
+        error = body.get("error") or {}
+        console.show_error(str(error.get("message") or ""), error.get("fix"))
+        return int(body["exit_code"])
+    public = {key: value for key, value in body.items() if key != "_lines"}
+    stdout.write(json.dumps(public) + "\n")
+    return int(body["exit_code"])
+
+
+def _fail(code: str, message: str, fix: str, exit_code: int) -> dict[str, Any]:
+    return _body(status=code, exit_code=exit_code, error={"code": code, "message": message, "fix": fix})
+
+
+def run_account(
+    options: AccountOptions,
+    *,
+    transport: Any = None,
+    stdin: TextIO | None = None,
+    stdout: TextIO | None = None,
+    stderr: TextIO | None = None,
+) -> int:
+    stdin = stdin if stdin is not None else sys.stdin
+    stdout = stdout if stdout is not None else sys.stdout
+    stderr = stderr if stderr is not None else sys.stderr
+    stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
+    human = _tty(stdout) and _tty(stdin) and not options.json_mode
+    console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
+    prefix = invocation.cli()
+    api_url = (options.api_url or "").strip() or DEFAULT_API
+    problem = validate_api_url(api_url)
+    if problem:
+        return _emit(console, _fail("bad_api_url", problem, f"{prefix} account --json", 2), human=human, stdout=stdout)
+    try:
+        key = require_account_key()
+    except ContextError as exc:
+        return _emit(console, _fail(exc.code, exc.message, exc.fix, exc.exit_code), human=human, stdout=stdout)
+
+    if options.action == "rotate-key":
+        if account_store.account_file_is_read_only():
+            return _emit(
+                console,
+                _fail(
+                    "account_file_read_only",
+                    "SATSGATE_ACCOUNT_FILE is read-only. Satsgate will not change that file.",
+                    "Rotate the key on the computer that stores ~/.satsgate/account.env.",
+                    3,
+                ),
+                human=human,
+                stdout=stdout,
+            )
+        if not options.yes:
+            if not human:
+                return _emit(
+                    console,
+                    _fail(
+                        "confirmation_required",
+                        "Pass --yes to rotate your Satsgate account key.",
+                        f"{prefix} account rotate-key --yes --json",
+                        3,
+                    ),
+                    human=human,
+                    stdout=stdout,
+                )
+            answer = console.ask("Rotate your Satsgate account key? The old account key will stop working immediately. [y/N] ")
+            if answer.strip().lower() not in {"y", "yes"}:
+                return _emit(console, _body(ok=True, exit_code=0, status="stopped", _lines=["Stopped. Nothing was changed."]), human=human, stdout=stdout)
+        try:
+            status, data = request(api_url, "POST", "/v1/client/api-key/rotate", key=key, transport=transport)
+            rotated = raise_for_status(status, data, fallback="Could not rotate the account key.")
+        except ApiError as exc:
+            return _emit(console, _fail(exc.code, exc.message, f"{prefix} account", 1 if exc.status >= 500 or exc.status == 0 else 3), human=human, stdout=stdout)
+        new_key = rotated.get("api_key")
+        if not isinstance(new_key, str) or not new_key.startswith("sg_"):
+            return _emit(console, _fail("bad_api_key", "The core did not return an account key.", f"{prefix} account", 1), human=human, stdout=stdout)
+        account_store.write_account_key(new_key, core_url=api_url if api_url.rstrip("/") != DEFAULT_API else None)
+        folder = account_store.user_dir_display()
+        body = _body(
+            ok=True,
+            exit_code=0,
+            status="rotated",
+            _lines=[f"Account key rotated and saved in {folder}account.env."],
+        )
+        return _emit(console, body, human=human, stdout=stdout)
+
+    try:
+        status, data = request(api_url, "GET", "/v1/client", key=key, transport=transport)
+        info = raise_for_status(status, data, fallback="Could not read the account.")
+    except ApiError as exc:
+        return _emit(console, _fail(exc.code, exc.message, f"{prefix} account", 1), human=human, stdout=stdout)
+    preview = key_preview(key)
+    fingerprint = key_fingerprint(key)
+    balance = info.get("balance_sats")
+    remaining = info.get("quota_remaining")
+    email = info.get("alert_email") or "not set"
+    email_status = info.get("alert_email_status") or ""
+    lines = [
+        f"Account {preview} (fingerprint {fingerprint})",
+        f"Prepaid balance: {balance} sats",
+        f"Free unlocks left this month: {remaining}",
+        f"Alerts email: {email}" + (f" ({email_status})" if email_status else ""),
+    ]
+    body = _body(
+        ok=True,
+        exit_code=0,
+        status="ok",
+        account={"key_preview": preview, "fingerprint": fingerprint, "client_id": info.get("client_id")},
+        _lines=lines,
+    )
+    if human and console.ui.rich:
+        console._write(console.stdout, console.ui.card(f"Account {preview}", lines[1:], tone="cyan"))
+        emit_menu(console)
+        return 0
+    return _emit(console, body, human=human, stdout=stdout)

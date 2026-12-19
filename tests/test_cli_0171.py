@@ -1,10 +1,11 @@
-"""CLI 0.17.1, proxy 0.21.4, core 0.22.1, connect page 0.18.5.
+"""CLI 0.18.0, proxy 0.21.5, core 0.22.2, connect page 0.18.5.
 
 Color screens, invocation prefixes, human dates, the proxy listen command, and a
 re-run of init in a folder that is already set up.
 """
 
 from __future__ import annotations
+
 
 import io
 import json
@@ -16,7 +17,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from init_harness import API, Bound, Scripted, invoke, options
+from init_harness import API, Bound, Scripted, folder_address, invoke, options
 from satsgate import __version__, guide, invocation
 from satsgate.helpcmd import menu_rows, run_help, run_menu
 from satsgate.init import InitOptions, _literal_route_path, _proxy_route_rows, run_init
@@ -116,12 +117,12 @@ def test_dependency_floors_are_not_behind_the_tree() -> None:
 
     assert floor("satsgate-sdk") >= version(sdk)
     assert floor("satsgate-proxy") >= version(proxy)
-    assert cli["project"]["version"] == __version__ == "0.17.1"
-    assert proxy == "0.21.4"
+    assert cli["project"]["version"] == __version__ == "0.18.0"
+    assert proxy == "0.21.5"
     connect = json.loads((ROOT / "web" / "connect" / "package.json").read_text(encoding="utf-8"))
     assert connect["version"] == "0.18.5"
     core = (ROOT / "app" / "config.py").read_text(encoding="utf-8")
-    assert 'APP_VERSION = "0.22.1"' in core
+    assert 'APP_VERSION = "0.22.2"' in core
 
 
 # --- menu ------------------------------------------------------------------
@@ -162,7 +163,7 @@ def test_color_menu_uses_the_help_cards(monkeypatch: pytest.MonkeyPatch) -> None
         visible = strip_ansi(rendered)
         assert "\x1b[" in rendered
         assert "╭" in visible and "╰" in visible
-        assert "Satsgate CLI 0.17.1" in visible
+        assert "Satsgate CLI 0.18.0" in visible
         assert "Manage your paywall" in visible
         assert "Set up or extend" in visible
         assert "More" in visible
@@ -319,7 +320,7 @@ def test_lud21_proxy_dates_terms_and_glyphs(monkeypatch: pytest.MonkeyPatch) -> 
         assert "checked 2026-12-15" not in flat
         problem = flat.index("! Your Lightning Address does not support automatic payment checks (LUD-21).")
         fix = flat.index("To fix it: get a Lightning Address that supports LUD-21, then run:")
-        providers = flat.index("Providers that supported it on 2026-11-27:")
+        providers = flat.index("Providers that supported it on 27 Nov 2026:")
         assert problem < fix < providers
         assert "Agents can still pay with a preimage." not in flat
         assert "Get a Lightning Address that advertises LUD-21 verify" not in flat
@@ -464,9 +465,9 @@ def test_email_site_referral_json_keys(tmp_path: Path) -> None:
     from satsgate.referral import ReferralOptions, run_referral
     from satsgate.sitecmd import SiteOptions, run_site
 
-    folder = tmp_path / ".satsgate"
-    folder.mkdir()
-    (folder / "account.env").write_text("SATSGATE_ACCOUNT_KEY=sg_test_account_key_value\n", encoding="utf-8")
+    from account_home import save_account
+
+    save_account("sg_test_account_key_value", tmp_path)
 
     def email(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
@@ -743,7 +744,7 @@ def test_init_rerun_in_a_configured_proxy_folder_finishes(tmp_path: Path, monkey
 
         fresh = tmp_path / "fresh"
         fresh.mkdir()
-        code, first, raw = _json_init(fresh, transport, _Health(price=10), path="/weather")
+        code, first, raw = _json_init(fresh, transport, _Health(price=10), path="/weather", lightning_address=folder_address(work))
         assert code == 0, raw
         assert first is not None and first.get("status") != "failed"
         assert "Unexpected error" not in raw
@@ -851,7 +852,9 @@ def test_human_screens_use_the_visual_identity(monkeypatch: pytest.MonkeyPatch, 
         folder = tmp_path / "site"
         folder.mkdir()
         (folder / ".satsgate").mkdir()
-        (folder / ".satsgate" / "account.env").write_text("SATSGATE_ACCOUNT_KEY=sg_test_account_key_value\n", encoding="utf-8")
+        from account_home import save_account
+
+        save_account("sg_test_account_key_value", folder)
 
         def empty(_request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json={"ok": True, "sites": []})
@@ -877,7 +880,7 @@ def test_human_screens_use_the_visual_identity(monkeypatch: pytest.MonkeyPatch, 
             stderr=_TTY(),
             root=tmp_path,
             fetch=lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("offline")),
-            versions={"satsgate": "0.17.1", "satsgate-sdk": "0.11.3", "satsgate-proxy": "0.21.4"},
+            versions={"satsgate": "0.18.0", "satsgate-sdk": "0.11.3", "satsgate-proxy": "0.21.5"},
         )
         return stdout.getvalue()
 

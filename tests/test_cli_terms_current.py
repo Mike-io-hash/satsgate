@@ -6,6 +6,8 @@ A 2026-12-05 acceptance that still counts is never replaced unless status is ask
 
 from __future__ import annotations
 
+from account_home import account_env
+
 import importlib
 import json
 import sqlite3
@@ -46,9 +48,9 @@ def _account(core: Core, root: Path) -> str:
     with sqlite3.connect(core.module.config.DB_PATH) as conn:
         conn.execute("UPDATE clients SET created_at = ? WHERE id = ?", (created, client_id))
     importlib.import_module("app.terms").record(client_id, OLD, via="api")
-    folder = root / ".satsgate"
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY={key}\n", encoding="utf-8")
+    from account_home import save_account
+
+    save_account(key, root)
     return key
 
 
@@ -118,7 +120,11 @@ def test_without_min_the_terms_object_stays_the_old_shape(tmp_path: Path) -> Non
         opened = core.http.post("/v1/accounts", json={})
         key = opened.json()["api_key"]
         (root / ".satsgate").mkdir()
-        (root / ".satsgate" / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY={key}\n", encoding="utf-8")
+        account_env().parent.mkdir(parents=True, exist_ok=True)
+        account_env().write_text(f"SATSGATE_ACCOUNT_KEY={key}\n", encoding="utf-8")
+        from account_home import save_account
+
+        save_account(key, root)
         _code, body, out, err = status_cmd(root, core, accept_terms=True)
         assert body is not None, out + err
         assert set(body["terms"]) == {"version", "accepted", "can_charge", "grace_until", "next_step"}

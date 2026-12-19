@@ -76,7 +76,10 @@ class Core:
         return str(self.http.get(f"/dev/mock/pay/{payment_hash}").json()["preimage"])
 
     def account_key(self, root: Path) -> str:
-        return (root / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
+        del root
+        from account_home import account_key
+
+        return account_key()
 
     def keys(self, root: Path, *, include_revoked: bool = True) -> list[dict[str, Any]]:
         response = self.http.get(

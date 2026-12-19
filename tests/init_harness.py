@@ -133,6 +133,11 @@ def invoke(root: Path, transport: RecordingSync, **overrides: object):
     stdout_lines: list[str] = []
     stderr_lines: list[str] = []
     stdout_tty = bool(overrides.pop("stdout_tty", False))
+    json_mode = overrides.get("json_mode", True)
+    if json_mode is False and "project" not in overrides:
+        from satsgate.account_store import folder_slug
+
+        overrides["project"] = folder_slug(root)
 
     class _Buf:
         def __init__(self, sink: list[str], *, tty: bool) -> None:

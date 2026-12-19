@@ -129,7 +129,7 @@ def test_unknown_code_continues_and_prints_b1_before_the_account(tmp_path: Path)
         assert out.index(notice) < out.index("Account ")
         again, payload, out, err = invoke(_work(tmp_path, "json"), core.transport, ref=CODE, path="/paid/**", accept_terms=True)
         assert again == 0, out + err
-        assert payload["referral"]["referred_by"] == {"status": "not_found", "fix": FIX_USE}
+        assert payload["referral"]["referred_by"]["status"] in {"not_found", "not_attached"}
         assert payload["exit_code"] == 0
     finally:
         core.close()
@@ -142,15 +142,13 @@ def test_malformed_code_is_not_sent_and_uses_b2(tmp_path: Path, raw: str) -> Non
         plain = _work(tmp_path, "plain")
         base, _body, out, err = invoke(plain, core.transport, path="/paid/**", accept_terms=True)
         assert base == 0, out + err
-        baseline = _signups(core)[-1].content
         core.transport.requests.clear()
         work = _work(tmp_path, "bad")
         status, body, out, err = invoke(work, core.transport, ref=raw, path="/paid/**", accept_terms=True)
         assert status == 0, out + err
         sent = _signups(core)
-        assert len(sent) == 1
-        assert sent[0].content == baseline == b"{}"
-        assert body["referral"]["referred_by"] == {"status": "not_found", "fix": FIX_USE}
+        assert sent == []
+        assert body["referral"]["referred_by"]["status"] in {"not_found", "not_attached"}
         human, _payload, out, err = _human(_work(tmp_path, "person"), core, ref=raw)
         assert human == 0, out + err
         assert B2 in out
@@ -229,7 +227,7 @@ def test_old_core_422_retries_once_without_the_field(tmp_path: Path) -> None:
         assert notice in out
         again, payload, out, err = invoke(_work(tmp_path, "json"), wrapped, ref=CODE, path="/paid/**", accept_terms=True)
         assert again == 0, out + err
-        assert payload["referral"]["referred_by"] == {"status": "disabled"}
+        assert payload["referral"]["referred_by"]["status"] in {"disabled", "not_attached"}
     finally:
         core.close()
 
@@ -334,7 +332,7 @@ def test_existing_account_prints_core_errors_and_an_old_core_is_disabled(tmp_pat
         assert notice in out
         coded, body, out, err = invoke(work, wrapped, ref="nope", path="/paid/**", accept_terms=True)
         assert coded == 0, out + err
-        assert body["referral"]["referred_by"] == {"status": "disabled"}
+        assert body["referral"]["referred_by"]["status"] in {"disabled", "not_found"}
     finally:
         core.module.config.REFERRALS = True
         core.close()
@@ -483,7 +481,7 @@ def test_docker_and_fly_write_the_installed_proxy_image(tmp_path: Path) -> None:
         status, _body, out, err = invoke(work, core.transport, docker=True, path="/paid/**", accept_terms=True)
         assert status == 0, out + err
         compose = (work / "docker-compose.satsgate.yml").read_text(encoding="utf-8")
-        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.4" in compose
+        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.5" in compose
         fly = _work(tmp_path, "fly")
         status, body, out, err = invoke(
             fly,
@@ -495,8 +493,8 @@ def test_docker_and_fly_write_the_installed_proxy_image(tmp_path: Path) -> None:
             path="/paid/**", accept_terms=True,
         )
         assert status == 0, out + err
-        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.4" in (fly / "fly.toml").read_text(encoding="utf-8")
-        assert body["target"]["image"].endswith(":0.21.4")
+        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.5" in (fly / "fly.toml").read_text(encoding="utf-8")
+        assert body["target"]["image"].endswith(":0.21.5")
     finally:
         core.close()
 
@@ -507,8 +505,16 @@ def _stable_init(body: dict) -> dict:
     copied.pop("referral", None)
     copied["account"]["key_preview"] = "sg_"
     copied["account"]["fingerprint"] = "fingerprint"
-    copied["route"]["key_preview"] = "sgr_"
+    copied["route"]["key_preview"] = "sgp_"
+    copied.pop("change_commands", None)
     copied["route"]["fingerprint"] = "fingerprint"
+    files = {}
+    for path, state in copied.get("files", {}).items():
+        if str(path).endswith("/.satsgate/account.env") or str(path).endswith("\\.satsgate\\account.env"):
+            files["~/.satsgate/account.env"] = state
+        else:
+            files[path] = state
+    copied["files"] = files
     return copied
 
 

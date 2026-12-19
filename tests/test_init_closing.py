@@ -228,7 +228,7 @@ def test_gate_json_and_human_closing(gate_world) -> None:
         core.transport,
         upstream=origin,
         mode="gate",
-        public_url=ORIGIN,
+        public_url="https://person-gate.example.com",
         accept_terms=True,
         json_mode=False,
         stdout_tty=True,

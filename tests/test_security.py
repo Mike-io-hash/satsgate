@@ -322,7 +322,7 @@ def test_health_does_not_leak_internals(client):
     body = response.json()
     assert set(body) == {"ok", "version"}
     assert body["ok"] is True
-    assert body["version"] == "0.22.1"
+    assert body["version"] == "0.22.2"
     serialized = json.dumps(body).lower()
     assert "sqlite" not in serialized
     assert "db_path" not in serialized
@@ -929,7 +929,8 @@ def _run_config(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     child_env = {
         "PATH": os.environ.get("PATH", ""),
         "HOME": os.environ.get("HOME", ""),
-        "PYTHONPATH": str(REPO_ROOT),
+        "PYTHONUSERBASE": os.environ.get("PYTHONUSERBASE", ""),
+        "PYTHONPATH": os.pathsep.join(part for part in (os.environ.get("PYTHONPATH", ""), str(REPO_ROOT)) if part),
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     child_env.update(env)

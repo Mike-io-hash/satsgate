@@ -20,7 +20,6 @@ from satsgate.gate import GateError, check_slug
 from satsgate.init import (
     DEFAULT_API,
     _Console,
-    _read_account_key,
     _tty,
     network_message,
     validate_api_url,
@@ -61,10 +60,9 @@ def _emit(console: _Console, body: dict[str, Any], *, human: bool, stdout: TextI
 
 
 def _key(root: Path) -> str | None:
-    path = root / ".satsgate" / "account.env"
-    if not path.exists() or path.is_symlink():
-        return None
-    return _read_account_key(path)
+    from satsgate.account_store import read_account_key, read_project_key
+
+    return read_account_key() or read_project_key(root)
 
 
 def _live(site: dict[str, Any]) -> bool:

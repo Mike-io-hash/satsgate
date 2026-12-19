@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from account_home import account_env, account_key
+
 import logging
 import stat
 from pathlib import Path
@@ -14,7 +16,7 @@ from satsgate.__main__ import build_parser
 from satsgate.init import looks_like_lightning_address
 from test_x402 import _load_app
 
-from init_harness import ADDRESS, Closed, RecordingSync, Scripted, invoke, posts
+from init_harness import ADDRESS, Closed, RecordingSync, Scripted, folder_address, invoke, posts
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,17 +49,17 @@ def test_t_c_2_1_first_run_opens_one_account_and_one_route_key(tmp_path: Path) -
     assert code == 0, body
     assert body["ok"] is True
     assert len(posts(transport, "/v1/accounts")) == 1
-    account = (work / ".satsgate" / "account.env").read_text(encoding="utf-8")
-    key = account.split("=", 1)[1].strip()
+    key = account_key()
     client = http.get("/v1/client", headers={"X-Api-Key": key})
     assert client.status_code == 200, client.text
     assert client.json()["payee_lightning_address"] == ADDRESS
-    keys = http.get("/v1/api-keys", headers={"X-Api-Key": key})
-    assert keys.status_code == 200, keys.text
-    minted = keys.json()["keys"]
-    assert len(minted) == 1
-    assert minted[0]["resource_prefix"] == "route:"
-    assert len(posts(transport, "/v1/api-keys")) == 1
+    projects = http.get("/v1/projects", headers={"X-Api-Key": key})
+    assert projects.status_code == 200, projects.text
+    listed = projects.json()["projects"]
+    assert len(listed) == 1
+    env = (work / ".env").read_text(encoding="utf-8")
+    assert "SATSGATE_API_KEY=sgp_" in env
+    assert len(posts(transport, "/v1/projects")) == 1
 
 
 def test_t_c_2_2_private_modes_on_posix(tmp_path: Path) -> None:
@@ -71,7 +73,7 @@ def test_t_c_2_2_private_modes_on_posix(tmp_path: Path) -> None:
         _close(http)
     assert code == 0, body
     assert stat.S_IMODE((work / ".satsgate").stat().st_mode) == 0o700
-    assert stat.S_IMODE((work / ".satsgate" / "account.env").stat().st_mode) == 0o600
+    assert stat.S_IMODE(account_env().stat().st_mode) == 0o600
     assert stat.S_IMODE((work / ".env").stat().st_mode) == 0o600
 
 
@@ -85,7 +87,7 @@ def test_t_c_2_3_stdout_stderr_and_logs_hide_secrets(
     work.mkdir()
     human.mkdir()
     caplog.set_level(logging.DEBUG)
-    stdin = Scripted(["\n", "\n", "merchant@pay.example\n", "y\n", "n\n", "\n", "n\n"], tty=True)
+    stdin = Scripted(["\n"] * 12, tty=True)
     try:
         code, body, out, err = invoke(work, transport)
         human_code, _human_body, human_out, human_err = invoke(
@@ -94,19 +96,20 @@ def test_t_c_2_3_stdout_stderr_and_logs_hide_secrets(
             stdin=stdin,
             stdout_tty=True,
             json_mode=False,
-            lightning_address=None,
+            lightning_address=folder_address(work),
             want_usdc=None,
             framework=None,
+            project="human",
         )
     finally:
         _close(http)
     assert code == 0, body
     assert human_code == 0, human_out
-    account = (work / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
+    account = account_key()
     env = (work / ".env").read_text(encoding="utf-8")
     api_key = next(line.split("=", 1)[1] for line in env.splitlines() if line.startswith("SATSGATE_API_KEY="))
     origin = next(line.split("=", 1)[1] for line in env.splitlines() if line.startswith("SATSGATE_ORIGIN_SECRET="))
-    human_account = (human / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
+    human_account = account_key()
     human_env = (human / ".env").read_text(encoding="utf-8")
     human_api = next(line.split("=", 1)[1] for line in human_env.splitlines() if line.startswith("SATSGATE_API_KEY="))
     human_origin = next(
@@ -134,13 +137,13 @@ def test_t_c_2_4_account_key_stays_out_of_the_project_env(tmp_path: Path) -> Non
         _close(http)
     assert code == 0, body
     env = (work / ".env").read_text(encoding="utf-8")
-    account = (work / ".satsgate" / "account.env").read_text(encoding="utf-8")
-    key = account.split("=", 1)[1].strip()
+    account = account_env().read_text(encoding="utf-8")
+    key = account_key()
     assert key.startswith("sg_")
     assert key not in env
-    assert "SATSGATE_API_KEY=sgr_" in env
+    assert "SATSGATE_API_KEY=sgp_" in env
     assert "SATSGATE_ORIGIN_SECRET=" in env
-    assert account.strip() == f"SATSGATE_ACCOUNT_KEY={key}"
+    assert f"SATSGATE_ACCOUNT_KEY={key}" in account
     assert (work / ".satsgate" / ".gitignore").read_text(encoding="utf-8").strip() == "*"
 
 
@@ -226,8 +229,8 @@ def test_t_c_2_8_payee_failure_keeps_the_account_file(tmp_path: Path) -> None:
         _close(http)
     assert code == 1
     assert body["error"]["step"] == "set_payee"
-    assert (work / ".satsgate" / "account.env").is_file()
-    assert "sg_" in (work / ".satsgate" / "account.env").read_text(encoding="utf-8")
+    assert account_env().is_file()
+    assert "sg_" in account_env().read_text(encoding="utf-8")
 
 
 def test_t_c_2_9_no_wallet_secret_flag_prompt_or_variable() -> None:
@@ -237,7 +240,7 @@ def test_t_c_2_9_no_wallet_secret_flag_prompt_or_variable() -> None:
     lowered = text.lower()
     for banned in ("seed", "mnemonic", "private key", "recovery phrase"):
         assert banned not in lowered
-    allowed = {"SATSGATE_ACCOUNT_KEY", "SATSGATE_API_KEY", "SATSGATE_ORIGIN_SECRET"}
+    allowed = {"SATSGATE_ACCOUNT_KEY", "SATSGATE_CORE_URL", "SATSGATE_API_KEY", "SATSGATE_ORIGIN_SECRET"}
     # The prompts the human path asks. None of them requests a wallet secret.
     for prompt in (
         "What are you charging for? [api/mcp] (Enter for api): ",
@@ -258,14 +261,14 @@ def test_t_c_2_9_written_files_use_only_allowlisted_names(tmp_path: Path) -> Non
     finally:
         _close(http)
     assert code == 0, body
-    allowed = {"SATSGATE_ACCOUNT_KEY", "SATSGATE_API_KEY", "SATSGATE_ORIGIN_SECRET"}
+    allowed = {"SATSGATE_ACCOUNT_KEY", "SATSGATE_CORE_URL", "SATSGATE_API_KEY", "SATSGATE_ORIGIN_SECRET"}
     from satsgate import files
 
-    account = files.parse_env((work / ".satsgate" / "account.env").read_text(encoding="utf-8"))
+    account = files.parse_env(account_env().read_text(encoding="utf-8"))
     env = files.parse_env((work / ".env").read_text(encoding="utf-8"))
     assert set(account) <= allowed
     assert set(env) <= allowed
-    assert set(account) == {"SATSGATE_ACCOUNT_KEY"}
+    assert "SATSGATE_ACCOUNT_KEY" in account
     assert set(env) == {"SATSGATE_API_KEY", "SATSGATE_ORIGIN_SECRET"}
 
 

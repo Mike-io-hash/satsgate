@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import site
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -20,6 +23,30 @@ os.environ.setdefault("SATSGATE_SIGNUP_MAX_GLOBAL_PER_DAY", "100000")
 os.environ.setdefault("SATSGATE_X402_CDP", "0")
 os.environ.setdefault("SATSGATE_X402_CDP_KEY_ID", "")
 os.environ.setdefault("SATSGATE_X402_CDP_KEY_SECRET", "")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_satsgate_home(tmp_path, monkeypatch):
+    """Keep the global account folder out of the real user home."""
+    home = tmp_path / "satsgate-home"
+    home.mkdir()
+    # Keep the real user site reachable after HOME moves. Tests that replace
+    # PYTHONPATH still load packages from PYTHONUSERBASE.
+    user_base = Path(site.getuserbase())
+    user_site = Path(site.getusersitepackages())
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("SATSGATE_ACCOUNT_FILE", raising=False)
+    if user_base.is_dir():
+        monkeypatch.setenv("PYTHONUSERBASE", str(user_base))
+    if user_site.is_dir():
+        current = os.environ.get("PYTHONPATH", "")
+        parts = [str(user_site)]
+        if current:
+            parts.append(current)
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(parts))
+        if str(user_site) not in sys.path:
+            sys.path.append(str(user_site))
 
 
 @pytest.fixture(autouse=True)

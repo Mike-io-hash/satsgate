@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from account_home import account_env
+
 import json
 import os
 import stat
@@ -157,4 +159,4 @@ def test_t_d_7_2d_init_refuses_a_symlink_before_it_writes(tmp_path: Path) -> Non
     assert body["status"] == "symlink_refused"
     assert "was not written" in body["error"]["message"]
     assert target.read_text(encoding="utf-8") == "KEEP=1\n"
-    assert not (work / ".satsgate" / "account.env").exists()
+    assert not account_env().exists()

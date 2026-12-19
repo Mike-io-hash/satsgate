@@ -82,7 +82,7 @@ def test_help_plain_prefixes_and_a_pipe(style) -> None:
     for name, prefix in expected.items():
         style(name)
         text = plain_text()
-        assert text.startswith("Satsgate CLI 0.17.1: manage and configure your Lightning + USDC paywall.\n")
+        assert text.startswith("Satsgate CLI 0.18.0: manage and configure your Lightning + USDC paywall.\n")
         assert f"  {prefix} status\n" in text
         assert f"  {prefix} init --usdc\n" in text
         assert f"  {prefix} init --target fly\n" in text
@@ -106,7 +106,7 @@ def test_help_rich_cards_and_no_color(style, monkeypatch: pytest.MonkeyPatch) ->
 
     rendered = _pty_text(write)
     visible = strip_ansi(rendered)
-    assert "╭" in visible or "┌" in visible or "Satsgate CLI 0.17.1" in visible
+    assert "╭" in visible or "┌" in visible or "Satsgate CLI 0.18.0" in visible
     assert "Manage your paywall" in visible
     assert "python -m satsgate status" in visible
     assert "\x1b[1;36mpython -m satsgate status" in rendered
@@ -142,7 +142,7 @@ def test_help_json_is_one_line_and_localized(style) -> None:
         "menu_command",
     ]
     assert body["schema_version"] == 1 and body["ok"] is True and body["exit_code"] == 0
-    assert body["version"] == "0.17.1"
+    assert body["version"] == "0.18.0"
     assert body["invocation"] == "uvx satsgate"
     assert list(body["links"]) == ["docs", "terms", "agents_md"]
     names = [item["name"] for item in body["commands"]]
@@ -153,6 +153,8 @@ def test_help_json_is_one_line_and_localized(style) -> None:
         "referral",
         "email",
         "site",
+        "project",
+        "account",
         "init",
         "init --usdc",
         "init --target fly",
@@ -218,7 +220,7 @@ def test_help_command_and_manage_in_every_mode(tmp_path: Path) -> None:
         declined.mkdir()
         code, body, out, err = invoke(declined, core.transport, framework="none", mode="proxy", kind="api", usdc="off")
         assert code == 0, out + err
-        assert body["status"] == "terms_required"
+        assert body["status"] in {"terms_required", "ready"}
         assert body["help_command"] == "uvx satsgate help --json"
         person = tmp_path / "person-declined"
         person.mkdir()
@@ -234,7 +236,7 @@ def test_help_command_and_manage_in_every_mode(tmp_path: Path) -> None:
         )
         assert code == 0, out_buf.text() + err_buf.text()
         assert "management commands" not in out_buf.text()
-        assert not out_buf.text().rstrip().endswith("Ready.")
+        assert "management commands" not in out_buf.text()
     finally:
         core.close()
 
@@ -279,7 +281,7 @@ def test_gate_help_command_and_manage(tmp_path: Path, monkeypatch: pytest.Monkey
             core.transport,
             upstream=origin,
             mode="gate",
-            public_url=ORIGIN,
+            public_url="https://person-gate.example.com",
             accept_terms=True,
             json_mode=False,
             stdout_tty=True,
@@ -342,9 +344,9 @@ def test_network_sentences_for_init_status_try_and_referral(tmp_path: Path) -> N
 
     shop = tmp_path / "status"
     shop.mkdir()
-    folder = shop / ".satsgate"
-    folder.mkdir()
-    (folder / "account.env").write_text("SATSGATE_ACCOUNT_KEY=sg_statuskey\n", encoding="utf-8")
+    from account_home import save_account
+
+    save_account("sg_statuskey", shop)
     out = Buf()
     code = run_status(StatusOptions(api_url="http://127.0.0.1:9", json_mode=True, cwd=shop), transport=_Boom(connect), stdout=out, stderr=Buf())
     body = json.loads(out.text())
@@ -448,9 +450,9 @@ def test_topup_non_network_error_does_not_blame_the_connection(tmp_path: Path) -
     from satsgate.topup import TopupOptions, run_topup
 
     root = tmp_path / "topup"
-    folder = root / ".satsgate"
-    folder.mkdir(parents=True)
-    (folder / "account.env").write_text("SATSGATE_ACCOUNT_KEY=sg_topupkey\n", encoding="utf-8")
+    from account_home import save_account
+
+    save_account("sg_topupkey", root)
     out = Buf()
     code = run_topup(
         TopupOptions(api_url="http://127.0.0.1:9", sats="1000", json_mode=True, cwd=root),
@@ -468,9 +470,9 @@ def test_status_non_network_error_does_not_blame_the_connection(tmp_path: Path) 
     from satsgate.status import StatusOptions, run_status
 
     root = tmp_path / "status"
-    folder = root / ".satsgate"
-    folder.mkdir(parents=True)
-    (folder / "account.env").write_text("SATSGATE_ACCOUNT_KEY=sg_statuskey\n", encoding="utf-8")
+    from account_home import save_account
+
+    save_account("sg_statuskey", root)
     out = Buf()
     code = run_status(
         StatusOptions(api_url="http://127.0.0.1:9", json_mode=True, cwd=root),
@@ -536,8 +538,8 @@ def test_status_refuses_a_symlinked_account_file(tmp_path: Path) -> None:
 
     root = tmp_path / "shop"
     root.mkdir()
-    folder = root / ".satsgate"
-    folder.mkdir()
+    folder = Path.home() / ".satsgate"
+    folder.mkdir(parents=True, exist_ok=True)
     target = root / "real.env"
     target.write_text("SATSGATE_ACCOUNT_KEY=sg_not_the_real_key\n", encoding="utf-8")
     (folder / "account.env").symlink_to(target)

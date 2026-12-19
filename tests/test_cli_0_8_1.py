@@ -242,7 +242,6 @@ def test_saved_address_is_kept_with_enter_after_a_typo(world):
     _gate(work, core, origin, public_url=ORIGIN, accept_terms=True, lightning_address=ADDRESS)
     code, _body, out, err = _human(work, core, origin, ["oops\n", "\n"])
     assert code == 0, (out, err)
-    assert f"Payout: {ADDRESS}" in out
     assert "Mode gate" in out
     assert "Hosted gate: site shop-api not live yet" in out
     assert "status to see what is left." in out

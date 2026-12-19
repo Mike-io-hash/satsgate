@@ -42,16 +42,26 @@ MODEL_B_PHRASES = (
 )
 BANNED = ("draft", "lawyer has reviewed", "pending legal review", "set at deploy", "satsgate_terms_version")
 VENDOR_CONTENT = (
-    "The vendor is solely responsible for the content, services, and conduct "
-    "of any site or route they connect to Satsgate. Satsgate does not review, "
+    "The vendor is solely responsible for the content, services, payout addresses, and conduct "
+    "of any site, project, or route they connect to Satsgate. Satsgate does not review, "
     "host, or deliver that content. After payment, the buyer redeems a receipt "
     "at the vendor's own origin."
 )
 NO_DUTY = (
     "Satsgate has no duty to monitor vendor content or activity. "
+    "It may disable a site, project, or account used for illegal or sanctioned activity."
+)
+ARCHIVE_VENDOR = (
+    "The vendor is solely responsible for the content, services, and conduct "
+    "of any site or route they connect to Satsgate. Satsgate does not review, "
+    "host, or deliver that content. After payment, the buyer redeems a receipt "
+    "at the vendor's own origin."
+)
+ARCHIVE_DUTY = (
+    "Satsgate has no duty to monitor vendor content or activity. "
     "It may disable a site or account used for illegal or sanctioned activity."
 )
-CURRENT_DATE = "2026-12-10"
+CURRENT_DATE = "2026-12-18"
 ARCHIVE_DATE = "2026-11-13"
 CONTACT = "satsgateapp@proton.me"
 _OLD_UNIT = "mili" + "satoshis"
@@ -156,10 +166,13 @@ def test_t_b_1_2_vendor_sentences_in_markdown_and_html(tmp_path: Path) -> None:
     dest = tmp_path / "dist"
     built = _build_to(dest)
     assert built.returncode == 0, built.stderr
-    for path in (dest / "index.html", dest / CURRENT_DATE / "index.html", dest / ARCHIVE_DATE / "index.html"):
+    for path in (dest / "index.html", dest / CURRENT_DATE / "index.html"):
         html = path.read_text(encoding="utf-8")
         assert VENDOR_CONTENT in html
         assert NO_DUTY in html
+    archive = (dest / ARCHIVE_DATE / "index.html").read_text(encoding="utf-8")
+    assert ARCHIVE_VENDOR in archive
+    assert ARCHIVE_DUTY in archive
 
 
 def test_t_b_1_3_check_fails_when_dist_is_stale() -> None:

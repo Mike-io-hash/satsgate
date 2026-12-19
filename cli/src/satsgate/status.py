@@ -19,7 +19,7 @@ import yaml
 from satsgate_proxy.config import key_fingerprint
 from satsgate_sdk import SatsgateError
 
-from satsgate import invocation, liveprice
+from satsgate import account_store, invocation, liveprice
 from satsgate.closing import emit_menu
 from satsgate.envelope import finish
 from satsgate.ui import Ui
@@ -32,7 +32,6 @@ from satsgate.init import (
     _Console,
     _error_code,
     _quiet_http,
-    _read_account_key,
     _restore_http,
     _Run,
     _split_transport,
@@ -232,11 +231,44 @@ def run_status(
         _restore_http(previous)
     has_referral = bool(body.pop("_referral_block", False))
     if human:
+        root = Path(options.cwd) if options.cwd is not None else Path.cwd()
+        header = None
+        if body.get("scope") != "account":
+            try:
+                header = account_store.project_header(root, account_store.read_account_key())
+            except files.FileRefusal:
+                header = None
+        if header:
+            console.say(header)
         if console.ui.rich:
             console._write(console.stdout, _render_status(console.ui, body, has_referral=has_referral))
         else:
             for line in _human_lines(body, has_referral=has_referral):
                 console.say(line)
+        if not body.get("error") and body.get("scope") == "account":
+            projects = body.get("projects") if isinstance(body.get("projects"), list) else []
+            if projects and _tty(stdin):
+                try:
+                    answer = console.ask(f"Pick a project (1-{len(projects)}), or press Enter to quit: ").strip()
+                except KeyboardInterrupt:
+                    return 0
+                if answer.isdigit():
+                    index = int(answer)
+                    if 1 <= index <= len(projects):
+                        chosen = projects[index - 1]
+                        path = chosen.get("path")
+                        if path and Path(str(path)).is_dir():
+                            os.chdir(path)
+                            from satsgate.helpcmd import run_menu
+
+                            return run_menu(stdin=stdin, stdout=stdout, stderr=stderr)
+                        name = chosen.get("name")
+                        console.show_error(
+                            f"Project '{name}' has no folder recorded on this computer.",
+                            f"cd <your-project-folder> && {invocation.cli()} init --project {name}",
+                        )
+                        return 3
+            return int(body["exit_code"])
         if not body.get("error"):
             emit_menu(console)
     else:
@@ -244,6 +276,66 @@ def run_status(
         body.pop("_config", None)
         stdout.write(json.dumps(finish(body)) + "\n")
     return int(body["exit_code"])
+
+
+def _collect_account_scope(
+    options: StatusOptions, body: dict[str, Any], key: str, api_url: str, sdk_transport: Any
+) -> dict[str, Any]:
+    client = _client(api_url, key, sdk_transport)
+    try:
+        info = client.get_client()
+    except SatsgateError as exc:
+        code = _error_code(exc)
+        message = "The account key was rejected." if exc.status_code in {401, 403} else str(exc)
+        body["error"] = {"code": code, "message": message}
+        if exc.status_code in {401, 403}:
+            body.update(status="attention", exit_code=3)
+        return body
+    except Exception as exc:
+        body["error"] = {"code": "network", "message": network_message(api_url, exc)}
+        return body
+    finally:
+        client.close()
+    mapping = account_store.read_projects()
+    projects = []
+    for item in info.get("projects") or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
+        recorded = modes.read_mode(Path(mapping[name])) if name in mapping and Path(mapping[name]).is_dir() else None
+        mode = (recorded or {}).get("mode") or "proxy"
+        kind = (recorded or {}).get("kind") or "api"
+        usage = item.get("usage") if isinstance(item.get("usage"), dict) else {}
+        live = int(item.get("live_sites_count") or 0) > 0
+        projects.append(
+            {
+                "name": name,
+                "modes": [mode],
+                "live": live,
+                "path": mapping.get(name),
+                "usage": {
+                    "free_unlocks": int(usage.get("free_unlocks") or 0),
+                    "paid_unlocks": int(usage.get("paid_unlocks") or 0),
+                },
+                "kind": kind,
+            }
+        )
+    body["account"] = {
+        "client_id": info.get("client_id"),
+        "key_preview": key_preview(key),
+        "fingerprint": key_fingerprint(key),
+        "suspended": bool(info.get("suspended")),
+        "terms_url": info.get("terms_url"),
+        "alert_email": info.get("alert_email"),
+        "alert_email_status": info.get("alert_email_status"),
+    }
+    body["quota"] = {"free_unlocks_left": info.get("quota_remaining"), "resets_at": info.get("quota_resets_at")}
+    body["balance_sats"] = info.get("balance_sats")
+    body["balance_msat"] = info.get("balance_msat") if isinstance(info.get("balance_msat"), int) else None
+    body["projects"] = projects
+    body["scope"] = "account"
+    body.update(ok=True, status="ok", exit_code=0)
+    return body
 
 
 def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict[str, Any]:
@@ -286,6 +378,16 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
     if problem:
         body.update(status="usage", exit_code=2, error={"code": "bad_api_url", "message": problem})
         return body
+    if account_store.is_legacy_folder(root):
+        from satsgate.legacy import LEGACY_MESSAGE, options_for_agent
+
+        body.update(
+            status="legacy_folder_format",
+            exit_code=3,
+            error={"code": "legacy_folder_format", "message": LEGACY_MESSAGE, "fix": (options_for_agent(root) or [f"{invocation.cli()} init"])[0]},
+        )
+        body["options"] = options_for_agent(root)
+        return body
     try:
         key = _status_account_key(root)
     except files.FileRefusal as exc:
@@ -294,6 +396,9 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
             message += "."
         body.update(status=exc.code, exit_code=3, error={"code": exc.code, "message": message})
         return body
+    project_key = account_store.read_project_key(root)
+    if not key and project_key:
+        key = project_key
     if not key:
         body.update(
             status="usage",
@@ -301,10 +406,37 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
             error={"code": "missing_account", "message": "No account in .satsgate/. Run satsgate try or satsgate init here."},
         )
         return body
-    client = _client(api_url, key, sdk_transport)
+    if not account_store.is_project(root) and key.startswith("sg_"):
+        return _collect_account_scope(options, body, key, api_url, sdk_transport)
+    if key.startswith("sgp_"):
+        from satsgate.coreapi import request
+
+        status_code, payload = request(api_url, "GET", "/v1/project", key=key, transport=sdk_transport)
+        if status_code != 200:
+            body.update(status="attention", exit_code=3, error={"code": str(payload.get("error") or "request_failed"), "message": "The project key was rejected."})
+            return body
+        project = payload.get("project") if isinstance(payload.get("project"), dict) else {}
+        quota = payload.get("quota") if isinstance(payload.get("quota"), dict) else {}
+        info = {
+            "client_id": None,
+            "payee_lightning_address": project.get("payee_lightning_address"),
+            "payee_evm_verified": project.get("payee_evm_verified"),
+            "payee_flagged": payload.get("payee_flagged"),
+            "suspended": payload.get("suspended"),
+            "quota_remaining": quota.get("free_remaining"),
+            "quota_resets_at": quota.get("resets_at_utc"),
+            "balance_sats": None,
+            "balance_msat": None,
+            "terms_url": payload.get("terms_url"),
+        }
+        usage = {"summary": {}}
+        client = None
+    else:
+        client = _client(api_url, key, sdk_transport)
     try:
-        info = client.get_client()
-        usage = client.usage_summary(since_hours=24)
+        if client is not None:
+            info = client.get_client()
+            usage = client.usage_summary(since_hours=24)
     except SatsgateError as exc:
         code = _error_code(exc)
         message = "The account key was rejected." if exc.status_code in {401, 403} else str(exc)
@@ -316,7 +448,8 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
         body["error"] = {"code": "network", "message": network_message(api_url, exc)}
         return body
     finally:
-        client.close()
+        if client is not None:
+            client.close()
     body["account"] = {
         "client_id": info.get("client_id"),
         "key_preview": key_preview(key),
@@ -591,15 +724,8 @@ def _mode_lines(body: dict[str, Any]) -> list[str]:
 
 def _status_account_key(root: Path) -> str | None:
     """The account key, or None when the file is absent. A symlink is refused, including the folder."""
-    directory = root / ".satsgate"
-    path = directory / "account.env"
-    if directory.is_symlink():
-        raise files.FileRefusal("symlink_refused", f"{directory.name} is a symlink")
-    if path.is_symlink():
-        raise files.FileRefusal("symlink_refused", f"{path.name} is a symlink")
-    if not path.exists():
-        return None
-    return _read_account_key(path)
+    del root
+    return account_store.read_account_key()
 
 
 def _account_line(line: str) -> bool:
@@ -659,8 +785,9 @@ def _human_sections(body: dict[str, Any], *, has_referral: bool = False) -> dict
     """The same lines as `_human_lines`, grouped for the rich look. The list itself does not change."""
     lines = _human_lines(body, has_referral=has_referral)
     if body.get("error"):
-        return {"error": lines, "account": [], "proxy": [], "extra": [], "warnings": [], "status": None}
+        return {"error": lines, "account": [], "projects": [], "proxy": [], "extra": [], "warnings": [], "status": None}
     account: list[str] = []
+    projects: list[str] = []
     proxy: list[str] = []
     extra: list[str] = []
     warnings: list[str] = []
@@ -670,13 +797,23 @@ def _human_sections(body: dict[str, Any], *, has_referral: bool = False) -> dict
             status = line
         elif _status_warning(line, body):
             warnings.append(line)
+        elif line.startswith("Projects") or line.startswith("  ") and body.get("scope") == "account":
+            projects.append(line)
         elif _account_line(line):
             account.append(line)
         elif _proxy_line(line):
             proxy.append(line)
         else:
             extra.append(line)
-    return {"error": [], "account": account, "proxy": proxy, "extra": extra, "warnings": warnings, "status": status}
+    return {
+        "error": [],
+        "account": account,
+        "projects": projects,
+        "proxy": proxy,
+        "extra": extra,
+        "warnings": warnings,
+        "status": status,
+    }
 
 
 def _proxy_card_title(body: dict[str, Any]) -> str:
@@ -706,6 +843,23 @@ def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) 
             rows.append("")
         rows.extend(block)
 
+    if body.get("scope") == "account":
+        panel = _account_panel_lines(body)
+        title = _shown(panel[0])
+        add(ui.card(title, [_shown(line) for line in panel[1:4]], tone="cyan"))
+        project_rows = [_shown(line) for line in panel[5:]]
+        if project_rows:
+            add(ui.card("Projects", project_rows, tone="cyan"))
+        for line in sections["warnings"]:
+            add(ui.card("! Warning", [_shown(line)], tone="yellow"))
+        if sections["status"]:
+            status = _shown(str(sections["status"]))
+            if sections["warnings"] and not status.startswith("! "):
+                add([ui.paint("yellow", ui.warn) + " " + ui.inline(status)])
+            else:
+                add(ui.line(status))
+        return rows
+
     if sections["account"]:
         marked = []
         for line in sections["account"]:
@@ -714,9 +868,11 @@ def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) 
                 marked.append(f"{ui.ok} {line}")
             else:
                 marked.append(line)
-        add(ui.card("Account", marked))
+        add(ui.card("Account", marked, tone="cyan"))
+    if sections.get("projects"):
+        add(ui.card("Projects", [_shown(line) for line in sections["projects"]], tone="cyan"))
     if sections["proxy"]:
-        add(ui.card(_proxy_card_title(body), [_shown(line) for line in sections["proxy"]]))
+        add(ui.card(_proxy_card_title(body), [_shown(line) for line in sections["proxy"]], tone="cyan"))
     for line in sections["extra"]:
         add(ui.line(_shown(line)))
     for line in sections["warnings"]:
@@ -730,9 +886,55 @@ def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) 
     return rows
 
 
+def _account_panel_lines(body: dict[str, Any]) -> list[str]:
+    account = body.get("account") or {}
+    preview = account.get("key_preview") or "sg_…"
+    balance_msat = body.get("balance_msat")
+    sats = 0
+    if isinstance(balance_msat, int) and not isinstance(balance_msat, bool):
+        sats = balance_msat // 1000
+    elif isinstance(body.get("balance_sats"), (int, float)):
+        sats = int(body.get("balance_sats") or 0)
+    unlocks = sats // 2
+    quota = body.get("quota") or {}
+    left = quota.get("free_unlocks_left")
+    used = None
+    if isinstance(left, int):
+        used = max(0, 500 - left)
+    reset = terms_flow.human_day(quota.get("resets_at")) or str(quota.get("resets_at") or "")
+    email = account.get("alert_email")
+    email_status = account.get("alert_email_status")
+    email_line = "Alerts email: not set"
+    if email:
+        email_line = f"Alerts email: {email}" + (f" ({email_status})" if email_status else "")
+    lines = [
+        f"Prepaid balance: {sats:,} sats (about {unlocks} paid unlocks)",
+        f"Free unlocks this month: {used if used is not None else 0} of 500 used (resets on {reset})",
+        email_line,
+        "Projects",
+    ]
+    projects = body.get("projects") if isinstance(body.get("projects"), list) else []
+    if not projects:
+        lines.append(f"! No projects yet. To set one up in a project folder: {invocation.cli()} init")
+        return [f"Account {preview}"] + lines
+    for index, item in enumerate(projects, start=1):
+        mode = (item.get("modes") or ["proxy"])[0]
+        kind = item.get("kind") or "api"
+        live = "live" if item.get("live") else "not live"
+        usage = item.get("usage") or {}
+        path = item.get("path") or ""
+        lines.append(
+            f"  {index}) {item.get('name')}   {account_store.mode_label(str(mode), str(kind))}     {live}       "
+            f"{int(usage.get('free_unlocks') or 0)} free, {int(usage.get('paid_unlocks') or 0)} paid this month   {path}".rstrip()
+        )
+    return [f"Account {preview}"] + lines
+
+
 def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[str]:
     if body["error"]:
         return [str(body["error"]["message"])]
+    if body.get("scope") == "account":
+        return _account_panel_lines(body)
     lines: list[str] = []
     account = body["account"] or {}
     lines.append(f"Account {account.get('key_preview')} (fingerprint {account.get('fingerprint')})")
@@ -884,7 +1086,7 @@ def _lud21_fix_lines() -> list[str]:
         ),
         f"To fix it: get a Lightning Address that supports LUD-21, then run: {command}",
         (
-            f"Providers that supported it on {data['checked_on']}: {names}. "
+            f"Providers that supported it on {terms_flow.human_day(data['checked_on']) or data['checked_on']}: {names}. "
             "Satsgate checks your own address, and that check is what counts."
         ),
     ]

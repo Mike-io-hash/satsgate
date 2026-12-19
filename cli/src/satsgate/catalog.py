@@ -861,6 +861,15 @@ def _take_rows(catalog: Catalog, other: Catalog) -> None:
     catalog.rows = other.rows
 
 
+def _paint_usdc_line(line: str, ui: Any) -> str:
+    if ui is None or not getattr(ui, "rich", False) or "USDC on Base:" not in line:
+        return line
+    prefix, _, value = line.partition("USDC on Base:")
+    value = value.strip()
+    color = "green" if value == "on" else ("red" if value == "off" else "cyan")
+    return prefix + ui.paint("cyan", "USDC on Base:") + " " + ui.paint(color, value)
+
+
 def review(
     catalog: Catalog,
     ask: Callable[[str], str],
@@ -868,12 +877,13 @@ def review(
     *,
     can_toggle_usdc: bool,
     usdc_on_mode: str = "live",
+    ui: Any = None,
 ) -> None:
     """The one review screen. Enter on an empty line confirms. Each change redraws the table."""
     expanded: set[str] = set()
 
     def draw() -> None:
-        say("\n".join(table_lines(catalog, expanded, numbered=True)))
+        say("\n".join(_paint_usdc_line(line, ui) for line in table_lines(catalog, expanded, numbered=True)))
 
     draw()
     say(editor_help(catalog, expanded))

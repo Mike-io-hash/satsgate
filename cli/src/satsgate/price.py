@@ -289,14 +289,13 @@ def _editor_lines(before: price_table.Catalog, after: price_table.Catalog) -> li
     return items
 
 
-def _say_change(console: _Console, item: dict[str, Any]) -> None:
+def _change_text(item: dict[str, Any]) -> str | None:
     label = item["target"]
     if item.get("removed") and item["before"] == item["after"]:
-        return
+        return None
     if item["before"] != item["after"]:
-        console.say(f"{label}: {_text(item['before'])} -> {_text(item['after'])}")
-    else:
-        console.say(f"{label}: already {_text(item['after'])}, nothing to change.")
+        return f"{label}: {_text(item['before'])} -> {_text(item['after'])}"
+    return f"{label}: already {_text(item['after'])}, nothing to change."
 
 
 def _wants_editor(options: PriceOptions, stdout: TextIO, stdin: TextIO) -> bool:
@@ -310,13 +309,31 @@ def _wants_editor(options: PriceOptions, stdout: TextIO, stdin: TextIO) -> bool:
     )
 
 
+def _paint_price_table(console: _Console, table: list[str]) -> list[str]:
+    painted = []
+    for line in table:
+        if "USDC on Base:" in line:
+            prefix, _, value = line.partition("USDC on Base:")
+            value = value.strip()
+            color = "green" if value == "on" else ("red" if value == "off" else "cyan")
+            painted.append(prefix + console.ui.paint("cyan", "USDC on Base:") + " " + console.ui.paint(color, value))
+        else:
+            painted.append(line)
+    return painted
+
+
 def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name: str) -> int:
     """Bare `satsgate price` on a terminal: the same editor as init, then save on Enter."""
-    console.say(
-        f"Prices in {file_name} ({target.mode}, {'MCP tools' if target.kind == 'mcp' else 'HTTP routes'}):"
-    )
+    header = f"Prices in {file_name} ({target.mode}, {'MCP tools' if target.kind == 'mcp' else 'HTTP routes'}):"
     before = copy.deepcopy(target.table)
     can_toggle = target.table.usdc in {"live", "test"}
+    if console.ui.rich:
+        console._write(
+            console.stdout,
+            console.ui.card("Prices", [header] + _paint_price_table(console, price_table.table_lines(target.table)), tone="cyan"),
+        )
+    else:
+        console.say(header)
 
     def ask(prompt: str) -> str:
         line = console.ask(prompt)
@@ -331,6 +348,7 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
             console.say,
             can_toggle_usdc=can_toggle,
             usdc_on_mode=target.table.usdc if can_toggle else "live",
+            ui=console.ui,
         )
     except (KeyboardInterrupt, EOFError):
         console.say("Stopped. Nothing was changed.")
@@ -345,8 +363,12 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
     except files.FileRefusal as exc:
         console.show_error(str(exc))
         return 3
-    for item in _editor_lines(before, target.table):
-        _say_change(console, item)
+    changed_lines = [line for item in _editor_lines(before, target.table) if (line := _change_text(item))]
+    if console.ui.rich and changed_lines:
+        console._write(console.stdout, console.ui.card("Updated prices", changed_lines, tone="green"))
+    else:
+        for line in changed_lines:
+            console.say(line)
     console.say(f"Saved in {file_name}.")
     _warn_running(target, console, transport=None)
     command = target.restart
@@ -452,16 +474,48 @@ def run_price(
         return int(body["exit_code"])
     if body["status"] == "shown" and _wants_editor(options, stdout, stdin):
         return _review_prices(target, console, stdin, str(body["file"]))
+    changed = []
     for item in body["changes"]:
-        _say_change(console, item)
+        label = item["target"]
+        if item.get("removed") and item["before"] == item["after"]:
+            continue
+        if item["before"] != item["after"]:
+            changed.append(f"{label}: {_text(item['before'])} -> {_text(item['after'])}")
+        else:
+            changed.append(f"{label}: already {_text(item['after'])}, nothing to change.")
+    if body["status"] == "updated" and console.ui.rich and changed:
+        console._write(console.stdout, console.ui.card("Updated prices", changed, tone="green"))
+    else:
+        for line in changed:
+            console.say(line)
     if body["status"] == "updated":
         console.say(f"Saved in {body['file']}.")
     elif body["status"] == "dry_run":
         console.say(f"Dry run: {body['file']} was not changed.")
+    shown_lines = []
     if body["status"] in {"shown", "updated", "dry_run", "unchanged"}:
-        console.say(f"Prices in {body['file']} ({body['mode']}, {'MCP tools' if body['kind'] == 'mcp' else 'HTTP routes'}):")
-    for line in price_table.table_lines(target.table):
-        console.say(line)
+        shown_lines.append(f"Prices in {body['file']} ({body['mode']}, {'MCP tools' if body['kind'] == 'mcp' else 'HTTP routes'}):")
+    table = price_table.table_lines(target.table)
+    if console.ui.rich:
+        painted = []
+        for line in table:
+            if "USDC on Base:" in line:
+                prefix, _, value = line.partition("USDC on Base:")
+                value = value.strip()
+                color = "green" if value == "on" else ("red" if value == "off" else "cyan")
+                painted.append(prefix + console.ui.paint("cyan", "USDC on Base:") + " " + console.ui.paint(color, value))
+            else:
+                painted.append(line)
+        if shown_lines:
+            console._write(console.stdout, console.ui.card("Prices", shown_lines + painted, tone="cyan"))
+        else:
+            for line in painted:
+                console.say(line)
+    else:
+        for line in shown_lines:
+            console.say(line)
+        for line in table:
+            console.say(line)
     if pinned and options.default is not None:
         count = len(pinned)
         word = "route" if count == 1 else "routes"

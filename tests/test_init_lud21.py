@@ -78,7 +78,7 @@ def test_la_1_1_address_without_verify_warns_and_finishes(tmp_path: Path) -> Non
     assert len(calls) == 1
     assert calls[0].method == "GET"
     assert dict(calls[0].url.params) == {"expected_resource": "route:default", "consume": "false", "charge": "false"}
-    assert calls[0].headers["x-api-key"].startswith("sgr_")
+    assert calls[0].headers["x-api-key"].startswith("sgp_")
     macaroon = calls[0].headers["authorization"].removeprefix("L402 ")
     assert ":" not in macaroon
     assert macaroon not in out + err

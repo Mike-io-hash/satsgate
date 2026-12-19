@@ -51,6 +51,7 @@ def _run(root: Path, transport, stdout, stderr, **overrides) -> int:
             framework="none",
             accept_terms=False,
             usdc="off",
+            project=root.name.lower().replace("_", "-")[:32],
             **overrides,
         ),
         transport=Bound(transport),
@@ -148,6 +149,7 @@ def _plain_sentences(text: str) -> list[str]:
 
 
 def _volatile(text: str) -> str:
+    text = re.sub(r"sgp_…\S+", "sgp_…KEY", text)
     text = re.sub(r"sg_…\S+", "sg_…KEY", text)
     text = re.sub(r"sgr_…\S+", "sgr_…KEY", text)
     text = re.sub(r"fingerprint [0-9a-f]+", "fingerprint FP", text)
@@ -181,6 +183,10 @@ def test_rich_tty_init_has_stages_cards_and_sentence_parity(tmp_path: Path, monk
         plain = plain_out.text()
     finally:
         plain_core.close()
+    from account_home import account_env
+
+    if account_env().exists():
+        account_env().unlink()
     rich_core = _core(tmp_path / "rich-db")
     try:
         def rich(stdout) -> None:
@@ -218,6 +224,10 @@ def test_no_color_on_a_pty_matches_plain(tmp_path: Path, monkeypatch: pytest.Mon
         assert _run(tmp_path / "plain", plain_core.transport, plain_out, plain_err, lightning_address=ADDRESS) == 0, plain_out.text() + plain_err.text()
     finally:
         plain_core.close()
+    from account_home import account_env
+
+    if account_env().exists():
+        account_env().unlink()
     pty_core = _core(tmp_path / "pty-db")
     try:
         def on_pty(stdout) -> None:

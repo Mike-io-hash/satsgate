@@ -72,7 +72,7 @@ def _assert_compose_service(text: str, source: str) -> None:
         }
     ]
     assert "build" not in service
-    assert service["image"] == "ghcr.io/mike-io-hash/satsgate-proxy:0.21.4"
+    assert service["image"] == "ghcr.io/mike-io-hash/satsgate-proxy:0.21.5"
     assert service["ports"] == ["127.0.0.1:8080:8080"]
     assert service["read_only"] is True
     assert service["user"] == "65532:65532"
@@ -86,7 +86,10 @@ def _env_value(work: Path, name: str) -> str:
 
 
 def _account_key(work: Path) -> str:
-    return (work / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
+    del work
+    from account_home import account_key
+
+    return account_key()
 
 
 def test_t_c_3_1_yaml_loads_and_has_no_secret(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -377,8 +380,8 @@ def test_t_c_3_7_start_command_and_docker_compose_keep_secrets_out(tmp_path: Pat
     assert START_COMMAND not in out
     compose = (work / "docker-compose.satsgate.yml").read_text(encoding="utf-8")
     assert "env_file: .env" in compose
-    assert "satsgate-proxy:0.21.4" in compose
-    assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.4" in compose
+    assert "satsgate-proxy:0.21.5" in compose
+    assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.5" in compose
     assert "dockerfile:" not in compose
     assert "Until that image is published" not in compose
     assert "Do not publish from this repo" not in compose
@@ -521,7 +524,7 @@ def test_t_c_3_10_framework_snippets_are_copied_and_not_overwritten(tmp_path: Pa
         ):
             work = tmp_path / framework
             work.mkdir()
-            code, body, _out, _err = invoke(work, transport, framework=framework)
+            code, body, _out, _err = invoke(work, transport, framework=framework, lightning_address="merchant@pay.example")
             assert code == 0, body
             written = (work / filename).read_bytes()
             assert written == (ROOT / "proxy" / "snippets" / source).read_bytes()
@@ -577,7 +580,7 @@ def test_t_c_4_2_human_tty_prints_the_link_once_and_both_save_the_file(tmp_path:
     pipe_dir.mkdir()
     # kind, address, open-in-browser (tty only), Enter to stop waiting for the wallet, Enter on the price table, LUD-21 retry.
     tty_in = Scripted(["\n", "\n", "merchant@pay.example\n", "y\n", "n\n", "\n", "\n", "n\n"], tty=True)
-    pipe_in = Scripted(["\n", "\n", "pipe@pay.example\n", "y\n", "\n", "\n", "n\n"], tty=True)
+    pipe_in = Scripted(["\n", "\n", "merchant@pay.example\n", "y\n", "\n", "\n", "n\n"], tty=True)
     try:
         tty_code, _tty_body, tty_out, tty_err = invoke(
             tty_dir,

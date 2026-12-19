@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from account_home import account_env, account_key
+
 import json
 from pathlib import Path
 
@@ -70,7 +72,7 @@ def _secrets(folder: Path) -> tuple[str, str, str]:
         if "=" in line:
             key, value = line.split("=", 1)
             env[key] = value
-    account = (folder / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
+    account = account_key()
     return account, env["SATSGATE_API_KEY"], env["SATSGATE_ORIGIN_SECRET"]
 
 
@@ -252,14 +254,14 @@ def test_framework_rerun_keeps_the_fly_block_and_the_files(core: Core, folder: P
     assert code == 0, first
     before_yaml = (folder / "satsgate-proxy.yaml").read_bytes()
     before_toml = (folder / "fly.toml").read_bytes()
-    account = (folder / ".satsgate" / "account.env").read_bytes()
+    account = account_env().read_bytes()
     code, body, _out, _err = invoke(
         folder, core.transport, framework="fastapi", accept_terms=True, lightning_address=None
     )
     assert code == 0, body
     assert (folder / "satsgate-proxy.yaml").read_bytes() == before_yaml
     assert (folder / "fly.toml").read_bytes() == before_toml
-    assert (folder / ".satsgate" / "account.env").read_bytes() == account
+    assert account_env().read_bytes() == account
     assert body["target"]["app_name"] == APP
     assert body["target"]["commands"] == first["target"]["commands"]
     assert (folder / "satsgate_fastapi_verify.py").is_file()
@@ -353,7 +355,7 @@ def test_usdc_on_fly_sets_public_base(core: Core, folder: Path, monkeypatch: pyt
     _pin_name(monkeypatch)
     code, body, _out, _err = _fly(folder, core)
     assert code == 0, body
-    key = (folder / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
+    key = account_key()
     _verify_payee(core.http, key, Account.create())
     code, body, _out, _err = _fly(folder, core, usdc="test")
     assert code == 0, body

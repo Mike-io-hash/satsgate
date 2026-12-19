@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from account_home import account_env
+
 import json
 from pathlib import Path
 
@@ -36,9 +38,9 @@ ENV = {
 def _folder(tmp_path: Path, key: str = KEY, name: str = "shop") -> Path:
     root = tmp_path / name
     root.mkdir()
-    folder = root / ".satsgate"
-    folder.mkdir()
-    (folder / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY={key}\n", encoding="utf-8")
+    from account_home import save_account
+
+    save_account(key, root)
     return root
 
 
@@ -357,7 +359,8 @@ def test_real_core_get_and_use(tmp_path: Path) -> None:
         root.mkdir()
         (root / ".satsgate").mkdir()
         buyer_key = buyer.json()["api_key"]
-        (root / ".satsgate" / "account.env").write_text(
+        account_env().parent.mkdir(parents=True, exist_ok=True)
+        account_env().write_text(
             "SATSGATE_ACCOUNT_KEY=" + buyer_key + "\n", encoding="utf-8"
         )
         status, body, text = _run(root, core.transport, use=code.lower())

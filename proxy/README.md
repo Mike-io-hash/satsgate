@@ -65,7 +65,7 @@ python -m satsgate_proxy --config satsgate-proxy.yaml
 With Docker:
 
 ```bash
-docker pull ghcr.io/mike-io-hash/satsgate-proxy:0.21.4
+docker pull ghcr.io/mike-io-hash/satsgate-proxy:0.21.5
 ```
 
 `satsgate init --docker` writes a compose file for that image. The minor tag is `ghcr.io/mike-io-hash/satsgate-proxy:0.21`.
@@ -143,7 +143,7 @@ python -m satsgate_proxy --config satsgate-proxy.yaml
 
    Then start it. Option 1 (`uv`): `uvx satsgate-proxy --config satsgate-proxy.yaml`. Option 2 (`pip`): `python -m satsgate_proxy --config satsgate-proxy.yaml`. Give the same `SATSGATE_ORIGIN_SECRET` value to your origin (print it with `echo "$SATSGATE_ORIGIN_SECRET"`, or `$env:SATSGATE_ORIGIN_SECRET` in PowerShell).
 
-   Buyers use the proxy's published port. `GET /healthz` is the proxy (`{"ok":true,"component":"satsgate-proxy","version":"0.21.4"}`). It is not forwarded.
+   Buyers use the proxy's published port. `GET /healthz` is the proxy (`{"ok":true,"component":"satsgate-proxy","version":"0.21.5"}`). It is not forwarded.
 
    `--listen HOST:PORT` overrides `server.host` and `server.port` (for example `--listen 127.0.0.1:8081`, or `--listen [::1]:8081`). A value that is not `HOST:PORT` exits 2. If that port is already in use, the proxy exits 3 and prints an English message telling you to stop the proxy that is already running, or to pick another port. It does not print a traceback.
 

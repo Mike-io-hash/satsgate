@@ -60,7 +60,7 @@ Add `satsgate-mcp` if it is installed. With `uv pip`, run `uv pip install -U ...
 ## Secrets
 
 - Never ask anyone for a seed phrase, a private key or a recovery phrase. Satsgate never needs one.
-- `.satsgate/account.env` holds the account key (`sg_`). `.env` holds `SATSGATE_API_KEY` (`sgr_`, restricted) and `SATSGATE_ORIGIN_SECRET`. Do not print them, commit them or paste them in chat.
+- The account key (`sg_`) lives in the user folder (`~/.satsgate/account.env` on Linux and macOS, `%USERPROFILE%\.satsgate\account.env` on Windows), never in a project folder. `.env` holds `SATSGATE_API_KEY` (`sgp_`, the project key) and `SATSGATE_ORIGIN_SECRET`. Do not print them, commit them or paste them in chat.
 - The USDC connect link in `.satsgate/connect-link.txt` is for the owner to open. Do not paste it in chat.
 
 ## Money

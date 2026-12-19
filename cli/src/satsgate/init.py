@@ -35,6 +35,7 @@ from satsgate import invocation
 from satsgate.closing import emit_menu, menu_text
 from satsgate.envelope import finish
 from satsgate.ui import Ui
+from satsgate import account_store
 from satsgate import catalog as price_table
 from satsgate import liveprice
 from satsgate import cloudflare_target as cf_deploy
@@ -125,6 +126,9 @@ class InitOptions:
     target: str | None = None
     app_name: str | None = None
     ref: str | None = None
+    project: str | None = None
+    adopt_folder_account: bool = False
+    use_global_account: bool = False
 
 
 @dataclass
@@ -173,6 +177,7 @@ class _Run:
     referred_by: Any = None
     client_referral: dict[str, Any] | None = None
     action_required: list[dict[str, str]] = field(default_factory=list)
+    project_lightning: str | None = None  # set when a new project uses its own Lightning Address
     lud21_shown: str | None = None  # the LUD-21 detail already printed, so it is not repeated
     lud21_offered: bool = False  # "Try another Lightning Address?" was already asked when the address was typed
     kept_edited: bool = False
@@ -417,13 +422,7 @@ _API_URL_FIX = " Example: --api-url https://api.satsgate.org, or leave it out fo
 
 
 def key_preview(value: str) -> str:
-    if value.startswith("sgr_"):
-        prefix = "sgr_"
-    elif value.startswith("sg_"):
-        prefix = "sg_"
-    else:
-        prefix = ""
-    return f"{prefix}…{value[-4:]}"
+    return account_store.key_preview(value)
 
 
 def _tty(stream: TextIO) -> bool:
@@ -699,6 +698,15 @@ def _payload(run: _Run) -> dict[str, Any]:
         body["retry_after_seconds"] = error["retry_after_seconds"]
     if run.config_backup:
         body["config_backup"] = run.config_backup
+    if error and isinstance(error.get("options"), list):
+        body["options"] = list(error["options"])
+    prefix = invocation.cli()
+    body["change_commands"] = {
+        "lightning_address": f"{prefix} init --lightning-address",
+        "redetect": f"{prefix} init --redetect",
+        "usdc": f"{prefix} init --usdc",
+        "mode": f"{prefix} init --mode",
+    }
     return body
 
 
@@ -733,7 +741,12 @@ def _apply_referral(run: _Run, api_url: str, key: str, transport: Any) -> None:
     code = _referral_code(run)
     if code is None:
         return
-    from satsgate.referral import FIX_USE, put_code
+    from satsgate.referral import FIX_USE, notice_not_found, put_code, well_formed
+
+    if not well_formed(code):
+        run.referred_by = {"status": "not_found", "fix": FIX_USE}
+        run.referral_lines = [notice_not_found(None)]
+        return
 
     try:
         outcome = put_code(api_url, key, code, transport)
@@ -909,7 +922,8 @@ def _mark(run: _Run, root: Path, path: Path, state: str, *, restricted: bool) ->
 
 
 def _account_path(root: Path) -> Path:
-    return root / ".satsgate" / "account.env"
+    del root
+    return account_store.account_path()
 
 
 def _yaml_path(root: Path, options: InitOptions) -> Path:
@@ -1131,7 +1145,7 @@ def _read_account_key(path: Path) -> str | None:
     return value or None
 
 
-def _write_account(run: _Run, root: Path, key: str, *, state: str = "created") -> None:
+def _write_account(run: _Run, root: Path, key: str, *, state: str = "created") -> bool:
     directory = root / ".satsgate"
     files.refuse_symlink(directory)
     dir_ok = files.ensure_dir(directory, 0o700)
@@ -1142,14 +1156,14 @@ def _write_account(run: _Run, root: Path, key: str, *, state: str = "created") -
     else:
         ignore_ok = files.atomic_write(ignore, ignore_text, mode=0o600)
         _mark(run, root, ignore, "created", restricted=dir_ok and ignore_ok)
-    path = directory / "account.env"
-    text = f"{files.ACCOUNT_KEY}={key}\n"
-    ok = files.atomic_write(path, text, mode=0o600)
-    _mark(run, root, path, state, restricted=dir_ok and ok)
-    if not dir_ok:
+    core_url = run.api_url if run.api_url and run.api_url.rstrip("/") != DEFAULT_API else None
+    ok = account_store.write_account_key(key, core_url=core_url)
+    run.files[account_store.user_dir_display() + "account.env"] = state
+    if not (dir_ok and ok):
         run.restricted = False
         if "permissions_not_restricted" not in run.warnings:
             run.warnings.append("permissions_not_restricted")
+    return bool(ok)
 
 
 def _client(api_url: str, key: str, transport: Any) -> SatsgateClient:
@@ -1206,7 +1220,8 @@ def _backup_account(run: _Run, root: Path, key: str, transport: Any, api_url: st
     info = _lookup_client(api_url, key, transport)
     client_id = str(int(info["client_id"])) if info and info.get("client_id") is not None else "unknown"
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    directory = root / ".satsgate"
+    directory = account_store.user_dir()
+    account_store.ensure_user_dir()
     backup = directory / f"account.{client_id}.{stamp}.env"
     suffix = 0
     while backup.exists():
@@ -1296,7 +1311,10 @@ def _confirm_new_account(console: _Console, options: InitOptions, exists: bool) 
     if not exists:
         return True
     if not options.new_account:
-        console.step("Account: using the account saved in .satsgate/. To open another one, run satsgate init --new-account.")
+        console.step(
+            f"Account: using the account saved in {account_store.user_dir_display()}. "
+            "To open another one, run satsgate init --new-account."
+        )
     return bool(options.new_account)
 
 
@@ -1394,17 +1412,163 @@ def _resolve_api_key(
         _fail(run, code=_error_code(exc), step="create_api_key", message=str(exc), exit_code=1, status="failed")
         return None
     key = created.get("api_key")
-    if not isinstance(key, str) or not key.startswith("sgr_"):
+    if not isinstance(key, str) or not (key.startswith("sgr_") or key.startswith("sgp_")):
         _fail(
             run,
             code="bad_api_key",
             step="create_api_key",
-            message="The core did not return a restricted key.",
+            message="The core did not return a project key.",
             exit_code=1,
             status="failed",
         )
         return None
     return key
+
+
+def _project_name_for(options: InitOptions, console: _Console, root: Path, *, reused_account: bool) -> str | None:
+    if options.project:
+        cleaned = account_store.normalize_project_name(options.project)
+        if cleaned is None:
+            return None
+        return cleaned
+    existing = account_store.read_project(root)
+    if existing and isinstance(existing.get("name"), str):
+        return str(existing["name"])
+    slug = account_store.folder_slug(root)
+    if console.human and reused_account:
+        typed = console.ask(f"Project name [{slug}]: ").strip()
+        if typed:
+            cleaned = account_store.normalize_project_name(typed)
+            return cleaned
+        return slug
+    return slug
+
+
+def _ensure_project(run: _Run, options: InitOptions, console: _Console, root: Path, transport: Any) -> str | None:
+    """Create or reuse the project for this folder and return its sgp_ key."""
+    name = _project_name_for(options, console, root, reused_account=run.reused_account)
+    if name is None:
+        _fail(
+            run,
+            code="invalid_project",
+            step="project",
+            message=account_store.INVALID_PROJECT,
+            exit_code=2,
+            status="usage",
+        )
+        run.error["fix"] = f"{invocation.cli()} project list"
+        return None
+    existing_key = account_store.read_project_key(root)
+    info = account_store.read_project(root)
+    if (
+        existing_key
+        and existing_key.startswith("sgp_")
+        and info
+        and info.get("name") == name
+        and not options.new_account
+        and not run.replacing_account
+    ):
+        run.api_key = existing_key
+        return existing_key
+    from satsgate.coreapi import ApiError, raise_for_status, request
+
+    try:
+        status, data = request(run.api_url, "GET", "/v1/projects", key=run.account_key, transport=transport)
+        listed = raise_for_status(status, data, fallback="Could not list projects.")
+    except ApiError as exc:
+        _fail(run, code=exc.code, step="project", message=exc.message, exit_code=1 if exc.status >= 500 or exc.status == 0 else 3, status="failed")
+        return None
+    projects = listed.get("projects") if isinstance(listed.get("projects"), list) else []
+    found = next((item for item in projects if isinstance(item, dict) and item.get("name") == name), None)
+    api_key = None
+    project_id = None
+    if found is None:
+        try:
+            status, data = request(
+                run.api_url,
+                "POST",
+                "/v1/projects",
+                key=run.account_key,
+                transport=transport,
+                json_body=(
+                    {"name": name, "payee_lightning_address": run.project_lightning}
+                    if run.project_lightning
+                    else {"name": name}
+                ),
+            )
+            if status == 451:
+                _fail(
+                    run,
+                    code="region_unavailable",
+                    step="project",
+                    message="Satsgate is not available in this region.",
+                    exit_code=3,
+                    status="region_unavailable",
+                )
+                return None
+            if status == 409 and data.get("error") == "project_limit":
+                _fail(
+                    run,
+                    code="project_limit",
+                    step="project",
+                    message=str(data.get("detail") or "This account cannot create another project right now."),
+                    exit_code=3,
+                    status="project_limit",
+                )
+                run.error["fix"] = f"{invocation.cli()} project list"
+                return None
+            created = raise_for_status(status, data, fallback="Could not create the project.")
+        except ApiError as exc:
+            _fail(run, code=exc.code, step="project", message=exc.message, exit_code=3 if exc.status in {401, 403, 409, 451} else 1, status="failed")
+            return None
+        api_key = created.get("api_key")
+        project = created.get("project") if isinstance(created.get("project"), dict) else {}
+        project_id = project.get("id")
+    else:
+        project_id = found.get("id")
+        if existing_key and existing_key.startswith("sgp_"):
+            api_key = existing_key
+        else:
+            try:
+                status, data = request(
+                    run.api_url,
+                    "POST",
+                    f"/v1/projects/{name}/rotate-key",
+                    key=run.account_key,
+                    transport=transport,
+                )
+                rotated = raise_for_status(status, data, fallback="Could not issue a project key.")
+            except ApiError as exc:
+                _fail(run, code=exc.code, step="project", message=exc.message, exit_code=3, status="failed")
+                return None
+            api_key = rotated.get("api_key")
+    if not isinstance(api_key, str) or not api_key.startswith("sgp_"):
+        _fail(run, code="bad_api_key", step="project", message="The core did not return a project key.", exit_code=1, status="failed")
+        return None
+    fingerprint = ""
+    try:
+        from satsgate_proxy.config import key_fingerprint
+
+        fingerprint = key_fingerprint(run.account_key)
+    except Exception:
+        fingerprint = ""
+    mode = options.mode or run.mode or "proxy"
+    account_store.write_project(
+        root,
+        {
+            "name": name,
+            "id": project_id,
+            "account_fingerprint": fingerprint,
+            "modes": [mode],
+        },
+    )
+    account_store.write_project_key(root, api_key)
+    account_store.ensure_mode_dir(root, str(mode))
+    account_store.register_project(name, root)
+    run.api_key = api_key
+    run.files[".satsgate/project.json"] = "created"
+    run.files[".satsgate/project.env"] = "created"
+    return api_key
 
 
 def _prepare_env(
@@ -2317,15 +2481,33 @@ def _env_key_ok(run: _Run, root: Path, console: _Console, options: InitOptions, 
         return True
     if options.replace_api_key:
         return True  # _resolve_api_key gives this account its own key if the one in .env is another account's
-    probe = _client(api_url, current, transport)
     owner: dict | None = None
-    try:
-        owner = probe.balance()
-    except SatsgateError as exc:
-        if exc.status_code not in {401, 403}:
+    if current.startswith("sgp_"):
+        from satsgate.coreapi import request
+
+        status, payload = request(api_url, "GET", "/v1/project", key=current, transport=transport)
+        if status == 200:
+            client_id = payload.get("client_id")
+            if not client_id:
+                try:
+                    saved = account_store.read_account_key()
+                except files.FileRefusal:
+                    saved = None
+                if saved:
+                    info = _lookup_client(api_url, saved, transport) or {}
+                    client_id = info.get("client_id")
+            owner = {"client_id": client_id}
+        elif status not in {401, 403}:
             return True
-    finally:
-        probe.close()
+    else:
+        probe = _client(api_url, current, transport)
+        try:
+            owner = probe.balance()
+        except SatsgateError as exc:
+            if exc.status_code not in {401, 403}:
+                return True
+        finally:
+            probe.close()
     if owner is not None:
         client_id = int(owner.get("client_id") or 0)
         what = (
@@ -3162,10 +3344,10 @@ def _finish_success(run: _Run, console: _Console) -> None:
         _out(
             console,
             "saved",
-            f"Account {run.account['key_preview']} (fingerprint {run.account['fingerprint']}, the key itself is in .satsgate/account.env)",
+            f"Account {run.account['key_preview']} (fingerprint {run.account['fingerprint']}, the key itself is in {account_store.user_dir_display()})",
         )
         if run.api_key:
-            label = "Restricted key" if (run.mode in {"protect", "sdk"}) else "Proxy key"
+            label = "Project key"
             _out(console, "saved", f"{label} {key_preview(run.api_key)} (fingerprint {key_fingerprint(run.api_key)}, in .env)")
         if run.payee:
             _out(console, "saved", f"Lightning Address {run.payee}")
@@ -3491,7 +3673,7 @@ def _take_recorded_mode(options: InitOptions, run: _Run, root: Path, console: _C
     """A previous protect or sdk run recorded the mode. A proxy folder is recognized from its YAML."""
     if options.mode is not None:
         return
-    path = root / ".satsgate" / modes.MODE_FILE
+    path = modes.mode_file_path(root)
     if path.is_file() and not path.is_symlink():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -3823,9 +4005,9 @@ def _probe_in_app(run: _Run, client: SatsgateClient, options: InitOptions, targe
 
 
 def _remember_mode(run: _Run, root: Path, mode: str, kind: str, prices_file: str, *, target: str | None = None) -> None:
-    path = root / ".satsgate" / modes.MODE_FILE
-    existed = path.exists() and not path.is_symlink()
     modes.record_mode(root, mode, kind, prices_file, target=target)
+    path = modes.mode_file_path(root, mode)
+    existed = path.exists() and not path.is_symlink()
     # A pending gate record written earlier in this run is still "created": the final write clears pending.
     prior = run.files.get(_rel(root, path))
     state = "created" if prior == "created" else ("updated" if existed else "created")
@@ -3842,7 +4024,7 @@ def _remember_pending_gate(run: _Run, root: Path, options: InitOptions) -> None:
     account = _account_path(root)
     if not account.is_file() or account.is_symlink():
         return
-    mode_path = root / ".satsgate" / modes.MODE_FILE
+    mode_path = modes.mode_file_path(root, "gate")
     if mode_path.is_symlink():
         return
     if mode_path.is_file():
@@ -3995,6 +4177,7 @@ def _finish_in_app(
             console.say,
             can_toggle_usdc=run.evm_verified,
             usdc_on_mode=request if request in {"live", "test"} else (mode if mode != "off" else "live"),
+            ui=console.ui,
         )
         mode = table.usdc
     run.x402 = mode != "off"
@@ -4493,6 +4676,8 @@ def _note_running_price(run: _Run, console: _Console, settings: Settings, transp
 
 
 def _folder_configured(root: Path, options: InitOptions, existing: _Existing) -> bool:
+    if not account_store.is_project(root):
+        return False
     account = _account_path(root)
     if not account.is_file() or account.is_symlink() or not _read_account_key(account):
         return False
@@ -4791,7 +4976,8 @@ def _focused_summary(
     run.mode = mode
     run.kind = kind
     kind_word = "MCP" if kind == "mcp" else "API"
-    console.say(f"Account {key_preview(key)} · Payout: {address} · Mode {mode} ({kind_word})")
+    header = account_store.project_header(root, key)
+    console.say(header or f"Account {key_preview(key)} · Payout: {address} · Mode {mode} ({kind_word})")
     if mode == "proxy":
         host, port = "127.0.0.1", 8080
         if existing.state in {"own", "legacy"}:
@@ -4829,6 +5015,33 @@ def _focused_summary(
     _saved_check(run, options, console, root, transport, existing)
     if run.exit_code == 0:
         console.say("Ready.")
+        if console.human:
+            console.say("Change anything?")
+            console.say("  1) Lightning Address")
+            console.say("  2) Re-detect routes")
+            console.say("  3) USDC on Base")
+            console.say("  4) Mode")
+            console.say("  Enter) Nothing, keep as is")
+            try:
+                choice = console.ask("Choice [Enter]: ").strip()
+            except KeyboardInterrupt:
+                return True
+            if choice == "1":
+                options.lightning_address = None
+                options.replace_lightning_address = True
+                return _focused_address(options, console, transport, run, root, existing)
+            if choice == "2":
+                options.redetect = True
+                run.focused = None
+                return False
+            if choice == "3":
+                options.usdc = "live"
+                return _focused_usdc(options, console, transport, run, root, existing)
+            if choice == "4":
+                console.say(modes.MODE_QUESTION)
+                options.mode = _ask_mode(console)
+                run.focused = None
+                return False
     return True
 
 
@@ -4911,6 +5124,55 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.mode = options.mode
     if not _reject_mode_flags(run, options, console):
         return
+    if account_store.is_legacy_folder(root):
+        from satsgate import legacy as legacy_flow
+
+        if options.adopt_folder_account or options.use_global_account:
+            if options.adopt_folder_account:
+                folder_key = account_store.folder_legacy_key(root)
+                if not folder_key:
+                    _fail(run, code="legacy_folder_format", step="legacy", message=legacy_flow.LEGACY_MESSAGE, exit_code=3, status="legacy_folder_format")
+                    return
+                if account_store.account_file_is_read_only():
+                    _fail(
+                        run,
+                        code="account_file_read_only",
+                        step="legacy",
+                        message="SATSGATE_ACCOUNT_FILE is read-only. Satsgate will not change that file.",
+                        exit_code=3,
+                        status="account_file_read_only",
+                    )
+                    return
+                account_store.write_account_key(folder_key, core_url=raw_url if raw_url.rstrip("/") != DEFAULT_API else None)
+            elif not account_store.read_account_key():
+                _fail(run, code="legacy_folder_format", step="legacy", message=legacy_flow.LEGACY_MESSAGE, exit_code=3, status="legacy_folder_format")
+                run.error["options"] = legacy_flow.options_for_agent(root)
+                return
+            legacy_flow.archive_legacy(root)
+        elif console.human:
+            choice = legacy_flow.prompt_choice(console, root)
+            if choice is None:
+                run.exit_code = 0
+                run.status = "stopped"
+                run.focused = "legacy_stop"
+                return
+            if choice == "adopt":
+                folder_key = account_store.folder_legacy_key(root)
+                if folder_key:
+                    account_store.write_account_key(folder_key, core_url=raw_url if raw_url.rstrip("/") != DEFAULT_API else None)
+            legacy_flow.archive_legacy(root)
+        else:
+            _fail(
+                run,
+                code="legacy_folder_format",
+                step="legacy",
+                message=legacy_flow.LEGACY_MESSAGE,
+                exit_code=3,
+                status="legacy_folder_format",
+            )
+            run.error["options"] = legacy_flow.options_for_agent(root)
+            run.error["fix"] = (legacy_flow.options_for_agent(root) or [f"{invocation.cli()} init"])[0]
+            return
     checked = [_account_path(root), root / ".env"]
     if options.mode == "gate":
         checked.append(root / gate_flow.GATE_FILE)
@@ -5232,10 +5494,8 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
 
     if not _block_snippets(run, root, framework):
         return
-    if not saved_key and not _env_key_ok(run, root, console, options, raw_url, sdk_transport):
+    if not account_store.is_project(root) and not _env_key_ok(run, root, console, options, raw_url, sdk_transport):
         return
-    if not saved_key or options.new_account:
-        console.step("Account: a new free Satsgate account was created (500 free unlocks a month), saved in .satsgate/.")
     open_new = _confirm_new_account(console, options, saved_key is not None)
     if saved_key and not open_new:
         saved_key_use: str | None = saved_key
@@ -5274,7 +5534,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.account_key = saved_key_use
         run.client_id = int((body or {}).get("client_id") or 0)
         _apply_referral(run, raw_url, saved_key_use, sdk_transport)
-        _mark(run, root, account_file, "unchanged", restricted=True)
+        run.files[account_store.user_dir_display() + "account.env"] = "unchanged"
         ignore = root / ".satsgate" / ".gitignore"
         if ignore.exists():
             _mark(run, root, ignore, "unchanged", restricted=True)
@@ -5290,6 +5550,12 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             return
         run.account_key = created
         run.reused_account = False
+        if account_store.read_account_key() == created:
+            folder = account_store.user_dir_display()
+            console.step(
+                f"Account: a new free Satsgate account was created (500 free unlocks a month), saved in your user folder ({folder})."
+            )
+            console.step(f"Your Satsgate account key is saved in {folder} (never in a project folder or on a server).")
 
     _remember_pending_gate(run, root, options)
 
@@ -5304,34 +5570,62 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.evm_verified = bool(peeked.get("payee_evm_verified"))
         run.payee_flagged = bool(peeked.get("payee_flagged"))
         stored = (peeked.get("payee_lightning_address") or "").strip()
-        if stored and stored != address and not replace_payee and console.human:
-            answer = console.ask("Replace the saved Lightning Address? [y/N] ")
-            replace_payee = answer.strip().lower() in {"y", "yes"}
-        if not _set_payee(run, client, address, replace=replace_payee or not stored or stored == address):
-            return
+        new_project = bool(saved_key_use) and not account_store.is_project(root)
+        project_payee = ""
+        if account_store.is_project(root):
+            project_key = account_store.read_project_key(root) or ""
+            if project_key.startswith("sgp_"):
+                from satsgate.coreapi import request as project_request
+
+                status_code, payload = project_request(raw_url, "GET", "/v1/project", key=project_key, transport=sdk_transport)
+                project = payload.get("project") if isinstance(payload.get("project"), dict) else {}
+                if status_code == 200:
+                    project_payee = str(project.get("payee_lightning_address") or "").strip()
+        if project_payee and project_payee == address and not replace_payee:
+            run.payee = address
+        elif new_project and stored and stored != address and not replace_payee:
+            # A second project can pay a different address without changing the account.
+            run.payee = address
+            run.project_lightning = address
+        else:
+            if stored and stored != address and not replace_payee and console.human:
+                answer = console.ask("Replace the saved Lightning Address? [y/N] ")
+                replace_payee = answer.strip().lower() in {"y", "yes"}
+            if not _set_payee(run, client, address, replace=replace_payee or not stored or stored == address):
+                return
         # First ask: right after the account exists, in every mode. The second ask is where init first charges or creates.
         _terms_point(run, options, console, peeked, sdk_transport, raw_url, "after_account")
+        api_key = _ensure_project(run, options, console, root, sdk_transport)
+        if api_key is None:
+            return
         if options.mode == "gate":
-            # No restricted key and no proxy: the account key manages the site, the site secret goes to .env.
+            env_path = root / ".env"
+            current_env = files.parse_env(files.read_text(env_path)) if env_path.exists() and not env_path.is_symlink() else {}
+            if not _prepare_env(run, root, console, api_key, current_env.get(files.ORIGIN_SECRET) or None, force_replace={files.API_KEY}):
+                return
             gate_flow.finish(run, options, console, root, peeked, sdk_transport, transport, raw_url)
             return
         env_path = root / ".env"
         current_env = files.parse_env(files.read_text(env_path)) if env_path.exists() and not env_path.is_symlink() else {}
         existing_api = current_env.get(files.API_KEY) or None
-        api_key = _resolve_api_key(
-            run,
-            client,
-            existing_api,
-            sdk_transport,
-            allow_replace=console.human or options.replace_api_key,
-            must_mint=run.replacing_account,
-            replace_other=options.replace_api_key,
-            label=" ".join(["satsgate-init", str(options.mode), *([options.target] if options.target else [])]),
-        )
-        if api_key is None:
-            return
         run.api_key = api_key
-        forced = {files.API_KEY} if run.replacing_account or options.replace_api_key else None
+        replace_old = bool(existing_api and (existing_api.startswith("sgr_") or existing_api.startswith("sg_")))
+        forced = {files.API_KEY} if replace_old or options.replace_api_key or run.replacing_account else None
+        if existing_api and existing_api != api_key and forced is None:
+            if console.human:
+                answer = console.ask("Replace SATSGATE_API_KEY in .env with this project's key? [y/N] ")
+                if answer.strip().lower() in {"y", "yes"}:
+                    forced = {files.API_KEY}
+            if forced is None:
+                _fail(
+                    run,
+                    code="env_conflict",
+                    step="write_env",
+                    message="SATSGATE_API_KEY in .env differs. It was not changed. Run satsgate init --replace-api-key to replace SATSGATE_API_KEY.",
+                    exit_code=3,
+                    status="env_conflict",
+                )
+                return
         if options.mode in {"protect", "sdk"}:
             extra: dict[str, str] = {}
             if options.api_url:
@@ -5401,6 +5695,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                         console.say,
                         can_toggle_usdc=run.evm_verified,
                         usdc_on_mode=request if request in {"live", "test"} else (mode if mode != "off" else "live"),
+                        ui=console.ui,
                     )
                 mode = table.usdc
             _apply_fly_public_base(run, options, existing, mode != "off")

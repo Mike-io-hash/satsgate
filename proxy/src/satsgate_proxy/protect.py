@@ -804,9 +804,9 @@ def _base_settings(
             error="missing_api_key",
             fix="satsgate init",
         )
-    if not key.startswith("sgr_") or len(key) < 12:
+    if not (key.startswith("sgr_") or key.startswith("sgp_")) or len(key) < 12:
         raise _start_error(
-            f"{API_KEY_ENV} is not a restricted key: it must start with sgr_. Use the key that satsgate init writes "
+            f"{API_KEY_ENV} is not a project key: it must start with sgp_ (or sgr_ for an older setup). Use the key that satsgate init writes "
             "to .env, and never put your account key in an app",
             error="bad_api_key_format",
             fix="satsgate init --replace-api-key",

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from account_home import account_env
+
 from pathlib import Path
 
 import httpx
@@ -120,7 +122,7 @@ def test_agent_kind_mcp_on_gate_gets_the_protect_command(world):
     assert "--mode gate" not in fix
     assert "Then run:" in body["next_steps"][0] and "--mode protect" in body["next_steps"][0]
     assert "--mode proxy" in body["next_steps"][0]
-    assert not (work / ".satsgate" / "account.env").exists()
+    assert not account_env().exists()
 
 
 def _mcp_upstream():

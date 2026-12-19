@@ -356,8 +356,8 @@ def _trusted_proxies(value: object) -> str:
 
 def _api_key(env_name: str, environ: Mapping[str, str] | None = None) -> str:
     key = _env_value(env_name, environ)
-    if not key.startswith("sgr_") or len(key) < 12:
-        raise ConfigError("core api key must be a restricted sgr_ key")
+    if not (key.startswith("sgr_") or key.startswith("sgp_")) or len(key) < 12:
+        raise ConfigError("core api key must be a project sgp_ key or a restricted sgr_ key")
     return key
 
 
