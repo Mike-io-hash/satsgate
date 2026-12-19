@@ -576,6 +576,8 @@ def run(argv: list[str] | None = None) -> int:
             AccountOptions(action=args.action, yes=bool(args.yes), json_mode=bool(args.json), api_url=args.api_url)
         )
     if args.command is None:
+        if not bool(getattr(args, "json", False)) and _streams_are_tty():
+            return run_menu()
         return run_help(json_mode=False)
     if args.command != "init":
         parser.print_help(sys.stderr)

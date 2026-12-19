@@ -1145,7 +1145,7 @@ def _read_account_key(path: Path) -> str | None:
     return value or None
 
 
-def _write_account(run: _Run, root: Path, key: str, *, state: str = "created") -> None:
+def _write_account(run: _Run, root: Path, key: str, *, state: str = "created") -> bool:
     directory = root / ".satsgate"
     files.refuse_symlink(directory)
     dir_ok = files.ensure_dir(directory, 0o700)
@@ -1163,6 +1163,7 @@ def _write_account(run: _Run, root: Path, key: str, *, state: str = "created") -
         run.restricted = False
         if "permissions_not_restricted" not in run.warnings:
             run.warnings.append("permissions_not_restricted")
+    return bool(ok)
 
 
 def _client(api_url: str, key: str, transport: Any) -> SatsgateClient:
@@ -5495,10 +5496,6 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         return
     if not account_store.is_project(root) and not _env_key_ok(run, root, console, options, raw_url, sdk_transport):
         return
-    if not saved_key or options.new_account:
-        folder = account_store.user_dir_display()
-        console.step(f"Account: a new free Satsgate account was created (500 free unlocks a month), saved in your user folder ({folder}).")
-        console.step(f"Your Satsgate account key is saved in {folder} (never in a project folder or on a server).")
     open_new = _confirm_new_account(console, options, saved_key is not None)
     if saved_key and not open_new:
         saved_key_use: str | None = saved_key
@@ -5553,6 +5550,12 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             return
         run.account_key = created
         run.reused_account = False
+        if account_store.read_account_key() == created:
+            folder = account_store.user_dir_display()
+            console.step(
+                f"Account: a new free Satsgate account was created (500 free unlocks a month), saved in your user folder ({folder})."
+            )
+            console.step(f"Your Satsgate account key is saved in {folder} (never in a project folder or on a server).")
 
     _remember_pending_gate(run, root, options)
 

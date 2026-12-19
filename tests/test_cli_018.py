@@ -12,12 +12,12 @@ import httpx
 import pytest
 
 from account_home import account_env, account_key, save_account
-from init_harness import ADDRESS, invoke
+from init_harness import ADDRESS, Scripted, invoke
 from satsgate import account_store
 from satsgate.accountcmd import AccountOptions, run_account
 from satsgate.helpcmd import ENTRIES
 from satsgate.projectcmd import ProjectOptions, run_project
-from satsgate.status import StatusOptions, run_status
+from satsgate.status import StatusOptions, _human_lines, _render_status, run_status
 from satsgate.ui import Ui, strip_ansi
 from test_init_account import _close, _core
 from test_cli_0171 import _color
@@ -315,3 +315,239 @@ def test_cyan_cards_on_color_and_plain_without_ansi(monkeypatch: pytest.MonkeyPa
     assert plain.card("Account", ["Prepaid balance: 0 sats"], tone="cyan") == ["Prepaid balance: 0 sats"]
     assert "\x1b[" not in "\n".join(plain.card("Account", ["Prepaid balance: 0 sats"], tone="cyan"))
     assert strip_ansi(painted).startswith("╭")
+
+
+def test_global_panel_color_keeps_account_lines_inside_the_card() -> None:
+    body = {
+        "error": None,
+        "scope": "account",
+        "account": {"key_preview": "sg_…test", "alert_email": None},
+        "balance_sats": 12,
+        "quota": {"free_unlocks_left": 480, "resets_at": "2027-01-01T00:00:00Z"},
+        "projects": [
+            {
+                "name": "freight-api",
+                "modes": ["proxy"],
+                "kind": "api",
+                "live": False,
+                "path": "/tmp/freight-api",
+                "usage": {"free_unlocks": 1, "paid_unlocks": 0},
+            }
+        ],
+    }
+    ui = Ui(color=True, unicode=True, width=80)
+    painted = strip_ansi("\n".join(_render_status(ui, body)))
+    assert "Account sg_…test" in painted
+    account_card, _, rest = painted.partition("Projects")
+    assert "Prepaid balance:" in account_card
+    assert "Free unlocks this month:" in account_card
+    assert "Alerts email:" in account_card
+    assert "Prepaid balance:" not in rest
+    assert "Free unlocks this month:" not in rest
+    assert "Alerts email:" not in rest
+    assert painted.count("Projects") == 1
+    plain = "\n".join(_human_lines(body))
+    assert "\x1b[" not in plain
+    assert "Free unlocks this month:" in plain
+    assert "Alerts email:" in plain
+    assert "Projects" in plain
+
+
+def test_init_does_not_announce_account_before_it_exists(tmp_path: Path) -> None:
+    _module, http, transport = _core(tmp_path)
+    notices = (
+        "Account: a new free Satsgate account was created",
+        "Your Satsgate account key is saved in",
+    )
+    try:
+        cancelled = tmp_path / "cancelled"
+        cancelled.mkdir()
+        code, _body, out, err = invoke(
+            cancelled,
+            transport,
+            json_mode=False,
+            stdout_tty=True,
+            lightning_address=None,
+            framework="none",
+            mode="proxy",
+            kind="api",
+            stdin=Scripted([ADDRESS + "\n", "n\n", "\n"], tty=True),
+        )
+        text = out + err
+        assert code == 0, text
+        for notice in notices:
+            assert notice not in text
+        assert not account_env().exists()
+
+        missing = tmp_path / "missing-address"
+        missing.mkdir()
+
+        def gone(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(404)
+
+        code, _body, out, err = invoke(
+            missing,
+            transport,
+            json_mode=False,
+            stdout_tty=True,
+            lightning_address="ghost@wallet.example",
+            framework="none",
+            mode="proxy",
+            kind="api",
+            lnurl=httpx.MockTransport(gone),
+            stdin=Scripted(["\n"], tty=True),
+        )
+        text = out + err
+        assert code == 2, text
+        for notice in notices:
+            assert notice not in text
+        assert not account_env().exists()
+    finally:
+        _close(http)
+
+
+def test_project_flag_without_a_command_opens_the_menu_on_a_tty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from satsgate.__main__ import run
+
+    save_account("sg_test_account_key_value")
+    folder = tmp_path / "freight-api"
+    folder.mkdir()
+    (folder / ".satsgate").mkdir()
+    (folder / ".satsgate" / "project.json").write_text(
+        '{"name": "freight-api", "id": 1, "account_fingerprint": "", "modes": ["proxy"]}\n',
+        encoding="utf-8",
+    )
+    account_store.register_project("freight-api", folder)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    stdin = Buf("\n", tty=True)
+    stdout = Buf(tty=True)
+    stderr = Buf(tty=True)
+    monkeypatch.setattr("sys.stdin", stdin)
+    monkeypatch.setattr("sys.stdout", stdout)
+    monkeypatch.setattr("sys.stderr", stderr)
+    code = run(["--project", "freight-api"])
+    text = stdout.getvalue() + stderr.getvalue()
+    assert code == 0, text
+    assert "Project freight-api · account sg_…alue · Mode proxy (API)" in text
+    assert "Choose an option" in text
+
+
+def test_interactive_price_uses_cards_in_color_and_plain_without_ansi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from satsgate import catalog as price_table
+    from satsgate.price import PriceOptions, run_price
+
+    def write_config(folder: Path) -> None:
+        table = price_table.new_catalog("api")
+        price_table.apply_change(table, "/weather", 15, source="detected")
+        text = price_table.render(
+            table,
+            api_url="https://api.satsgate.org",
+            upstream="http://127.0.0.1:3000",
+            public_base="http://127.0.0.1:8080",
+            config="satsgate-proxy.yaml",
+            start="satsgate-proxy --config satsgate-proxy.yaml",
+        )
+        (folder / "satsgate-proxy.yaml").write_text(text, encoding="utf-8")
+
+    color_dir = tmp_path / "color"
+    color_dir.mkdir()
+    write_config(color_dir)
+    _color(monkeypatch)
+    stdout = Buf(tty=True)
+    stderr = Buf(tty=True)
+    code = run_price(
+        PriceOptions(cwd=color_dir),
+        stdout=stdout,
+        stderr=stderr,
+        stdin=Buf("/weather 20\n\n", tty=True),
+    )
+    painted = stdout.getvalue()
+    plain = strip_ansi(painted)
+    assert code == 0, painted + stderr.getvalue()
+    assert "\x1b[1;36m" in painted
+    assert "\x1b[1;32m" in painted
+    assert "Prices" in plain
+    assert "Updated prices" in plain
+    assert "/weather: 15 sats -> 20 sats" in plain
+    assert "Saved in satsgate-proxy.yaml." in plain
+
+    quiet = tmp_path / "plain"
+    quiet.mkdir()
+    write_config(quiet)
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setattr(
+        "satsgate.ui.Ui.for_streams",
+        lambda *args, **kwargs: Ui(),
+    )
+    stdout = Buf(tty=True)
+    stderr = Buf(tty=True)
+    code = run_price(
+        PriceOptions(cwd=quiet),
+        stdout=stdout,
+        stderr=stderr,
+        stdin=Buf("/weather 20\n\n", tty=True),
+    )
+    text = stdout.getvalue()
+    assert code == 0, text + stderr.getvalue()
+    assert "\x1b[" not in text
+    assert "Prices in satsgate-proxy.yaml" in text
+    assert "/weather: 15 sats -> 20 sats" in text
+    assert "Updated prices" not in text
+    assert "╭" not in text
+
+
+def test_global_panel_missing_folder_exits_3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    missing = tmp_path / "gone"
+    body = {
+        "schema_version": 1,
+        "ok": True,
+        "status": "ok",
+        "exit_code": 0,
+        "error": None,
+        "scope": "account",
+        "account": {"key_preview": "sg_…test"},
+        "balance_sats": 0,
+        "quota": {"free_unlocks_left": 500, "resets_at": "2027-01-01"},
+        "projects": [{"name": "ghost", "path": str(missing), "modes": ["proxy"], "kind": "api", "live": False, "usage": {}}],
+    }
+    monkeypatch.setattr("satsgate.status._collect", lambda *args, **kwargs: dict(body))
+    stdout = Buf(tty=True)
+    stderr = Buf(tty=True)
+    code = run_status(
+        StatusOptions(json_mode=False),
+        stdout=stdout,
+        stderr=stderr,
+        stdin=Buf("1\n", tty=True),
+    )
+    text = stdout.getvalue() + stderr.getvalue()
+    assert code == 3, text
+    assert "Project 'ghost' has no folder recorded on this computer." in text
+    assert "cd <your-project-folder> &&" in text
+    assert "init --project ghost" in text
+
+
+def test_invalid_project_name_is_rejected_before_the_account_key() -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(500, json={"ok": False})
+
+    for action in ("create", "payee", "rotate-key", "delete", "status"):
+        out = Buf()
+        code = run_project(
+            ProjectOptions(action=action, name="../evil", json_mode=True, api_url="http://127.0.0.1:9", yes=True),
+            transport=httpx.MockTransport(handler),
+            stdout=out,
+            stderr=Buf(),
+        )
+        body = json.loads(out.getvalue())
+        assert code == 2, body
+        assert body["error"]["code"] == "invalid_project"
+    assert calls == []

@@ -205,15 +205,19 @@ def run_project(
             return 0
         return _emit(console, body, human=human, stdout=stdout)
 
+    if action in {"create", "payee", "rotate-key", "delete"}:
+        cleaned, err = _require_name(options.name, prefix)
+        if err:
+            return _emit(console, err, human=human, stdout=stdout)
+    else:
+        cleaned = None
+
     try:
         key = require_account_key()
     except ContextError as exc:
         return _emit(console, _fail(exc.code, exc.message, exc.fix, exc.exit_code), human=human, stdout=stdout)
 
     if action == "create":
-        cleaned, err = _require_name(options.name, prefix)
-        if err:
-            return _emit(console, err, human=human, stdout=stdout)
         body_json: dict[str, Any] = {"name": cleaned}
         if options.lightning:
             body_json["payee_lightning_address"] = options.lightning
@@ -251,10 +255,6 @@ def run_project(
             account_store.register_project(cleaned, root)
         body = _body(ok=True, exit_code=0, status="created", project=project, _lines=[f"Project '{cleaned}' created."])
         return _emit(console, body, human=human, stdout=stdout)
-
-    cleaned, err = _require_name(options.name, prefix)
-    if err:
-        return _emit(console, err, human=human, stdout=stdout)
 
     if action == "payee":
         if options.usdc:

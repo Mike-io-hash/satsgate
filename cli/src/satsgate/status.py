@@ -262,6 +262,12 @@ def run_status(
                             from satsgate.helpcmd import run_menu
 
                             return run_menu(stdin=stdin, stdout=stdout, stderr=stderr)
+                        name = chosen.get("name")
+                        console.show_error(
+                            f"Project '{name}' has no folder recorded on this computer.",
+                            f"cd <your-project-folder> && {invocation.cli()} init --project {name}",
+                        )
+                        return 3
             return int(body["exit_code"])
         if not body.get("error"):
             emit_menu(console)
@@ -836,6 +842,23 @@ def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) 
         if rows and rows[-1] != "":
             rows.append("")
         rows.extend(block)
+
+    if body.get("scope") == "account":
+        panel = _account_panel_lines(body)
+        title = _shown(panel[0])
+        add(ui.card(title, [_shown(line) for line in panel[1:4]], tone="cyan"))
+        project_rows = [_shown(line) for line in panel[5:]]
+        if project_rows:
+            add(ui.card("Projects", project_rows, tone="cyan"))
+        for line in sections["warnings"]:
+            add(ui.card("! Warning", [_shown(line)], tone="yellow"))
+        if sections["status"]:
+            status = _shown(str(sections["status"]))
+            if sections["warnings"] and not status.startswith("! "):
+                add([ui.paint("yellow", ui.warn) + " " + ui.inline(status)])
+            else:
+                add(ui.line(status))
+        return rows
 
     if sections["account"]:
         marked = []
