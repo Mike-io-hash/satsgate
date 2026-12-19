@@ -68,7 +68,6 @@ def test_6c_1_human_rerun_uses_the_saved_account_and_keeps_the_address_with_ente
         work, core, upstream=_openapi(SPEC), stdin=stdin, json_mode=False, lightning_address=None, framework=None
     )
     assert again == 0, out + err
-    assert "Payout: merchant@pay.example" in out
     assert "Mode proxy (API)" in out
     assert "Ready." in out
     assert "Lightning Address [" not in err

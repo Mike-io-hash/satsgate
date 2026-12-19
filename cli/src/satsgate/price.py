@@ -331,6 +331,7 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
             console.say,
             can_toggle_usdc=can_toggle,
             usdc_on_mode=target.table.usdc if can_toggle else "live",
+            ui=console.ui,
         )
     except (KeyboardInterrupt, EOFError):
         console.say("Stopped. Nothing was changed.")
@@ -452,16 +453,48 @@ def run_price(
         return int(body["exit_code"])
     if body["status"] == "shown" and _wants_editor(options, stdout, stdin):
         return _review_prices(target, console, stdin, str(body["file"]))
+    changed = []
     for item in body["changes"]:
-        _say_change(console, item)
+        label = item["target"]
+        if item.get("removed") and item["before"] == item["after"]:
+            continue
+        if item["before"] != item["after"]:
+            changed.append(f"{label}: {_text(item['before'])} -> {_text(item['after'])}")
+        else:
+            changed.append(f"{label}: already {_text(item['after'])}, nothing to change.")
+    if body["status"] == "updated" and console.ui.rich and changed:
+        console._write(console.stdout, console.ui.card("Updated prices", changed, tone="green"))
+    else:
+        for line in changed:
+            console.say(line)
     if body["status"] == "updated":
         console.say(f"Saved in {body['file']}.")
     elif body["status"] == "dry_run":
         console.say(f"Dry run: {body['file']} was not changed.")
+    shown_lines = []
     if body["status"] in {"shown", "updated", "dry_run", "unchanged"}:
-        console.say(f"Prices in {body['file']} ({body['mode']}, {'MCP tools' if body['kind'] == 'mcp' else 'HTTP routes'}):")
-    for line in price_table.table_lines(target.table):
-        console.say(line)
+        shown_lines.append(f"Prices in {body['file']} ({body['mode']}, {'MCP tools' if body['kind'] == 'mcp' else 'HTTP routes'}):")
+    table = price_table.table_lines(target.table)
+    if console.ui.rich:
+        painted = []
+        for line in table:
+            if "USDC on Base:" in line:
+                prefix, _, value = line.partition("USDC on Base:")
+                value = value.strip()
+                color = "green" if value == "on" else ("red" if value == "off" else "cyan")
+                painted.append(prefix + console.ui.paint("cyan", "USDC on Base:") + " " + console.ui.paint(color, value))
+            else:
+                painted.append(line)
+        if shown_lines:
+            console._write(console.stdout, console.ui.card("Prices", shown_lines + painted, tone="cyan"))
+        else:
+            for line in painted:
+                console.say(line)
+    else:
+        for line in shown_lines:
+            console.say(line)
+        for line in table:
+            console.say(line)
     if pinned and options.default is not None:
         count = len(pinned)
         word = "route" if count == 1 else "routes"

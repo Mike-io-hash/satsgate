@@ -108,8 +108,8 @@ def test_format_sats_signs(msat: int, text: str) -> None:
 # ---- labels
 
 
-LABEL_PROTECT = re.compile(r"^Restricted key sgr_…\S{4} \(fingerprint [0-9a-f]{12}, in \.env\)$", re.M)
-LABEL_PROXY = re.compile(r"^Proxy key sgr_…\S{4} \(fingerprint [0-9a-f]{12}, in \.env\)$", re.M)
+LABEL_PROTECT = re.compile(r"^Project key sgp_…\S{4} \(fingerprint [0-9a-f]{12}, in \.env\)$", re.M)
+LABEL_PROXY = re.compile(r"^Project key sgp_…\S{4} \(fingerprint [0-9a-f]{12}, in \.env\)$", re.M)
 
 
 @pytest.mark.parametrize("mode", ["protect", "sdk"])

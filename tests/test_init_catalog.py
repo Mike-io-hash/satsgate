@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from account_home import account_key
+
 import json
 import threading
 from pathlib import Path
@@ -287,13 +289,12 @@ def test_6b_7_verified_wallet_turns_usdc_on_live(core, work: Path, monkeypatch: 
     module, http, transport = core
     code, body, _out, _err = invoke(work, transport, path="/paid/**")
     assert code == 0, body
-    key = (work / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
+    key = account_key()
     _verify_payee(http, key, Account.create())
     monkeypatch.setattr(module.x402_mod, "mainnet_enabled", lambda: True)
     fresh = work.parent / "fresh"
     fresh.mkdir()
     (fresh / ".satsgate").mkdir()
-    (fresh / ".satsgate" / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY={key}\n", encoding="utf-8")
     code, body, _out, _err = invoke(fresh, transport, lightning_address=folder_address(work))
     assert code == 0, body
     assert body["usdc"] == {
@@ -306,12 +307,11 @@ def test_6b_7_verified_wallet_turns_usdc_on_live(core, work: Path, monkeypatch: 
 def test_6b_7b_live_unavailable_falls_back_to_lightning_when_nobody_asked(core, work: Path) -> None:
     _module, http, transport = core
     code, body, _out, _err = invoke(work, transport, path="/paid/**")
-    key = (work / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
+    key = account_key()
     _verify_payee(http, key, Account.create())
     fresh = work.parent / "fresh"
     fresh.mkdir()
     (fresh / ".satsgate").mkdir()
-    (fresh / ".satsgate" / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY={key}\n", encoding="utf-8")
     code, body, _out, _err = invoke(fresh, transport, lightning_address=folder_address(work))
     assert code == 0, body
     assert "usdc_live_unavailable" in body["warnings"]
@@ -449,11 +449,10 @@ def test_6b_8c_rerun_of_own_table_keeps_usdc_until_usdc_off(core, work: Path) ->
     _module, http, transport = core
     code, body, _out, _err = invoke(work, transport, path="/paid/**")
     assert code == 0, body
-    key = (work / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
+    key = account_key()
     _verify_payee(http, key, Account.create())
     fresh = work.parent / "fresh"
     (fresh / ".satsgate").mkdir(parents=True)
-    (fresh / ".satsgate" / "account.env").write_text(f"SATSGATE_ACCOUNT_KEY={key}\n", encoding="utf-8")
     code, body, _out, _err = invoke(fresh, transport, usdc="test", lightning_address=folder_address(work))
     assert code == 0, body
     before = (fresh / "satsgate-proxy.yaml").read_text(encoding="utf-8")
@@ -492,7 +491,6 @@ def test_6b_12_no_listed_routes_says_what_happens_and_how_to_add_a_price(core, w
 
     again = work.parent / "again"
     (again / ".satsgate").mkdir(parents=True)
-    (again / ".satsgate" / "account.env").write_text((work / ".satsgate" / "account.env").read_text(encoding="utf-8"), encoding="utf-8")
     (again / "satsgate-proxy.yaml").write_text((work / "satsgate-proxy.yaml").read_text(encoding="utf-8"), encoding="utf-8")
     code, body, _out, _err = _run(again, transport, upstream, lightning_address=folder_address(work))
     assert code == 0 and body["config"] == "kept", body
@@ -509,7 +507,6 @@ def test_6b_12b_listed_routes_use_singular_and_plural(core, work: Path) -> None:
     upstream, _seen = _openapi(SPEC)
     two = work.parent / "two"
     (two / ".satsgate").mkdir(parents=True)
-    (two / ".satsgate" / "account.env").write_text((work / ".satsgate" / "account.env").read_text(encoding="utf-8"), encoding="utf-8")
     code, body, _out, _err = _run(two, transport, upstream, lightning_address=folder_address(work))
     assert code == 0, body
     detected = [item for item in body["catalog"] if item["kind"] == "route" and item["price_sats"] is not None and item["target"] != "/**"]

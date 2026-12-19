@@ -395,7 +395,7 @@ def test_try_and_topup_print_the_invoice_before_the_qr(tmp_path: Path, monkeypat
             json_mode=False,
             sleep=pay,
             no_qr=True,
-            lightning_address="no-qr@pay.example",
+            lightning_address="merchant@pay.example",
         )
         assert code == 0, quiet + err
         assert not [line for line in quiet.splitlines() if line and set(line) <= set("█▀▄ ")]
@@ -432,7 +432,7 @@ def test_try_ctrl_c_is_one_calm_line_and_json_stays_interrupted(tmp_path: Path, 
         assert "Error" not in out
         agent = tmp_path / "agent"
         agent.mkdir()
-        code, body, out, _err = run_try(agent, core, sleep=interrupt, wait=True, lightning_address="agent@pay.example")
+        code, body, out, _err = run_try(agent, core, sleep=interrupt, wait=True, lightning_address="merchant@pay.example")
         assert code == 130
         assert body["status"] == "interrupted"
         assert body["error"]["code"] == "interrupted"
@@ -465,6 +465,10 @@ def test_try_human_address_retries_and_json_does_not(tmp_path: Path) -> None:
         assert code == 0  # empty preimage stops without a payment check; the address was accepted
 
         (tmp_path / "three").mkdir()
+        from account_home import account_env
+
+        if account_env().exists():
+            account_env().unlink()
         bad = Answers(["a\n", "b\n", "c\n"])
         code, _body, out, _err = run_try(
             tmp_path / "three", core, stdin=bad, stdout_tty=True, json_mode=False, lightning_address=None
@@ -612,7 +616,7 @@ def test_fly_closing_uses_the_same_cards_and_plain_output_stays_plain(
             run_init(
                 options(rich_root, **rich_flags),
                 transport=Bound(core.transport),
-                stdin=Scripted(["\n", "\n"], tty=True),
+                stdin=Scripted(["\n", "\n", "\n", "n\n"], tty=True),
                 stdout=stdout,
                 stderr=Buf(),
             )
@@ -666,7 +670,7 @@ def test_home_folder_warning_is_soft_and_absent_from_json(tmp_path: Path, monkey
                 lightning_address=folder_address(project),
             ),
             transport=Bound(core.transport),
-            stdin=Scripted(["\n", "\n"], tty=True),
+            stdin=Scripted(["\n", "\n", "\n", "n\n"], tty=True),
             stdout=out,
             stderr=Buf(),
         )

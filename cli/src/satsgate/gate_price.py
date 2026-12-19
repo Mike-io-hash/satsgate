@@ -29,7 +29,7 @@ def _text(value: int | None) -> str:
 
 
 def run(options: Any, root: Path, console: Any, *, human: bool, stdout: TextIO, transport: Any = None) -> int:
-    from satsgate.init import DEFAULT_API, _read_account_key
+    from satsgate.init import DEFAULT_API
 
     body: dict[str, Any] = {
         "schema_version": 1,
@@ -60,8 +60,9 @@ def run(options: Any, root: Path, console: Any, *, human: bool, stdout: TextIO, 
                 status="not_set_up",
                 fix="satsgate init --mode gate",
             )
-        account = root / ".satsgate" / "account.env"
-        key = _read_account_key(account) if account.exists() else None
+        from satsgate.account_store import read_account_key, read_project_key
+
+        key = read_account_key() or read_project_key(root)
         if not key:
             raise gate_flow.GateError(
                 "no_account",
@@ -204,7 +205,7 @@ def _edit_gate_prices(console: Any, api: Any, slug: str, routes: dict[str, int],
         return line
 
     try:
-        price_table.review(table, ask, console.say, can_toggle_usdc=False)
+        price_table.review(table, ask, console.say, can_toggle_usdc=False, ui=console.ui)
     except (KeyboardInterrupt, EOFError):
         console.say("Stopped. Nothing was changed.")
         emit_menu(console)

@@ -25,7 +25,9 @@
   },
   "files": {
     ".satsgate/.gitignore": "created",
-    ".satsgate/account.env": "created",
+    "~/.satsgate/account.env": "created",
+    ".satsgate/project.json": "created",
+    ".satsgate/project.env": "created",
     ".env": "created",
     "satsgate-proxy.yaml": "created"
   },
@@ -37,7 +39,7 @@
     "access": "per_request",
     "resource": "route:first",
     "x402": false,
-    "key_preview": "sgr_",
+    "key_preview": "sgp_",
     "fingerprint": "fingerprint",
     "x402_mode": null,
     "routes": 1,

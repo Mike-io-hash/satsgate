@@ -5,12 +5,15 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from satsgate import __version__, invocation
 from satsgate.catalog import CatalogError, parse_flag, parse_price
+from satsgate.accountcmd import AccountOptions, run_account
 from satsgate.emailcmd import EmailOptions, run_email
 from satsgate.helpcmd import run_help, run_menu
 from satsgate.init import InitOptions, parse_paid_tool, run_init
+from satsgate.projectcmd import ProjectOptions, run_project
 from satsgate.sitecmd import SiteOptions, run_site
 from satsgate.referral import ReferralOptions, run_referral
 from satsgate.price import PriceOptions, parse_change, run_price
@@ -70,6 +73,9 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", parser_class=_Parser)
     init = sub.add_parser("init", help="Write a paywall config for a Lightning Address.")
     init.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    init.add_argument("--project", default=None, help="Project name to create or reuse in this folder.")
+    init.add_argument("--adopt-folder-account", action="store_true", help="Make this folder's old account key your Satsgate account.")
+    init.add_argument("--use-global-account", action="store_true", help="Start this project under the Satsgate account already saved on this computer.")
     init.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
     init.add_argument("--lightning-address", default=None, help="Lightning Address that receives payments.")
     init.add_argument(
@@ -319,6 +325,25 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     site.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
     menu = sub.add_parser("menu", help="Show the interactive menu, or the command list when not on a terminal.")
     menu.add_argument("--json", action="store_true", help="Print the command list as one JSON object.")
+    project = sub.add_parser("project", help="List, create, configure, rotate keys, or delete projects.")
+    project.add_argument("action", nargs="?", default="list", help="list, create, status, payee, rotate-key, or delete.")
+    project.add_argument("name", nargs="?", default=None, help="Project name.")
+    project.add_argument("--lightning", default=None, help="Lightning Address for this project.")
+    project.add_argument("--inherit", action="store_true", help="Clear the project Lightning Address and inherit the account address.")
+    project.add_argument("--usdc", action="store_true", help="Open the connect page for this project's USDC wallet.")
+    project.add_argument("--write-env", action="store_true", help="Write the project key to this folder.")
+    project.add_argument("--yes", action="store_true", help="Confirm rotate-key or delete without asking.")
+    project.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    project.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    account = sub.add_parser("account", help="View your global account or rotate your account key.")
+    account.add_argument("action", nargs="?", default=None, help="rotate-key, or omit to show the account.")
+    account.add_argument("--yes", action="store_true", help="Rotate without asking.")
+    account.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    account.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    for item in (init, trial, price, status, referral, topup, update, help_cmd, email, site, menu, project, account):
+        if item is init:
+            continue
+        item.add_argument("--project", default=None, help="Run this command in the named project's folder.")
     return parser
 
 
@@ -352,6 +377,9 @@ def options_from(args: argparse.Namespace) -> InitOptions:
         target=args.target,
         app_name=args.app_name,
         ref=args.ref,
+        project=getattr(args, "project", None),
+        adopt_folder_account=bool(getattr(args, "adopt_folder_account", False)),
+        use_global_account=bool(getattr(args, "use_global_account", False)),
     )
 
 
@@ -439,11 +467,66 @@ def run(argv: list[str] | None = None) -> int:
     if tokens in ([], ["menu"], ["menu", "--json"]):
         json_mode = "--json" in tokens
         if not json_mode and _streams_are_tty():
+            from satsgate.account_store import is_project, read_account_key
+
+            if not is_project(Path.cwd()) and read_account_key():
+                return run_status(StatusOptions())
             return run_menu()
         return run_help(json_mode=json_mode)
-    use = tokens if supplied else None
+    project_flag = None
+    cleaned: list[str] = []
+    skip_next = False
+    command_seen = False
+    for index, token in enumerate(tokens):
+        if skip_next:
+            skip_next = False
+            continue
+        if token == "--project" and index + 1 < len(tokens) and tokens[index + 1] != "init":
+            # Keep init --project as the project name. Other commands use --project to pick a folder.
+            upcoming = tokens[index + 1]
+            if "init" in tokens:
+                cleaned.append(token)
+                continue
+            project_flag = upcoming
+            skip_next = True
+            continue
+        if token.startswith("--project=") and "init" not in tokens:
+            project_flag = token.split("=", 1)[1]
+            continue
+        cleaned.append(token)
+        if token and not token.startswith("-"):
+            command_seen = True
+    del command_seen
+    tokens = cleaned
+    use = tokens if supplied else tokens
     parser = build_parser(use)
     args = parser.parse_args(use)
+    if not project_flag:
+        project_flag = getattr(args, "project", None)
+    if project_flag and args.command != "init":
+        from satsgate.context import ContextError, resolve_root
+        import os
+
+        try:
+            folder = resolve_root(Path.cwd(), project_flag)
+        except ContextError as exc:
+            if "--json" in tokens:
+                from satsgate.envelope import finish
+
+                body = finish(
+                    {
+                        "schema_version": 1,
+                        "ok": False,
+                        "status": exc.code,
+                        "exit_code": exc.exit_code,
+                        "error": {"code": exc.code, "message": exc.message, "fix": exc.fix},
+                    }
+                )
+                sys.stdout.write(json.dumps(body) + "\n")
+                return exc.exit_code
+            sys.stderr.write(exc.message + "\n" + exc.fix + "\n")
+            return exc.exit_code
+        os.chdir(folder)
     if args.version:
         sys.stdout.write(version_line())
         return 0
@@ -471,6 +554,27 @@ def run(argv: list[str] | None = None) -> int:
         )
     if args.command == "update":
         return run_update(args)
+    if args.command == "project":
+        action = args.action or "list"
+        if action == "ls":
+            action = "list"
+        return run_project(
+            ProjectOptions(
+                action=action,
+                name=args.name,
+                lightning=args.lightning,
+                inherit=bool(args.inherit),
+                usdc=bool(args.usdc),
+                write_env=bool(args.write_env),
+                yes=bool(args.yes),
+                json_mode=bool(args.json),
+                api_url=args.api_url,
+            )
+        )
+    if args.command == "account":
+        return run_account(
+            AccountOptions(action=args.action, yes=bool(args.yes), json_mode=bool(args.json), api_url=args.api_url)
+        )
     if args.command is None:
         return run_help(json_mode=False)
     if args.command != "init":

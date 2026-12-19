@@ -25,7 +25,6 @@ from satsgate import files, modes
 from satsgate.init import (
     DEFAULT_API,
     _Console,
-    _account_path,
     _quiet_http,
     _restore_http,
     _split_transport,
@@ -132,6 +131,7 @@ class _Outcome:
     error_message: str | None = None
     error_fix: str | None = None
     spoken: bool = False
+    invoice_created: bool = False
     account_key: str = ""
 
 
@@ -396,6 +396,7 @@ def _usable(record: dict[str, Any] | None, *, api_url: str, client_id: Any, now:
 
 
 def _save_pending(result: _Outcome, root: Path, data: dict[str, Any]) -> None:
+    result.invoice_created = True
     path = _pending_path(root)
     directory = path.parent
     if directory.is_symlink() or path.is_symlink():
@@ -430,9 +431,15 @@ def _public_invoice(record: dict[str, Any]) -> dict[str, Any]:
 def _announce(console: _Console, result: _Outcome) -> None:
     if not console.human or result.spoken:
         return
-    console.say(f"Account {result.client_id} (fingerprint {result.fingerprint})")
-    balance = modes.balance_text(result.balance_msat, result.balance_sats)
-    console.say(f"Prepaid balance: {balance}. Free unlocks left this month: {result.free_unlocks}.")
+    lines = [
+        f"Account {result.client_id} (fingerprint {result.fingerprint})",
+        f"Prepaid balance: {modes.balance_text(result.balance_msat, result.balance_sats)}. Free unlocks left this month: {result.free_unlocks}.",
+    ]
+    if console.ui.rich:
+        console._write(console.stdout, console.ui.card("Account", lines, tone="cyan"))
+    else:
+        for line in lines:
+            console.say(line)
 
 
 def _about_expiry(expires_at: Any) -> str:
@@ -591,7 +598,9 @@ def _account_file(options: TopupOptions, root: Path) -> Path:
         if not path.is_absolute():
             path = root / path
         return path
-    return _account_path(root)
+    from satsgate.account_store import account_path
+
+    return account_path()
 
 
 def _load_account(options: TopupOptions, result: _Outcome, console: _Console, root: Path) -> str:
@@ -602,6 +611,11 @@ def _load_account(options: TopupOptions, result: _Outcome, console: _Console, ro
     if path.is_symlink():
         _fail(result, console, code="symlink_refused", message=f"{path.name} is a symlink.", fix="satsgate init", exit_code=3)
     if not path.exists():
+        from satsgate.account_store import read_project_key
+
+        project = read_project_key(root) or ""
+        if project.startswith("sgp_") and not options.account_env:
+            return project
         if options.account_env:
             message = f"No SATSGATE_ACCOUNT_KEY in {options.account_env}."
         else:
@@ -612,6 +626,12 @@ def _load_account(options: TopupOptions, result: _Outcome, console: _Console, ro
     except files.FileRefusal as exc:
         _fail(result, console, code="symlink_refused", message=str(exc), fix="satsgate init", exit_code=3)
     key = values.get(files.ACCOUNT_KEY, "").strip()
+    if not key:
+        from satsgate.account_store import read_project_key
+
+        project = read_project_key(root) or ""
+        if project.startswith("sgp_") and not options.account_env:
+            return project
     if not key and values.get(files.API_KEY, "").strip():
         _fail(
             result,
@@ -641,6 +661,35 @@ def _load_account(options: TopupOptions, result: _Outcome, console: _Console, ro
 
 def _validate_client(result: _Outcome, console: _Console, transport: Any, api_url: str, key: str) -> None:
     """The core treats an unknown key as a new account. Confirm this key first."""
+    if key.startswith("sgp_"):
+        from satsgate.coreapi import request
+
+        status, body = request(api_url, "GET", "/v1/project", key=key, transport=transport)
+        if status in {401, 403}:
+            _fail(
+                result,
+                console,
+                code="key_rejected",
+                message="The project key was rejected, so nothing was created.",
+                fix="satsgate init",
+                exit_code=3,
+            )
+        if status != 200:
+            _fail(
+                result,
+                console,
+                code="network",
+                message=f"The account check failed (HTTP {status}).",
+                fix="satsgate topup --sats 1000",
+                exit_code=1,
+            )
+        result.client_id = None
+        result.key_preview = key_preview(key)
+        result.fingerprint = key_fingerprint(key)
+        result.balance_msat = None
+        result.balance_sats = None
+        result.free_unlocks = (body.get("quota") or {}).get("free_remaining") if isinstance(body.get("quota"), dict) else None
+        return
     try:
         response = _request(transport, "GET", f"{api_url.rstrip('/')}/v1/client", headers={"X-Api-Key": key})
     except httpx.HTTPError as exc:
@@ -1539,7 +1588,7 @@ def _execute(
                 console,
                 code="no_pending_topup",
                 message="There is no unpaid top-up saved in this folder.",
-                fix=_sats_fix(fix_sats, json_mode=True),
+                fix=_sats_fix(fix_sats, json_mode=True) if not console.human else f"{invocation.cli()} topup",
                 exit_code=2,
             )
         wanted = options.check.strip().lower()
@@ -1639,16 +1688,25 @@ def run_topup(
             pass
         except KeyboardInterrupt:
             result.exit_code = 130
-            result.status = "interrupted"
-            result.error_code = "interrupted"
-            result.error_message = "Stopped. The invoice is still valid, and nothing was added yet."
-            result.error_fix = "satsgate topup --check"
-            result.check_command = _check_command(human)
-            result.next_steps = [result.check_command]
-            if human and not result.spoken:
-                console.say("Stopped. The invoice is still valid, and nothing was added yet.")
-                console.say("To check it later: satsgate topup --check")
-                result.spoken = True
+            if not result.invoice_created:
+                result.status = "cancelled"
+                result.error_code = "cancelled"
+                result.error_message = "Cancelled. Nothing was created."
+                result.error_fix = None
+                if human and not result.spoken:
+                    console.say("Cancelled. Nothing was created.")
+                    result.spoken = True
+            else:
+                result.status = "interrupted"
+                result.error_code = "interrupted"
+                result.error_message = "Stopped. The invoice is still valid, and nothing was added yet."
+                result.error_fix = "satsgate topup --check"
+                result.check_command = _check_command(human)
+                result.next_steps = [result.check_command]
+                if human and not result.spoken:
+                    console.say("Stopped. The invoice is still valid, and nothing was added yet.")
+                    console.say("To check it later: satsgate topup --check")
+                    result.spoken = True
         except Exception as exc:
             result.exit_code = 1
             result.status = "failed"

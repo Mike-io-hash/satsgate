@@ -683,7 +683,7 @@ def _table_plan(run: Any, options: Any, console: Any, transport: Any, current: d
             console.say("Prices: the hosted gate sells only the routes listed here, each at its own price.")
         else:
             console.say(NO_ROUTES_REVIEW)
-        price_table.review(table, console.ask, console.say, can_toggle_usdc=False)
+        price_table.review(table, console.ask, console.say, can_toggle_usdc=False, ui=getattr(console, "ui", None))
         run.catalog = price_table.to_json(table)
     plan = plan_routes(table)
     plan.free_found = [price_table.to_glob(t) for t in run.found_routes if price_table.to_glob(t) in plan.free]
@@ -769,7 +769,7 @@ def finish(run: Any, options: Any, console: Any, root: Path, peeked: dict, sdk_t
         setup._fail(run, code="payee_flagged", step="gate", message="No site was changed. " + setup._BLOCKED_NEXT_STEP, exit_code=3, status="payee_flagged")
         return
     recorded = read_gate_file(root) or {}
-    api = SitesApi(raw_url, run.account_key, sdk_transport)
+    api = SitesApi(raw_url, run.account_key or run.api_key, sdk_transport)
     try:
         _finish(run, options, console, root, api, recorded, transport, raw_url, peeked, sdk_transport)
     except files.FileRefusal as exc:

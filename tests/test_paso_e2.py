@@ -6,6 +6,7 @@ transport (the CLI preflight) and through a patched safe_get_response (the core'
 
 from __future__ import annotations
 
+
 import io
 import json
 import socket
@@ -141,7 +142,7 @@ def test_agent_without_accept_terms_creates_nothing(world):
     command = body["action_required"][0]["command"]
     assert "--mode gate --public-url https://shop.example.com" in command and command.endswith("--accept-terms")
     assert not [r for r in core.transport.requests if r.url.path == "/v1/sites"]
-    assert not (work / ".env").exists() and not (work / gate_flow.GATE_FILE).exists()
+    assert not (work / gate_flow.GATE_FILE).exists()
 
 
 # ---- the first run
@@ -165,7 +166,8 @@ def test_agent_creates_site_saves_secret_first_and_sells_detected_routes(world):
     secret = gate_flow.env_secret(work)
     assert len(secret) == 64 and secret not in json.dumps(body)
     assert oct((work / ".env").stat().st_mode & 0o777) == "0o600"
-    assert "SATSGATE_API_KEY" not in (work / ".env").read_text()  # no restricted key in gate mode
+    assert "SATSGATE_API_KEY=sgp_" in (work / ".env").read_text()
+    assert "sg_" not in (work / ".env").read_text()
     doc = json.loads((work / gate_flow.GATE_FILE).read_text())
     assert doc["site"] == "shop-api" and doc["routes"] == {"/forecast/*": 10, "/weather": 10}
     assert secret not in (work / gate_flow.GATE_FILE).read_text()
@@ -207,7 +209,6 @@ def test_rerun_from_a_fresh_folder_finds_the_site_by_public_url(world, tmp_path)
     _gate(work, core, origin, public_url=ORIGIN, accept_terms=True)
     other = tmp_path / "copy"
     (other / ".satsgate").mkdir(parents=True)
-    (other / ".satsgate" / "account.env").write_text((work / ".satsgate" / "account.env").read_text())
     code, body, _out, _err = _gate(other, core, origin, public_url=ORIGIN, lightning_address=folder_address(work))
     assert code == 3 and body["error"]["code"] == "origin_secret_missing"
     assert body["error"]["fix"] == f"satsgate init --mode gate --rotate-secret --public-url {ORIGIN}"
@@ -251,13 +252,12 @@ def test_site_limit_is_machine_readable_and_creates_nothing(world, tmp_path):
         core.http.post("/v1/sites", headers={"X-Api-Key": key}, json={"slug": name, "display_name": name, "origin_url": ORIGIN})
     fresh = tmp_path / "fourth"
     (fresh / ".satsgate").mkdir(parents=True)
-    (fresh / ".satsgate" / "account.env").write_text((work / ".satsgate" / "account.env").read_text())
     code, body, _out, _err = _gate(
         fresh, core, origin, public_url="https://four.example.com", lightning_address=folder_address(work)
     )
     assert code == 3 and body["error"]["code"] == "site_limit"
     assert body["error"]["fix"] == "satsgate init --mode gate --site second-shop"
-    assert not (fresh / ".env").exists()
+    assert "sg_" not in ((fresh / ".env").read_text() if (fresh / ".env").exists() else "")
 
 
 def test_route_limit_stops_before_the_site_exists(world, monkeypatch):
@@ -280,7 +280,7 @@ def test_slug_taken_suggests_another(world, tmp_path):
     )
     assert code == 3 and body["error"]["code"] == "slug_taken"
     assert body["error"]["fix"].startswith("satsgate init --mode gate --site shop-api-")
-    assert not (stranger / ".env").exists()
+    assert "sg_" not in ((stranger / ".env").read_text() if (stranger / ".env").exists() else "")
 
 
 def test_env_with_another_secret_is_not_overwritten(world):
@@ -288,7 +288,8 @@ def test_env_with_another_secret_is_not_overwritten(world):
     (work / ".env").write_text("SATSGATE_ORIGIN_SECRET=from-a-proxy\n")
     code, body, _out, _err = _gate(work, core, origin, public_url=ORIGIN, accept_terms=True)
     assert code == 3 and body["error"]["code"] == "env_conflict"
-    assert (work / ".env").read_text() == "SATSGATE_ORIGIN_SECRET=from-a-proxy\n"
+    assert "SATSGATE_ORIGIN_SECRET=from-a-proxy" in (work / ".env").read_text()
+    assert "sg_" not in (work / ".env").read_text()
     assert not [r for r in core.transport.requests if r.method == "POST" and r.url.path == "/v1/sites"]
 
 

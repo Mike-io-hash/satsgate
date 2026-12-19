@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from account_home import account_key
+
 import json
 import socket
 from pathlib import Path
@@ -144,7 +146,9 @@ def test_status_proxy_hosted_gate_and_an_empty_folder(core: Core, work: Path, mo
     empty = work / "empty"
     empty.mkdir()
     (empty / ".satsgate").mkdir()
-    (empty / ".satsgate" / "account.env").write_text((work / ".satsgate" / "account.env").read_text(encoding="utf-8"), encoding="utf-8")
+    (empty / ".satsgate" / "project.json").write_text(
+        '{"name": "empty-folder", "id": 1, "account_fingerprint": "", "modes": ["proxy"]}\n', encoding="utf-8"
+    )
     (empty / ".satsgate" / "last-check.json").write_text(
         (work / ".satsgate" / "last-check.json").read_text(encoding="utf-8"), encoding="utf-8"
     )
@@ -156,7 +160,7 @@ def test_status_proxy_hosted_gate_and_an_empty_folder(core: Core, work: Path, mo
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", port))]
 
     monkeypatch.setattr(core.module.ssrf.socket, "getaddrinfo", _resolve)
-    key = (work / ".satsgate" / "account.env").read_text(encoding="utf-8").split("=", 1)[1].strip()
+    key = account_key()
     created = core.http.post(
         "/v1/sites",
         headers={"X-Api-Key": key},

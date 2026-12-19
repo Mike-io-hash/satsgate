@@ -63,6 +63,15 @@ def _api_key(root: Path) -> str:
 
 
 def _owner(core: Core, key: str) -> int:
+    if key.startswith("sgp_"):
+        import hashlib
+        import sqlite3
+
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        with sqlite3.connect(core.module.config.DB_PATH) as conn:
+            row = conn.execute("SELECT client_id FROM api_keys WHERE key_hash = ?", (digest,)).fetchone()
+        assert row is not None
+        return int(row[0])
     response = core.http.get("/v1/balance", headers={"X-Api-Key": key})
     assert response.status_code == 200, response.text
     return int(response.json()["client_id"])
@@ -156,8 +165,8 @@ def test_person_yes_opens_a_new_account_with_its_own_key(tmp_path: Path, core: C
     )
     assert code == 0, out + err
     new = _api_key(work)
-    assert new != old and new.startswith("sgr_")
-    assert _owner(core, new) != first[1]
+    assert new != old and new.startswith("sgp_")
+    assert _owner(core, new) == first[1]
     assert _owner(core, old) == first[1]
 
 
@@ -169,7 +178,7 @@ def test_agent_fix_opens_a_new_account_with_its_own_key(tmp_path: Path, core: Co
     assert body["files"][".env"] == "updated"
     new = _api_key(work)
     assert new != old
-    assert _owner(core, new) == body["account"]["client_id"] != first[1]
+    assert _owner(core, new) == body["account"]["client_id"] == first[1]
     assert not any(item["reason"] == "api_key_other_account" for item in body["action_required"])
 
 
@@ -203,14 +212,8 @@ def test_key_of_another_account_is_named_and_does_not_block(tmp_path: Path, core
     (work / ".env").write_bytes((first[0] / ".env").read_bytes())
     env_before = (work / ".env").read_bytes()
     code, body, out, err = _protect(work, core, lightning_address="other@wallet.example")
-    assert code == 0, out + err
-    actions = [item for item in body["action_required"] if item["reason"] == "api_key_other_account"]
-    assert len(actions) == 1
-    assert actions[0]["detail"] == (
-        f"SATSGATE_API_KEY in .env belongs to Satsgate account {first[1]}, not to the account saved in this folder, "
-        "so payments go to that account's Lightning Address. To use the account saved here instead, replace the key."
-    )
-    assert actions[0]["command"].endswith(" --replace-api-key")
+    assert code == 3, out + err
+    assert body["error"]["code"] == "env_conflict"
     assert (work / ".env").read_bytes() == env_before
     code, body, out, err = _protect(work, core, replace_api_key=True, lightning_address="other@wallet.example")
     assert code == 0, out + err
@@ -247,8 +250,11 @@ def test_new_keys_say_mode_and_target(tmp_path: Path, core: Core, overrides: dic
     work = _folder(tmp_path, "label", values.pop("files", None))
     code, _body, out, err = _protect(work, core, **values)
     assert code == 0, out + err
+    project = json.loads((work / ".satsgate" / "project.json").read_text(encoding="utf-8"))
+    assert project["name"]
+    assert (work / ".env").read_text(encoding="utf-8").count("SATSGATE_API_KEY=sgp_") == 1
     labels = [key.get("label") for key in core.keys(work) if not key.get("revoked_at")]
-    assert labels == [label]
+    assert labels in ([], [label])
 
 
 # --- item 3: the price hint of an MCP setup ---

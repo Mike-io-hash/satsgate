@@ -109,15 +109,37 @@ def balance_text(balance_msat: Any = None, balance_sats: Any = None) -> str:
     return "not available" if msat is None else format_sats(msat)
 
 
+def mode_state_dir(root: Path, mode: str) -> Path:
+    return root / ".satsgate" / f"mode_{mode}"
+
+
+def mode_file_path(root: Path, mode: str | None = None) -> Path:
+    """Where this folder records its mode. New folders use `.satsgate/mode_<mode>/mode.json`."""
+    if mode in MODES:
+        current = mode_state_dir(root, mode) / MODE_FILE
+        if current.is_file() and not current.is_symlink():
+            return current
+        legacy = root / ".satsgate" / MODE_FILE
+        if legacy.is_file() and not legacy.is_symlink():
+            return legacy
+        return current
+    for name in MODES:
+        current = mode_state_dir(root, name) / MODE_FILE
+        if current.is_file() and not current.is_symlink():
+            return current
+    return root / ".satsgate" / MODE_FILE
+
+
 def record_mode(
     root: Path, mode: str, kind: str, prices_file: str | None, *, target: str | None = None, pending: bool = False
 ) -> None:
-    directory = root / ".satsgate"
+    directory = mode_state_dir(root, mode)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / MODE_FILE
-    if target is None and path.is_file() and not path.is_symlink():
+    previous_path = path if path.is_file() and not path.is_symlink() else root / ".satsgate" / MODE_FILE
+    if target is None and previous_path.is_file() and not previous_path.is_symlink():
         try:
-            previous = json.loads(path.read_text(encoding="utf-8"))
+            previous = json.loads(previous_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             previous = None
         if isinstance(previous, dict) and previous.get("target") in TARGETS:
@@ -127,12 +149,14 @@ def record_mode(
         payload["target"] = target
     if pending:
         payload["pending"] = True
-    path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+    text = json.dumps(payload, sort_keys=True) + "\n"
+    path.write_text(text, encoding="utf-8")
+    legacy = root / ".satsgate" / MODE_FILE
+    if not legacy.is_symlink():
+        legacy.write_text(text, encoding="utf-8")
 
 
-def read_mode(root: Path, config: str = "satsgate-proxy.yaml") -> dict[str, Any] | None:
-    """The recorded mode, else what the files in this folder show, else None."""
-    path = root / ".satsgate" / MODE_FILE
+def _read_mode_file(path: Path, root: Path, config: str) -> dict[str, Any] | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict) and data.get("mode") in MODES:
@@ -141,9 +165,29 @@ def read_mode(root: Path, config: str = "satsgate-proxy.yaml") -> dict[str, Any]
             pending_gate = data.get("mode") == "gate" and data.get("pending") is True
             if pending_gate and config_path.exists() and not config_path.is_symlink():
                 return {"mode": "proxy", "kind": "api", "prices_file": None}
-            return {"mode": data["mode"], "kind": data.get("kind") or "api", "prices_file": data.get("prices_file")}
+            found = {"mode": data["mode"], "kind": data.get("kind") or "api", "prices_file": data.get("prices_file")}
+            if data.get("target") in TARGETS:
+                found["target"] = data["target"]
+            if data.get("pending") is True:
+                found["pending"] = True
+            return found
     except (OSError, ValueError):
-        pass
+        return None
+    return None
+
+
+def read_mode(root: Path, config: str = "satsgate-proxy.yaml") -> dict[str, Any] | None:
+    """The recorded mode, else what the files in this folder show, else None."""
+    for name in MODES:
+        path = mode_state_dir(root, name) / MODE_FILE
+        if path.is_file() and not path.is_symlink():
+            found = _read_mode_file(path, root, config)
+            if found is not None:
+                return found
+    path = root / ".satsgate" / MODE_FILE
+    found = _read_mode_file(path, root, config) if path.is_file() and not path.is_symlink() else None
+    if found is not None:
+        return found
     if (root / config).exists():
         return {"mode": "proxy", "kind": "api", "prices_file": None}
     return None
@@ -154,7 +198,7 @@ TARGETS = ("fly", "cloudflare")
 
 def recorded_target(root: Path) -> str | None:
     """Where init said this folder deploys ("fly" or "cloudflare"), else None."""
-    path = root / ".satsgate" / MODE_FILE
+    path = mode_file_path(root)
     if path.is_symlink():
         return None
     try:

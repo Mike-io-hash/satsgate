@@ -23,13 +23,13 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _URL = re.compile(r"https?://[^\s)]+[^\s).,;]")
 _VAL = r"[^\s,;)]*[^\s.,;)]"
 _VALUE_FLAG_NAMES = (
-    r"config|sats|framework|target|mode|price|public-url|lightning-address|upstream|prices-out|kind|ref|site|app-name"
+    r"config|sats|framework|target|mode|price|public-url|lightning-address|upstream|prices-out|kind|ref|site|app-name|project|lightning"
 )
 _VALUE_FLAGS = rf"(?:--(?:{_VALUE_FLAG_NAMES})(?:=| ){_VAL})"
 _COMMAND = re.compile(
     r"(?<![\w./@-])(?:"
     r"(?:(?:uvx |python3? -m )?satsgate(?:-proxy|_proxy)?|uvx satsgate-proxy|python3? -m satsgate_proxy)"
-    r" (?:init|try|topup|status|price|referral|help|update|email|site|menu|--version|<command>|--config(?:=| )" + _VAL + r")"
+    r" (?:init|try|topup|status|price|referral|help|update|email|site|menu|project|account|--version|<command>|--config(?:=| )" + _VAL + r")"
     r"(?: (?:--[\w-]+=[^\s,;)]*[^\s.,;)]|" + _VALUE_FLAGS + r"|--[\w-]+))*"
     r"|(?<=Go to Main Menu: )(?:uvx satsgate|python3? -m satsgate|satsgate)(?![\w./-])"
     r"|(?:python3? -m )?pip install (?:-U )?satsgate(?:-sdk)?(?![\w-])"

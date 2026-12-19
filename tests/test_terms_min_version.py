@@ -191,6 +191,8 @@ def test_older_terms_html_is_unchanged_and_the_new_page_has_anchors() -> None:
         assert ' id="' not in files[name]
     assert 'id="referral-program"' in files["index.html"]
     assert 'id="referral-program"' in files["2026-12-10/index.html"]
+    assert 'id="accounts-and-projects"' in files["index.html"]
+    assert 'id="accounts-and-projects"' in files["2026-12-18/index.html"]
     with pytest.raises(build_terms.BuildError, match="refusing to overwrite"):
         dest = ROOT / "web" / "terms" / "dist"
         dest.mkdir(parents=True, exist_ok=True)

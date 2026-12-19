@@ -24,10 +24,8 @@ from satsgate import modes
 from satsgate.init import (
     DEFAULT_API,
     _Console,
-    _account_path,
     _error_code,
     _quiet_http,
-    _read_account_key,
     _restore_http,
     _tty,
     network_message,
@@ -398,7 +396,6 @@ def run_referral(
     stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdout) and not options.json_mode
     console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
-    root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     api_url = (options.api_url or os.environ.get("SATSGATE_API_URL") or DEFAULT_API).strip()
     problem = validate_api_url(api_url)
     if problem:
@@ -408,7 +405,9 @@ def run_referral(
             payload=_error_body(exit_code=2, error="bad_api_url", detail=problem, fix="uvx satsgate referral --api-url https://api.satsgate.org"),
             exit_code=2,
         )
-    key = _read_account_key(_account_path(root)) if _account_path(root).exists() else None
+    from satsgate.account_store import read_account_key
+
+    key = read_account_key()
     if not key:
         return _emit(
             console,

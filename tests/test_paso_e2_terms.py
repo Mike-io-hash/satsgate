@@ -72,6 +72,10 @@ class Typist:
             answer = self.terms.pop(0)
         elif "Is this exactly your address?" in tail:
             answer = "y"
+        elif "Project name" in tail:
+            answer = ""
+        elif "Replace the saved Lightning Address" in tail:
+            answer = "y"
         elif "Lightning Address" in tail:
             answer = self.address
         elif "USDC" in tail:
@@ -295,7 +299,7 @@ def test_gate_agent_flag_and_no_flag(world) -> None:
     assert body["fix"] == body["events"][-1]["command"]
     assert "--mode gate --public-url https://shop.example.com" in body["fix"] and body["fix"].endswith("--accept-terms")
     assert _sites(core, work) == []
-    assert not (work / ".env").exists()
+    assert "sg_" not in ((work / ".env").read_text() if (work / ".env").exists() else "")
     assert [json.loads(row) for row in err.splitlines() if row.startswith("{")] == body["events"]
     work2 = work.parent / "again"
     work2.mkdir()

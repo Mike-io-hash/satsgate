@@ -36,6 +36,8 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("referral", "manage", "View your referral link and referred accounts, or apply a referral code."),
     Entry("email", "manage", "Get alerts by email (recommended)"),
     Entry("site", "manage", "List or delete your hosted gate sites"),
+    Entry("project", "manage", "List, create, configure, rotate keys, or delete projects"),
+    Entry("account", "manage", "View your global account or rotate your account key"),
     Entry("init", "setup", "Set up a new paywall, or change this one"),
     Entry("init --usdc", "setup", "Get a link to connect a wallet to also accept USDC on Base."),
     Entry("init --target fly", "setup", "Generate deploy files for Fly.io (or --target cloudflare for Workers)."),
@@ -133,13 +135,13 @@ def rich_rows(ui: Ui) -> list[str]:
             lines.extend(f"    {piece}" for piece in wrapped)
         return lines
 
-    blocks = [ui.card("Satsgate", [intro])]
+    blocks = [ui.card("Satsgate", [intro], tone="cyan")]
     for category, title in _SECTION:
         lines = entries(_rows(category))
         if category == "info":
             lines.append("")
             lines.extend((f"Docs: {DOCS}", f"Terms: {TERMS}", f"Agent guide: {AGENTS}"))
-        blocks.append(ui.card(title, lines))
+        blocks.append(ui.card(title, lines, tone="cyan"))
     rows: list[str] = []
     for index, block in enumerate(blocks):
         if index and rows and rows[-1] != "":
@@ -155,7 +157,7 @@ def rich_rows(ui: Ui) -> list[str]:
 def rich_menu(ui: Ui) -> list[str]:
     """The numbered menu with the same cards as `satsgate help`. Plain output does not use this."""
     prefix = invocation.cli()
-    blocks = [ui.card("Satsgate", [f"Satsgate CLI {__version__}"])]
+    blocks = [ui.card("Satsgate", [f"Satsgate CLI {__version__}"], tone="cyan")]
     number = 1
     words = max(ui.width - 8, 20)
     for category, title in _SECTION:
@@ -165,7 +167,7 @@ def rich_menu(ui: Ui) -> list[str]:
             wrapped = ui.wrap(summary, words, "")
             lines.extend(f"    {piece}" for piece in wrapped)
             number += 1
-        blocks.append(ui.card(title, lines))
+        blocks.append(ui.card(title, lines, tone="cyan"))
     rows: list[str] = []
     for index, block in enumerate(blocks):
         if index and rows and rows[-1] != "":
@@ -236,6 +238,14 @@ def _dispatch(name: str, *, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> in
         from satsgate.sitecmd import SiteOptions, run_site
 
         return run_site(SiteOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "project":
+        from satsgate.projectcmd import ProjectOptions, run_project
+
+        return run_project(ProjectOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "account":
+        from satsgate.accountcmd import AccountOptions, run_account
+
+        return run_account(AccountOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
     if name == "init":
         from satsgate.init import InitOptions, run_init
 
@@ -287,7 +297,19 @@ def run_menu(
     prefix = invocation.cli()
     ui = Ui.for_streams(stdout, stderr, human=True)
     raw = _raw_stream(stdout)
+    from pathlib import Path
+
+    from satsgate.account_store import is_project, project_header, read_account_key
+
+    header = None
+    if is_project(Path.cwd()):
+        try:
+            header = project_header(Path.cwd(), read_account_key())
+        except Exception:
+            header = None
     while True:
+        if header:
+            stdout.write(header + "\n")
         if ui.rich:
             raw.write("\n".join(rich_menu(ui)) + "\n")
         else:
