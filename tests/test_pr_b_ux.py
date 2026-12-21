@@ -625,7 +625,7 @@ def test_fly_closing_uses_the_same_cards_and_plain_output_stays_plain(
             )
 
         visible = strip_ansi(_pty_call(write))
-        for title in ("Saved", "Share Satsgate", "Go to Main Menu", "Ready"):
+        for title in ("Saved", "Share Satsgate", "Go to Satsgate Dashboard", "Ready"):
             assert title in visible
         assert "fly deploy --ha=false" in visible
         assert "fly deploy --ha=false" in plain

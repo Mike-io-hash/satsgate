@@ -19,7 +19,7 @@ import pytest
 
 from init_harness import API, Bound, Scripted, folder_address, invoke, options
 from satsgate import __version__, guide, invocation
-from satsgate.helpcmd import menu_rows, run_help, run_menu
+from satsgate.helpcmd import run_help, run_menu
 from satsgate.init import InitOptions, _literal_route_path, _proxy_route_rows, run_init
 from satsgate.status import StatusOptions, _human_lines, _render_status, run_status
 from satsgate.ui import Ui, strip_ansi
@@ -117,7 +117,7 @@ def test_dependency_floors_are_not_behind_the_tree() -> None:
 
     assert floor("satsgate-sdk") >= version(sdk)
     assert floor("satsgate-proxy") >= version(proxy)
-    assert cli["project"]["version"] == __version__ == "0.18.1"
+    assert cli["project"]["version"] == __version__ == "0.18.2"
     assert proxy == "0.21.5"
     connect = json.loads((ROOT / "web" / "connect" / "package.json").read_text(encoding="utf-8"))
     assert connect["version"] == "0.18.5"
@@ -129,25 +129,17 @@ def test_dependency_floors_are_not_behind_the_tree() -> None:
 
 
 def test_plain_menu_bytes_match_the_numbered_list() -> None:
+    from satsgate.helpcmd import _welcome_lines
+
     invocation.set_style("module")
     try:
         stdout = _TTY()
         stderr = _TTY()
         assert run_menu(stdin=_TTY("q\n"), stdout=stdout, stderr=stderr) == 0
-        prefix = invocation.cli()
-        expected = [f"Satsgate CLI {__version__}", ""]
-        for index, (name, summary) in enumerate(menu_rows(), start=1):
-            expected.append(f"  {index}) {prefix} {name}")
-            expected.append(f"      {summary}")
-        expected.append("")
-        assert stdout.getvalue() == "\n".join(expected) + "\n"
-        assert stderr.getvalue() == "Choose an option (number or name, Enter to exit): "
+        assert stdout.getvalue() == "\n".join(_welcome_lines()) + "\n"
+        assert stderr.getvalue() == ""
         assert "\x1b[" not in stdout.getvalue()
-        nope = _TTY()
-        err = _TTY()
-        assert run_menu(stdin=_TTY("nope\n\n"), stdout=nope, stderr=err) == 0
-        assert "That is not a menu option. Type a number or a command name.\n" in nope.getvalue()
-        assert "\x1b[" not in nope.getvalue()
+        assert "Choose an option" not in stdout.getvalue()
     finally:
         invocation.set_style(None)
 
@@ -158,19 +150,18 @@ def test_color_menu_uses_the_help_cards(monkeypatch: pytest.MonkeyPatch) -> None
     try:
         stdout = _TTY()
         stderr = _TTY()
-        assert run_menu(stdin=_TTY("nope\n\n"), stdout=stdout, stderr=stderr) == 0
+        assert run_menu(stdin=_TTY("\n"), stdout=stdout, stderr=stderr) == 0
         rendered = stdout.getvalue()
         visible = strip_ansi(rendered)
         assert "\x1b[" in rendered
         assert "╭" in visible and "╰" in visible
-        assert "Satsgate CLI 0.18.1" in visible
-        assert "Manage your paywall" in visible
-        assert "Set up or extend" in visible
-        assert "More" in visible
-        assert "1) python -m satsgate status" in visible
-        assert "\x1b[1;36m" in rendered  # cyan number and command
-        assert "! That is not a menu option. Type a number or a command name." in visible
-        assert "Choose an option (number or name, Enter to exit): " in stderr.getvalue()
+        assert "Welcome to Satsgate" in visible
+        assert "cd your-project-folder" in visible
+        assert "python -m satsgate init" in visible
+        assert "python -m satsgate try" in visible
+        assert "1;38;5;208" in rendered
+        assert "Manage your paywall" not in visible
+        assert stderr.getvalue() == ""
     finally:
         invocation.set_style(None)
 
@@ -237,7 +228,7 @@ def test_status_color_commands_use_the_invocation_prefix(monkeypatch: pytest.Mon
             ok=False,
             status="usage",
             exit_code=2,
-            error={"code": "missing_account", "message": "No account in .satsgate/. Run satsgate try or satsgate init here."},
+            error={"code": "missing_account", "message": "No account in .satsgate/. Open your project folder (cd your-project-folder) and run satsgate init, or run satsgate try to test first."},
             account=None,
         ),
         _status_body(
@@ -880,7 +871,7 @@ def test_human_screens_use_the_visual_identity(monkeypatch: pytest.MonkeyPatch, 
             stderr=_TTY(),
             root=tmp_path,
             fetch=lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("offline")),
-            versions={"satsgate": "0.18.1", "satsgate-sdk": "0.11.3", "satsgate-proxy": "0.21.5"},
+            versions={"satsgate": "0.18.2", "satsgate-sdk": "0.11.3", "satsgate-proxy": "0.21.5"},
         )
         return stdout.getvalue()
 

@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Package release] - 2026-12-21
 
+CLI `satsgate` 0.18.2. Clear separation between the global Satsgate Dashboard (orange identity) and the per-project Project Menu (cyan identity), plus UX and Windows PowerShell 5.1 fixes. No API or database changes; no new dependencies or environment variables; `satsgate-proxy` stays at 0.21.5.
+
+### Changed
+- `python -m satsgate` with no account yet now shows a clean welcome card with `cd your-project-folder` and `init` (or `try`) instead of the full menu.
+- The global account screen is now **Satsgate Dashboard** with a distinct Satsgate orange visual identity, showing Lightning Address, USDC on Base, prepaid balance, free monthly quota, alerts email, projects, an `Add a new project` card, and global shortcuts (`t` topup, `e` email, `r` referral, `u` update global packages, `a` account, `s` site). Removed the `m` shortcut that opened the menu outside a project.
+- Inside a project folder, **Project Menu** keeps the cyan visual identity with a focused 9-item project menu (`status`, `price`, `init`, `init --usdc`, `init --target fly`, `site`, `update`, `try`, `--version`), a `d` shortcut to the Satsgate Dashboard, and a `--help` footer tip. Global commands (`topup`, `email`, `referral`, `project`, `account`) continue working directly from the CLI and with `--json`.
+- Unified the closing card across commands (including `init` error/interrupt exits) to `Go to Satsgate Dashboard: <cli>`.
+- Multi-step commands in the Dashboard, `try`, `referral`, and missing-folder errors now include `cd your-project-folder` on separate lines without `&&`, working cleanly in Windows PowerShell 5.1, PowerShell 7, macOS, and Linux.
+
+### Fixed
+- Non-gate projects (`proxy`, `protect`, `sdk`) no longer show a misleading `not live` status in project lists; `live` / `not live` is shown only for hosted gate projects, and project rows no longer wrap `0 free, 0 paid this month` across two lines.
+- Running `price`, `status`, or `init` in the home folder no longer tells users to run `init` in their home folder; with an existing account it directs them to the Satsgate Dashboard first, and without an account it directs them into their project folder.
+- The interactive price editor now accepts `;` as well as `,` to separate multiple edits on one line.
+- `satsgate account` formats whole-sat prepaid balances with a thousands separator (e.g. `1,400 sats`).
+- `satsgate project` highlights the full `Next:` command in cyan instead of only the prefix.
+
+## [Package release] - 2026-12-21
+
 CLI `satsgate` 0.18.1. Polish from a real from-scratch Windows test of the global account. No API or database changes; no new dependencies or environment variables; `satsgate-proxy` stays at 0.21.5.
 
 ### Fixed

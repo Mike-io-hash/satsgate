@@ -53,6 +53,8 @@ class StatusOptions:
     check_address: bool = False
     cwd: Path | None = None
     accept_terms: bool = False
+    # Set when the Project Menu asks for the global screen. Not a CLI flag.
+    account_scope: bool = False
 
 
 def _read_last_check(root: Path) -> dict[str, Any] | None:
@@ -248,35 +250,7 @@ def run_status(
         if not body.get("error") and body.get("scope") == "account":
             projects = body.get("projects") if isinstance(body.get("projects"), list) else []
             if _tty(stdin):
-                prompt = (
-                    f"Pick a project (1-{len(projects)}), m for the main menu, or Enter to quit: "
-                    if projects
-                    else "Type m for the main menu, or press Enter to quit: "
-                )
-                try:
-                    answer = console.ask(prompt).strip()
-                except KeyboardInterrupt:
-                    return 0
-                if answer.lower() in {"m", "menu"}:
-                    from satsgate.helpcmd import run_menu
-
-                    return run_menu(stdin=stdin, stdout=stdout, stderr=stderr)
-                if answer.isdigit() and projects:
-                    index = int(answer)
-                    if 1 <= index <= len(projects):
-                        chosen = projects[index - 1]
-                        path = chosen.get("path")
-                        if path and Path(str(path)).is_dir():
-                            os.chdir(path)
-                            from satsgate.helpcmd import run_menu
-
-                            return run_menu(stdin=stdin, stdout=stdout, stderr=stderr)
-                        name = chosen.get("name")
-                        console.show_error(
-                            f"Project '{name}' has no folder recorded on this computer.",
-                            f"cd <your-project-folder> && {invocation.cli()} init --project {name}",
-                        )
-                        return 3
+                return _dashboard_prompt(console, projects, stdin=stdin, stdout=stdout, stderr=stderr)
             return int(body["exit_code"])
         if not body.get("error"):
             emit_menu(console)
@@ -307,6 +281,12 @@ def _collect_account_scope(
         return body
     finally:
         client.close()
+    body["payee_lightning_address"] = info.get("payee_lightning_address")
+    body["usdc"] = {
+        "payee_verified": bool(info.get("payee_evm_verified")),
+        "payee_flagged": bool(info.get("payee_flagged")),
+        "payee_evm_address": info.get("payee_evm_address"),
+    }
     mapping = account_store.read_projects()
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     built = projects_view.build_rows(info.get("projects") or [], mapping, current=root)
@@ -409,10 +389,10 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
         body.update(
             status="usage",
             exit_code=2,
-            error={"code": "missing_account", "message": "No account in .satsgate/. Run satsgate try or satsgate init here."},
+            error={"code": "missing_account", "message": _missing_account_message(root)},
         )
         return body
-    if not account_store.is_project(root) and key.startswith("sg_"):
+    if (options.account_scope or not account_store.is_project(root)) and key.startswith("sg_"):
         return _collect_account_scope(options, body, key, api_url, sdk_transport)
     if key.startswith("sgp_"):
         from satsgate.coreapi import request
@@ -836,7 +816,243 @@ def _shown(line: str) -> str:
     return invocation.localize(line)
 
 
+_MISSING_ACCOUNT = (
+    "No account in .satsgate/. Open your project folder (cd your-project-folder) "
+    "and run satsgate init, or run satsgate try to test first."
+)
+_DASHBOARD_ACTIONS = (
+    "  t) topup     Add prepaid balance (Lightning or USDC on Base)",
+    "  e) email     Set or change alerts email",
+    "  r) referral  View your referral link or apply a referral code",
+    "  u) update    Update Satsgate global packages",
+    "  a) account   View account details or rotate account key",
+    "  s) site      List or delete hosted gate sites",
+)
+
+
+def _missing_account_message(root: Path) -> str:
+    """The same recovery in every folder. Home holds the account file, not a project."""
+    if account_store.is_home(root) or not account_store.is_project(root):
+        return _MISSING_ACCOUNT
+    return _MISSING_ACCOUNT
+
+
+def _short_evm(addr: str) -> str:
+    if len(addr) > 14:
+        return f"{addr[:6]}…{addr[-5:]}"
+    return addr
+
+
+def _lightning_address(body: dict[str, Any]) -> str:
+    addr = body.get("payee_lightning_address")
+    if isinstance(addr, str) and addr.strip():
+        return addr.strip()
+    return "not set"
+
+
+def _usdc_plain(body: dict[str, Any]) -> str:
+    usdc = body.get("usdc") if isinstance(body.get("usdc"), dict) else {}
+    flagged = bool(usdc.get("payee_flagged"))
+    verified = bool(usdc.get("payee_verified"))
+    raw = usdc.get("payee_evm_address")
+    addr = raw.strip() if isinstance(raw, str) else ""
+    if flagged:
+        return "USDC on Base: paused"
+    if verified and addr:
+        return f"USDC on Base: on ({_short_evm(addr)})"
+    if verified:
+        return "USDC on Base: on"
+    return "USDC on Base: off"
+
+
+def _paint_usdc(ui: Ui, line: str) -> str:
+    for word, style in (("paused", "yellow"), ("off", "red"), ("on", "green")):
+        token = f": {word}"
+        if token in line:
+            return line.replace(token, ": " + ui.paint(style, word), 1)
+    return line
+
+
+def _panel_sats(body: dict[str, Any]) -> tuple[int, int]:
+    balance_msat = body.get("balance_msat")
+    sats = 0
+    if isinstance(balance_msat, int) and not isinstance(balance_msat, bool):
+        sats = balance_msat // 1000
+    else:
+        raw = body.get("balance_sats")
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            sats = int(raw or 0)
+    return sats, sats // 2
+
+
+def _account_body_lines(body: dict[str, Any]) -> list[str]:
+    sats, unlocks = _panel_sats(body)
+    quota = body.get("quota") or {}
+    left = quota.get("free_unlocks_left")
+    used = max(0, 500 - left) if isinstance(left, int) and not isinstance(left, bool) else 0
+    reset = terms_flow.human_day(quota.get("resets_at")) or str(quota.get("resets_at") or "")
+    account = body.get("account") or {}
+    email = account.get("alert_email")
+    email_status = account.get("alert_email_status")
+    if email:
+        email_line = f"Alerts email: {email}" + (f" ({email_status})" if email_status else "")
+    else:
+        email_line = "Alerts email: not set"
+    return [
+        f"Lightning Address: {_lightning_address(body)}",
+        _usdc_plain(body),
+        f"Prepaid balance: {sats:,} sats (about {unlocks:,} paid unlocks)",
+        f"Free unlocks this month: {used} of 500 used (resets on {reset})",
+        email_line,
+    ]
+
+
+def _add_project_lines() -> list[str]:
+    prefix = invocation.cli()
+    return [
+        "Open your project folder in the terminal and run:",
+        "  cd your-project-folder",
+        f"  {prefix} init",
+    ]
+
+
+def _project_row_lines(body: dict[str, Any]) -> list[str]:
+    projects = body.get("_panel_rows") if isinstance(body.get("_panel_rows"), list) else body.get("projects")
+    projects = projects if isinstance(projects, list) else []
+    lines: list[str] = []
+    for index, item in enumerate(projects, start=1):
+        if isinstance(item, dict):
+            lines.extend(projects_view.format_rows(index, item))
+    return lines or ["! No projects yet."]
+
+
+def _dashboard_plain(body: dict[str, Any]) -> list[str]:
+    account = body.get("account") or {}
+    preview = account.get("key_preview") or "sg_…"
+    return [
+        "SATSGATE DASHBOARD",
+        "",
+        f"Account {preview}",
+        *_account_body_lines(body),
+        "",
+        "Projects",
+        *_project_row_lines(body),
+        "",
+        "Add a new project",
+        *_add_project_lines(),
+        "",
+        "Account actions",
+        *_DASHBOARD_ACTIONS,
+    ]
+
+
+def _render_dashboard(ui: Ui, body: dict[str, Any]) -> list[str]:
+    account = body.get("account") or {}
+    preview = account.get("key_preview") or "sg_…"
+    account_lines = [_shown(line) for line in _account_body_lines(body)]
+    if ui.color and len(account_lines) > 1:
+        account_lines[1] = _paint_usdc(ui, account_lines[1])
+    rows: list[str] = []
+
+    def add(block: list[str]) -> None:
+        if not block:
+            return
+        if rows and rows[-1] != "":
+            rows.append("")
+        rows.extend(block)
+
+    add(ui.banner("SATSGATE DASHBOARD", tone="orange"))
+    add(ui.card(f"Account {preview}", account_lines, tone="orange"))
+    add(ui.card("Projects", [_shown(line) for line in _project_row_lines(body)], tone="orange"))
+    add(ui.card("Add a new project", [_shown(line) for line in _add_project_lines()], tone="orange"))
+    add(ui.card("Account actions", list(_DASHBOARD_ACTIONS), tone="orange"))
+    return rows
+
+
+def _dashboard_prompt(
+    console: Any,
+    projects: list[Any],
+    *,
+    stdin: TextIO,
+    stdout: TextIO,
+    stderr: TextIO,
+) -> int:
+    while True:
+        prompt = (
+            f"Pick a project (1-{len(projects)}), or t/e/r/u/a/s (Enter to exit): "
+            if projects
+            else "Choose t/e/r/u/a/s, or press Enter to exit: "
+        )
+        try:
+            answer = console.ask(prompt).strip()
+        except KeyboardInterrupt:
+            return 0
+        picked = answer.lower()
+        if picked in {"", "q", "quit"}:
+            return 0
+        if projects and picked.isdigit():
+            index = int(picked)
+            if 1 <= index <= len(projects):
+                chosen = projects[index - 1]
+                path = chosen.get("path") if isinstance(chosen, dict) else None
+                if path and Path(str(path)).is_dir():
+                    os.chdir(path)
+                    from satsgate.helpcmd import run_menu
+
+                    return run_menu(stdin=stdin, stdout=stdout, stderr=stderr)
+                name = chosen.get("name") if isinstance(chosen, dict) else ""
+                prefix = invocation.cli()
+                console.show_error(
+                    f"Project '{name}' has no folder recorded on this computer.\n"
+                    "Open its folder and run:\n"
+                    "  cd your-project-folder\n"
+                    f"  {prefix} init --project {name}"
+                )
+                return 3
+        dispatched = _dashboard_dispatch(picked, stdin=stdin, stdout=stdout, stderr=stderr)
+        if dispatched is not None:
+            return dispatched
+        note = "! That is not an option. Pick a project number or one of t, e, r, u, a, s."
+        if console.ui.rich:
+            console._write(console.stdout, console.ui.line(note))
+        else:
+            console.say(note)
+
+
+def _dashboard_dispatch(picked: str, *, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int | None:
+    if picked in {"t", "topup"}:
+        from satsgate.topup import TopupOptions, run_topup
+
+        return run_topup(TopupOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if picked in {"e", "email"}:
+        from satsgate.emailcmd import EmailOptions, run_email
+
+        return run_email(EmailOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if picked in {"r", "referral"}:
+        from satsgate.referral import ReferralOptions, run_referral
+
+        return run_referral(ReferralOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if picked in {"u", "update"}:
+        from types import SimpleNamespace
+
+        from satsgate.update import run as run_update
+
+        args = SimpleNamespace(check=False, dry_run=False, yes=False, json=False, no_files=True, finish=False, stamp=None)
+        return run_update(args, stdin=stdin, stdout=stdout, stderr=stderr)
+    if picked in {"a", "account"}:
+        from satsgate.accountcmd import AccountOptions, run_account
+
+        return run_account(AccountOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if picked in {"s", "site"}:
+        from satsgate.sitecmd import SiteOptions, run_site
+
+        return run_site(SiteOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    return None
+
+
 def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) -> list[str]:
+    if body.get("scope") == "account" and not body.get("error"):
+        return _render_dashboard(ui, body)
     sections = _human_sections(body, has_referral=has_referral)
     if sections["error"]:
         return ui.card("Error", [_shown(str(line)) for line in sections["error"]], tone="red", icon=ui.bad)
@@ -848,23 +1064,6 @@ def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) 
         if rows and rows[-1] != "":
             rows.append("")
         rows.extend(block)
-
-    if body.get("scope") == "account":
-        panel = _account_panel_lines(body)
-        title = _shown(panel[0])
-        add(ui.card(title, [_shown(line) for line in panel[1:4]], tone="cyan"))
-        project_rows = [_shown(line) for line in panel[5:]]
-        if project_rows:
-            add(ui.card("Projects", project_rows, tone="cyan"))
-        for line in sections["warnings"]:
-            add(ui.card("! Warning", [_shown(line)], tone="yellow"))
-        if sections["status"]:
-            status = _shown(str(sections["status"]))
-            if sections["warnings"] and not status.startswith("! "):
-                add([ui.paint("yellow", ui.warn) + " " + ui.inline(status)])
-            else:
-                add(ui.line(status))
-        return rows
 
     if sections["account"]:
         marked = []
@@ -892,43 +1091,6 @@ def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) 
     return rows
 
 
-def _account_panel_lines(body: dict[str, Any]) -> list[str]:
-    account = body.get("account") or {}
-    preview = account.get("key_preview") or "sg_…"
-    balance_msat = body.get("balance_msat")
-    sats = 0
-    if isinstance(balance_msat, int) and not isinstance(balance_msat, bool):
-        sats = balance_msat // 1000
-    elif isinstance(body.get("balance_sats"), (int, float)):
-        sats = int(body.get("balance_sats") or 0)
-    unlocks = sats // 2
-    quota = body.get("quota") or {}
-    left = quota.get("free_unlocks_left")
-    used = None
-    if isinstance(left, int):
-        used = max(0, 500 - left)
-    reset = terms_flow.human_day(quota.get("resets_at")) or str(quota.get("resets_at") or "")
-    email = account.get("alert_email")
-    email_status = account.get("alert_email_status")
-    email_line = "Alerts email: not set"
-    if email:
-        email_line = f"Alerts email: {email}" + (f" ({email_status})" if email_status else "")
-    lines = [
-        f"Prepaid balance: {sats:,} sats (about {unlocks} paid unlocks)",
-        f"Free unlocks this month: {used if used is not None else 0} of 500 used (resets on {reset})",
-        email_line,
-        "Projects",
-    ]
-    projects = body.get("_panel_rows") if isinstance(body.get("_panel_rows"), list) else body.get("projects")
-    projects = projects if isinstance(projects, list) else []
-    if not projects:
-        lines.append(f"! No projects yet. To set one up in a project folder: {invocation.cli()} init")
-        return [f"Account {preview}"] + lines
-    for index, item in enumerate(projects, start=1):
-        lines.append(projects_view.format_row(index, item))
-    return [f"Account {preview}"] + lines
-
-
 def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[str]:
     if body["error"]:
         lines = [str(body["error"]["message"])]
@@ -939,7 +1101,7 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
             lines.append(str(body["error"]["fix"]))
         return lines
     if body.get("scope") == "account":
-        return _account_panel_lines(body)
+        return _dashboard_plain(body)
     lines: list[str] = []
     account = body["account"] or {}
     lines.append(f"Account {account.get('key_preview')} (fingerprint {account.get('fingerprint')})")

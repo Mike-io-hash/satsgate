@@ -149,7 +149,7 @@ def test_person_is_asked_and_no_is_the_default(tmp_path: Path, core: Core, first
     assert lines[-3].startswith("No account was opened and nothing was changed.") and lines[-3].endswith(STOP_TAIL)
     assert RESTORE in lines[-3]
     assert lines[-2] == f"satsgate init --mode protect --api-url {API} --usdc=off --replace-api-key"
-    assert lines[-1] == "Come back any time: uvx satsgate"
+    assert lines[-1] == "Go to Satsgate Dashboard: uvx satsgate"
     assert _account_posts(core) == posts
     assert _tree(work) == before
 
@@ -310,7 +310,7 @@ def test_person_fix_and_json_fix(tmp_path: Path, core: Core, overrides: dict, pe
     assert code == 2, out + err
     lines = out.rstrip().splitlines()
     assert lines[-2] == person
-    assert lines[-1] == "Come back any time: uvx satsgate"
+    assert lines[-1] == "Go to Satsgate Dashboard: uvx satsgate"
 
 
 def test_person_keeps_the_public_url_they_typed(tmp_path: Path, core: Core, first: tuple[Path, int]) -> None:
@@ -321,7 +321,7 @@ def test_person_keeps_the_public_url_they_typed(tmp_path: Path, core: Core, firs
     assert code == 3, out + err
     lines = out.rstrip().splitlines()
     assert lines[-2] == f"satsgate init --mode gate --public-url https://shop.example.com --api-url {API} --usdc=off --replace-api-key"
-    assert lines[-1] == "Come back any time: uvx satsgate"
+    assert lines[-1] == "Go to Satsgate Dashboard: uvx satsgate"
 
 
 def test_replace_api_key_help_covers_the_missing_account_file() -> None:

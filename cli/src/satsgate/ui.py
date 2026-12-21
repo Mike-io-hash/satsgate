@@ -31,7 +31,9 @@ _COMMAND = re.compile(
     r"(?:(?:uvx |python3? -m )?satsgate(?:-proxy|_proxy)?|uvx satsgate-proxy|python3? -m satsgate_proxy)"
     r" (?:init|try|topup|status|price|referral|help|update|email|site|menu|project|account|--version|<command>|--config(?:=| )" + _VAL + r")"
     r"(?: (?:--[\w-]+=[^\s,;)]*[^\s.,;)]|" + _VALUE_FLAGS + r"|--[\w-]+))*"
-    r"|(?<=Go to Main Menu: )(?:uvx satsgate|python3? -m satsgate|satsgate)(?![\w./-])"
+    r"|(?<=Go to Satsgate Dashboard: )(?:uvx satsgate|python3? -m satsgate|satsgate)(?![\w./-])"
+    r"|cd (?:your-project-folder|<your-project-folder>|my-api)(?![\w-])"
+    r"|mkdir my-api(?![\w-])"
     r"|(?:python3? -m )?pip install (?:-U )?satsgate(?:-sdk)?(?![\w-])"
     r"|uvx satsgate@latest --version"
     r"|uvx satsgate-proxy@latest --help"
@@ -50,8 +52,15 @@ _NUMBER = re.compile(r"^(\d+\))(?= )")
 GOOD_PREFIXES = ("Checked:", "Account:", "Found ", "Check OK:", "Terms accepted", "Ready.", "Wallet connected.")
 WARN_PREFIXES = ("Action needed:", "Not sold:", "Still sold,", "Not live yet")
 
-_SGR = {"bold": "1", "dim": "2", "cyan": "1;36", "green": "1;32", "yellow": "1;33", "red": "1;31"}
-_PILL = {"cyan": "30;106;1", "green": "30;102;1", "yellow": "30;103;1", "red": "97;101;1"}
+_SGR = {"bold": "1", "dim": "2", "cyan": "1;36", "orange": "1;38;5;208", "green": "1;32", "yellow": "1;33", "red": "1;31"}
+_PILL = {
+    "cyan": "30;106;1",
+    "orange": "30;48;5;208;1",
+    "green": "30;102;1",
+    "yellow": "30;103;1",
+    "red": "97;101;1",
+}
+_USAGE_PHRASE = re.compile(r"\d+ free, \d+ paid this month")
 
 
 def strip_ansi(text: str) -> str:
@@ -141,8 +150,8 @@ class Ui:
     def paint(self, style: str, text: str) -> str:
         return f"\x1b[{_SGR[style]}m{text}\x1b[0m" if self.color and text else text
 
-    def inline(self, text: str) -> str:
-        """Bold label, cyan commands and URLs. Only color codes are added; the words are the same."""
+    def inline(self, text: str, *, accent: str = "cyan") -> str:
+        """Bold label, accent-colored commands and URLs. Only color codes are added; the words are the same."""
         if not self.color or not text:
             return text
         lead = ""
@@ -152,12 +161,12 @@ class Ui:
         elif not self.unicode and text.startswith("OK "):
             lead = self.paint("green", "OK") + " "
             text = text[3:]
-        return lead + self._inline_body(text)
+        return lead + self._inline_body(text, accent=accent)
 
-    def _inline_body(self, text: str) -> str:
+    def _inline_body(self, text: str, *, accent: str = "cyan") -> str:
         text = _LABEL.sub(lambda m: self.paint("bold", m.group(1)), text, count=1)
-        text = _COMMAND.sub(lambda m: self.paint("cyan", m.group(0)), text)
-        text = _NUMBER.sub(lambda m: self.paint("cyan", m.group(1)), text, count=1)
+        text = _COMMAND.sub(lambda m: self.paint(accent, m.group(0)), text)
+        text = _NUMBER.sub(lambda m: self.paint(accent, m.group(1)), text, count=1)
         parts = re.split(r"(\x1b\[[0-9;]*m)", text)
         out: list[str] = []
         inside = False
@@ -166,13 +175,14 @@ class Ui:
                 inside = part != "\x1b[0m"
                 out.append(part)
             else:
-                out.append(part if inside else _URL.sub(lambda m: self.paint("cyan", m.group(0)), part))
+                out.append(part if inside else _URL.sub(lambda m: self.paint(accent, m.group(0)), part))
         return "".join(out)
 
     # ---- wrapping --------------------------------------------------------
     @staticmethod
     def _protect(text: str) -> str:
-        return _COMMAND.sub(lambda m: m.group(0).replace(" ", "\u00a0"), text)
+        text = _COMMAND.sub(lambda m: m.group(0).replace(" ", "\u00a0"), text)
+        return _USAGE_PHRASE.sub(lambda m: m.group(0).replace(" ", "\u00a0"), text)
 
     def wrap(self, text: str, width: int, hang: str = "  ") -> list[str]:
         rows = textwrap.wrap(
@@ -200,8 +210,24 @@ class Ui:
         rule = self.paint("dim", self.h * max(self.width - len(label) - 1, 3))
         return ["", f"\x1b[{_PILL[tone]}m{label}\x1b[0m {rule}"]
 
-    def mini_card(self, text: str, *, tone: str = "cyan") -> list[str]:
+    def banner(self, title: str, subtitle: str = "", *, tone: str = "orange") -> list[str]:
+        """A full-width pill so Dashboard (orange) and Project Menu (cyan) are obvious at a glance."""
+        if not self.color:
+            rows = [title]
+            if subtitle:
+                rows.append(subtitle)
+            return rows
+        label = f" {title} "
+        bar = f"\x1b[{_PILL[tone]}m{label}\x1b[0m " + self.paint(tone, self.h * max(self.width - len(label) - 1, 3))
+        rows = [bar]
+        if subtitle:
+            rows.append(self.paint("dim", subtitle))
+        return rows
+
+    def mini_card(self, text: str, *, tone: str = "cyan", accent: str | None = None) -> list[str]:
         """A compact rounded box sized to one line. Plain output is that line, with no color and no box."""
+        if accent is None:
+            accent = "orange" if tone == "orange" else "cyan"
         if not self.color:
             return [text]
         width = min(max(len(strip_ansi(text)) + 4, 24), self.width)
@@ -210,7 +236,7 @@ class Ui:
         def paint(piece: str) -> str:
             return self.paint(tone, piece)
 
-        body = self.inline(text)
+        body = self.inline(text, accent=accent)
         pad = max(inner - len(strip_ansi(body)), 0)
         return [
             paint(self.tl + self.h * (width - 2) + self.tr),
@@ -218,8 +244,10 @@ class Ui:
             paint(self.bl + self.h * (width - 2) + self.br),
         ]
 
-    def card(self, title: str, lines: Sequence[str], *, tone: str = "dim", icon: str = "") -> list[str]:
+    def card(self, title: str, lines: Sequence[str], *, tone: str = "dim", icon: str = "", accent: str | None = None) -> list[str]:
         """A rounded box with the title in the top border. Long lines wrap inside it; a command is never split."""
+        if accent is None:
+            accent = "orange" if tone == "orange" else "cyan"
         if not self.color:
             return list(lines)
 
@@ -232,7 +260,7 @@ class Ui:
         for raw in lines:
             for piece in (self.wrap(raw, inner, self._hang(raw, "")) if raw else [""]):
                 pad = max(inner - len(strip_ansi(piece)), 0)
-                rows.append(paint(self.v) + " " + self.inline(piece) + " " * pad + " " + paint(self.v))
+                rows.append(paint(self.v) + " " + self.inline(piece, accent=accent) + " " * pad + " " + paint(self.v))
         rows.append(paint(self.bl + self.h * (self.width - 2) + self.br))
         return rows
 

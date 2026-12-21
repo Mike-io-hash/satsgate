@@ -36,7 +36,7 @@ def test_rl_1_1_release_tags_match_the_tree() -> None:
     expected = {
         "proxy-v0.21.5": ("satsgate-proxy", "0.21.5"),
         "mcp-v0.15.1": ("satsgate-mcp", "0.15.1"),
-        "satsgate-v0.18.1": ("satsgate", "0.18.1"),
+        "satsgate-v0.18.2": ("satsgate", "0.18.2"),
         "sdk-v0.11.3": ("satsgate-sdk", "0.11.3"),
     }
     for tag, (dist, version) in expected.items():
@@ -66,9 +66,12 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
     assert heading == "## [Package release] - 2026-12-21"
-    current, after = after.split("## [Package release] - 2026-12-18\n", 1)
-    assert "0.18.1" in current and "0.21.5" in current
+    current, after = after.split("## [Package release] - 2026-12-21\n", 1)
+    assert "0.18.2" in current and "0.21.5" in current
     assert "## [" not in current
+    previous_cli, after = after.split("## [Package release] - 2026-12-18\n", 1)
+    assert "0.18.1" in previous_cli and "0.21.5" in previous_cli
+    assert "## [" not in previous_cli
     previous, after = after.split("## [Package release] - 2026-12-18\n", 1)
     assert "0.18.0" in previous and "0.21.5" in previous and "0.22.2" in previous
     assert "## [" not in previous

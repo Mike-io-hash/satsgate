@@ -27,6 +27,16 @@ class AccountOptions:
     cwd: Path | None = None
 
 
+def _whole_sat_balance(balance_msat: Any, balance_sats: Any) -> str:
+    """Whole sats with a thousands separator. A fractional millisat amount stays exact."""
+    if isinstance(balance_msat, int) and not isinstance(balance_msat, bool) and balance_msat % 1000 == 0:
+        whole = balance_msat // 1000
+        word = "sat" if abs(whole) == 1 else "sats"
+        sign = "-" if whole < 0 else ""
+        return f"{sign}{abs(whole):,} {word}"
+    return modes.balance_text(balance_msat, balance_sats)
+
+
 def _body(**kwargs: Any) -> dict[str, Any]:
     base: dict[str, Any] = {"schema_version": 1, "ok": False, "exit_code": 1}
     base.update(kwargs)
@@ -147,7 +157,7 @@ def run_account(
     built = projects_view.build_rows(info.get("projects") or [], mapping, current=root)
     lines = [
         f"Account {preview} (fingerprint {fingerprint})",
-        f"Prepaid balance: {modes.balance_text(info.get('balance_msat'), info.get('balance_sats'))} (about {unlocks} paid unlocks)",
+        f"Prepaid balance: {_whole_sat_balance(info.get('balance_msat'), info.get('balance_sats'))} (about {unlocks:,} paid unlocks)",
         f"Free unlocks left this month: {remaining}",
         f"Alerts email: {email}" + (f" ({email_status})" if email_status else ""),
         "Projects",
@@ -156,7 +166,7 @@ def run_account(
         lines.append(f"! No projects yet. To set one up in a project folder: {prefix} init")
     else:
         for index, row in enumerate(built, start=1):
-            lines.append(projects_view.format_row(index, row))
+            lines.extend(projects_view.format_rows(index, row))
     body = _body(
         ok=True,
         exit_code=0,

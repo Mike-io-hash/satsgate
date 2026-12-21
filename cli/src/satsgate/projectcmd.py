@@ -89,6 +89,27 @@ def _payee_line(project: dict[str, Any]) -> str:
     return f"Lightning {lightning} ({inherited}); USDC {usdc} ({usdc_how})"
 
 
+def _project_next(prefix: str) -> str:
+    return (
+        f"Next: {prefix} project create <name> | status [name] | payee <name> --lightning … | "
+        f"rotate-key <name> | delete <name>"
+    )
+
+
+def _paint_next(ui: Ui, line: str) -> list[str]:
+    """Color the whole command after ``Next:``, and keep the plain text exact once ANSI is stripped."""
+    command = line[len("Next: ") :] if line.startswith("Next: ") else line
+    plain = f"Next: {command}"
+    wrapped = ui.wrap(plain, ui.width, "       ")
+    rows: list[str] = []
+    for index, row in enumerate(wrapped):
+        if index == 0 and row.startswith("Next: "):
+            rows.append(ui.paint("bold", "Next:") + " " + ui.paint("cyan", row[len("Next: ") :]))
+        else:
+            rows.append(ui.paint("cyan", row))
+    return rows
+
+
 def _usage_line(project: dict[str, Any]) -> str:
     usage = project.get("usage") if isinstance(project.get("usage"), dict) else {}
     free = int(usage.get("free_unlocks") or 0)
@@ -144,7 +165,7 @@ def run_project(
         rows = []
         by_name = {str(item.get("name") or ""): item for item in projects if isinstance(item, dict)}
         for index, row in enumerate(built, start=1):
-            lines.append(projects_view.format_row(index, row))
+            lines.extend(projects_view.format_rows(index, row))
             item = by_name.get(str(row.get("name") or ""), {})
             lines.append("     " + _payee_line(item if isinstance(item, dict) else {}))
             raw = by_name.get(str(row.get("name") or ""), {})
@@ -152,13 +173,16 @@ def run_project(
         if not projects:
             lines = [f"! No projects yet. To set one up in a project folder: {prefix} init"]
         elif human:
-            lines.append(
-                f"Next: {prefix} project create <name> | status [name] | payee <name> --lightning … | "
-                f"rotate-key <name> | delete <name>"
-            )
+            lines.append(_project_next(prefix))
         body = _body(ok=True, exit_code=0, status="ok", projects=rows, _lines=lines)
         if human and console.ui.rich:
-            console._write(console.stdout, console.ui.card("Projects", lines[1:] or lines, tone="cyan"))
+            shown = lines[1:] or lines
+            next_line = shown[-1] if shown and str(shown[-1]).startswith("Next: ") else None
+            if next_line is not None:
+                shown = shown[:-1]
+            console._write(console.stdout, console.ui.card("Projects", shown, tone="cyan"))
+            if next_line is not None:
+                console._write(console.stdout, _paint_next(console.ui, str(next_line)))
             emit_menu(console)
             return 0
         return _emit(console, body, human=human, stdout=stdout)

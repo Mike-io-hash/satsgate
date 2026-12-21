@@ -781,7 +781,7 @@ def _keep_ref(run: _Run) -> None:
 
 
 def _show_manage(run: _Run) -> bool:
-    """The Go to Main Menu line is human-only, and only on a normal successful closing."""
+    """The Go to Satsgate Dashboard line is human-only, and only on a normal successful closing."""
     return run.exit_code == 0 and run.status != "terms_required"
 
 
@@ -871,15 +871,11 @@ def _flush_closing(console: _Console, run: _Run) -> None:
     if menu:
         if rows and rows[-1] != "":
             rows.append("")
-        rows.extend(ui.mini_card(menu[-1]))
+        rows.extend(ui.mini_card(menu[-1], tone="orange"))
     emit_lines(buckets.get("ready") or [])
     emit_lines(buckets.get("live") or [])
     emit_lines(buckets.get("tail") or [])
     console._write(console.stdout, rows)
-
-
-def _come_back() -> str:
-    return f"Come back any time: {invocation.cli()}"
 
 
 def _emit(console: _Console, run: _Run) -> None:
@@ -888,16 +884,16 @@ def _emit(console: _Console, run: _Run) -> None:
         if run.exit_code != 0 and run.error:
             if run.error.get("code") == "interrupted":
                 console.say(str(run.error["message"]))
-                console.say(_come_back())
+                emit_menu(console)
                 return
             fix = _person_fix(run.fix, run.options) if run.fix else None
             if run.error_spoken:
                 if fix:
                     console.say(fix)
-                console.say(_come_back())
+                emit_menu(console)
                 return
             console.show_error(run.error["message"], fix)
-            console.say(_come_back())
+            emit_menu(console)
             return
         if run.exit_code == 0:
             emit_menu(console)
@@ -923,11 +919,11 @@ def _emit(console: _Console, run: _Run) -> None:
                 console.closing = None
             if run.error.get("code") == "interrupted":
                 console.say(str(run.error["message"]))
-                console.say(_come_back())
+                emit_menu(console)
                 return
             fix = _person_fix(run.fix, run.options) if run.fix else None
             console.show_error(run.error["message"], fix)
-            console.say(_come_back())
+            emit_menu(console)
             return
         if console.closing is not None:
             _flush_closing(console, run)
@@ -4767,10 +4763,7 @@ def _write_dockerignore(run: _Run, root: Path) -> bool:
 
 def _in_home(root: Path) -> bool:
     """True when init is running in the home folder. A path we cannot resolve is not home."""
-    try:
-        return root.resolve() == Path.home().resolve()
-    except (OSError, RuntimeError):
-        return False
+    return account_store.is_home(root)
 
 
 def _literal_route_path(route: Any) -> str | None:
@@ -5310,13 +5303,23 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.kind_locked = True
     if _in_home(root) and not account_store.is_project(root):
         prefix = invocation.cli()
-        human_message = (
-            "! You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project.\n"
-            "Open your project folder and run init there. If you do not have one yet:\n"
-            "  mkdir my-api\n"
-            "  cd my-api\n"
-            "  satsgate init"
-        )
+        if account_store.read_account_key():
+            human_message = (
+                "! You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project.\n"
+                "To manage your existing projects, open the Satsgate Dashboard:\n"
+                f"  {prefix}\n"
+                "To add a new project, open its folder and run init there:\n"
+                "  cd your-project-folder\n"
+                f"  {prefix} init"
+            )
+        else:
+            human_message = (
+                "! You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project.\n"
+                "Open your project folder and run init there. If you do not have one yet:\n"
+                "  mkdir my-api\n"
+                "  cd my-api\n"
+                "  satsgate init"
+            )
         json_message = (
             "You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project. "
             "Open your project folder and run init there."
@@ -6145,7 +6148,7 @@ def run_init(
         message = "Stopped. Files already written stay as they are. To continue: satsgate init"
         if human:
             console.say(message)
-            console.say(_come_back())
+            emit_menu(console)
             _restore_http(previous)
             return 130
         _fail(run, code="interrupted", step="init", message=message, exit_code=130, status="interrupted")

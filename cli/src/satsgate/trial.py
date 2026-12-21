@@ -182,6 +182,21 @@ def render_try_yaml(*, api_url: str, sats: int) -> str:
     )
 
 
+_NEXT_API = "Next: put the same paywall in front of your API or MCP server with satsgate init."
+
+
+def _next_human(step: str) -> str:
+    """The human closing for a paid try. JSON keeps the one-line next step."""
+    if step != _NEXT_API:
+        return step
+    prefix = invocation.cli()
+    return (
+        "Next: put the same paywall in front of your API or MCP server:\n"
+        "  cd your-project-folder\n"
+        f"  {prefix} init"
+    )
+
+
 def _payload(run: _Run, state: _TryState) -> dict[str, Any]:
     body: dict[str, Any] = {
         "schema_version": 1,
@@ -226,7 +241,7 @@ def _emit(console: _Console, run: _Run, state: _TryState, *, interrupt_command: 
         if run.exit_code != 0 and run.error:
             console.show_error(run.error["message"])
         for step in run.next_steps:
-            console.say(step)
+            console.say(_next_human(step))
         if run.exit_code == 0:
             emit_menu(console)
         return
@@ -394,7 +409,7 @@ def _paid(run: _Run, state: _TryState, console: _Console, started: float, body: 
             f"Paid. The proxy confirmed {state.amount_sats} sats to {address} and unlocked GET {DEMO_PATH} in {seconds} s."
         )
         console.say(f"The demo origin answered: {json.dumps(body)}")
-    run.next_steps.append("Next: put the same paywall in front of your API or MCP server with satsgate init.")
+    run.next_steps.append(_NEXT_API)
 
 
 async def _wait_paid(
@@ -950,7 +965,7 @@ def _already_unlocked(run: _Run, state: _TryState, console: _Console, pending: d
     _say_unlocked(console, state, run, origin, left)
     if console.human:
         console.say("This payment was already unlocked. Nothing more was taken.")
-    run.next_steps.append("Next: put the same paywall in front of your API or MCP server with satsgate init.")
+    run.next_steps.append(_NEXT_API)
 
 
 async def _unlock_once(settings: Any, proxy_transport: Any, authorization: str) -> httpx.Response:
@@ -1048,7 +1063,7 @@ def _check_unlock(
         saved["unlocked"] = {"origin_response": origin, "free_unlocks_left": left, "unlocked_at": int(time.time())}
         _save_pending(run, root, saved)
         _say_unlocked(console, state, run, origin, left)
-        run.next_steps.append("Next: put the same paywall in front of your API or MCP server with satsgate init.")
+        run.next_steps.append(_NEXT_API)
     finally:
         client.close()
 

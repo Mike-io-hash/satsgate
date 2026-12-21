@@ -54,18 +54,43 @@ def build_rows(
     return rows
 
 
-def format_row(index: int, item: dict[str, Any]) -> str:
-    """One panel row: `  1) name   mode (API)   live|not live   F free, P paid this month   path`."""
-    mode = (item.get("modes") or ["proxy"])[0]
-    kind = item.get("kind") or "api"
-    live = "live" if item.get("live") else "not live"
+def status_label(item: dict[str, Any]) -> str:
+    """Human status. `live` / `not live` is only for a hosted gate. No network call."""
+    mode = str((item.get("modes") or ["proxy"])[0])
+    if mode == "gate":
+        return "live" if item.get("live") else "not live"
+    if mode == "proxy":
+        running = item.get("proxy_running")
+        if running is True:
+            return "proxy running"
+        if running is False:
+            return "proxy stopped"
+        return "configured"
+    return "configured"
+
+
+def format_rows(index: int, item: dict[str, Any]) -> list[str]:
+    """Summary on line 1, folder path on an indented second line when one is recorded."""
+    mode = str((item.get("modes") or ["proxy"])[0])
+    kind = str(item.get("kind") or "api")
     usage = item.get("usage") or {}
-    path = item.get("path") or ""
     mark = " (this folder)" if item.get("this_folder") else ""
-    return (
-        f"  {index}) {item.get('name')}{mark}   {account_store.mode_label(str(mode), str(kind))}     {live}       "
-        f"{int(usage.get('free_unlocks') or 0)} free, {int(usage.get('paid_unlocks') or 0)} paid this month   {path}"
-    ).rstrip()
+    free = int(usage.get("free_unlocks") or 0)
+    paid = int(usage.get("paid_unlocks") or 0)
+    summary = f"  {index}) {item.get('name')}{mark} · {account_store.mode_label(mode, kind)} · {status_label(item)}"
+    usage_text = f"{free} free, {paid} paid this month"
+    # An 80-column card has 76 characters inside the border. Keep the usage phrase on one line.
+    combined = f"{summary} · {usage_text}"
+    rows = [combined] if len(combined) <= 76 else [summary, f"     {usage_text}"]
+    path = item.get("path") or ""
+    if path:
+        rows.append(f"     {path}")
+    return rows
+
+
+def format_row(index: int, item: dict[str, Any]) -> str:
+    """The summary line. The folder path, when present, is the next line from `format_rows`."""
+    return format_rows(index, item)[0]
 
 
 def json_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

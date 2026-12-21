@@ -432,7 +432,8 @@ def test_project_flag_without_a_command_opens_the_menu_on_a_tty(
     code = run(["--project", "freight-api"])
     text = stdout.getvalue() + stderr.getvalue()
     assert code == 0, text
-    assert "Project freight-api · account sg_…alue · Mode proxy (API)" in text
+    assert "PROJECT MENU · freight-api" in text
+    assert "Mode proxy (API) · account sg_…alue" in text
     assert "Choose an option" in text
 
 
@@ -528,7 +529,8 @@ def test_global_panel_missing_folder_exits_3(tmp_path: Path, monkeypatch: pytest
     text = stdout.getvalue() + stderr.getvalue()
     assert code == 3, text
     assert "Project 'ghost' has no folder recorded on this computer." in text
-    assert "cd <your-project-folder> &&" in text
+    assert "cd your-project-folder" in text
+    assert "&&" not in text
     assert "init --project ghost" in text
 
 

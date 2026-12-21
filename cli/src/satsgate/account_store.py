@@ -49,6 +49,14 @@ def same_folder(left: Path, right: Path) -> bool:
         return False
 
 
+def is_home(root: Path) -> bool:
+    """True when `root` is the home folder. A path that cannot be resolved is not home."""
+    try:
+        return same_folder(root, Path.home())
+    except (OSError, RuntimeError):
+        return False
+
+
 def user_dir_display() -> str:
     text = str(user_dir())
     sep = "\\" if os.name == "nt" else "/"

@@ -66,7 +66,7 @@ def test_try_1_1_human_lud21_payment_unlocks_and_revokes_the_key(core: Core, wor
     assert "Paid. The proxy confirmed 10 sats to merchant@pay.example and unlocked GET /hello in" in out
     assert '"paid_sats": "10"' in out
     assert "Free unlocks left this month: 499." in out
-    assert "Go to Main Menu:" in out.splitlines()[-1]
+    assert "Go to Satsgate Dashboard:" in out.splitlines()[-1]
     assert any("satsgate init" in line for line in out.splitlines())
     keys = core.keys(work)
     assert len(keys) == 1
@@ -154,7 +154,7 @@ def test_try_1_5_skipping_the_preimage_is_exit_0_without_a_guide(core: Core, wor
     code, _body, out, err = run(work, core, stdin=Answers(["\n"]), stdout_tty=True, json_mode=False)
     assert code == 0, out + err
     assert "does not support payment checks (LUD-21)" in out
-    assert "Go to Main Menu:" in out
+    assert "Go to Satsgate Dashboard:" in out
     assert core.keys(work)[0]["revoked_at"] is not None
 
 
@@ -514,8 +514,10 @@ def test_try_1_25_human_check_prints_the_unlock_lines(core: Core, work: Path, mo
     assert 'The demo origin answered: {"message": "Hello from behind the paywall.", "paid_sats": "10"}' in out
     assert "Free unlocks left this month: 499." in out
     assert "This payment was already unlocked" not in out
-    assert "Next: put the same paywall in front of your API or MCP server with satsgate init." in out
-    assert out.splitlines()[-1].startswith("Go to Main Menu:")
+    assert "Next: put the same paywall in front of your API or MCP server:" in out
+    assert "cd your-project-folder" in out
+    assert "&&" not in out
+    assert out.splitlines()[-1].startswith("Go to Satsgate Dashboard:")
     code, _parsed, again, _err = run(
         work, core, stdin=Answers([]), stdout_tty=True, json_mode=False, check=payment_hash, lightning_address=None
     )

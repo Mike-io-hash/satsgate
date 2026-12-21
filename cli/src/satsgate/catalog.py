@@ -932,10 +932,10 @@ def review(
             _take_rows(catalog, trial)
             draw()
             continue
-        if "," not in answer:
+        if "," not in answer and ";" not in answer:
             say(error)
             continue
-        parts = [part.strip() for part in answer.split(",") if part.strip()]
+        parts = [part.strip() for part in re.split(r"[,;]", answer) if part.strip()]
         if not parts:
             say(error)
             continue

@@ -148,6 +148,34 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
             file=path.name,
         )
     if not path.exists():
+        if account_store.is_home(root) and not account_store.is_project(root):
+            from satsgate.context import optional_account_key
+
+            prefix = invocation.cli()
+            if optional_account_key():
+                message = (
+                    "! You are in your home folder, not inside a project folder.\n"
+                    "To pick a project, open the Satsgate Dashboard:\n"
+                    f"  {prefix}\n"
+                    "Or open your project folder and run init to add a new project:\n"
+                    "  cd your-project-folder\n"
+                    f"  {prefix} init"
+                )
+            else:
+                message = (
+                    "! You are in your home folder, not inside a project folder.\n"
+                    "Open your project folder and run init first:\n"
+                    "  cd your-project-folder\n"
+                    f"  {prefix} init"
+                )
+            raise _Stop(
+                "no_config",
+                message,
+                3,
+                "not_set_up",
+                fix=f"Open your project folder and run {prefix} price --json (or pass --project <name>).",
+                file=path.name,
+            )
         raise _Stop(
             "no_config",
             f"No prices found in this folder: there is no {options.config} and no prices file.",
@@ -471,7 +499,11 @@ def run_price(
         stdout.write(json.dumps(body) + "\n")
         return int(body["exit_code"])
     if body["error"]:
-        console.show_error(body["error"]["message"] + (f" Run: {body['error']['fix']}" if body["error"].get("fix") else ""))
+        message = str(body["error"]["message"])
+        fix = body["error"].get("fix")
+        if fix and "\n" not in message:
+            message = f"{message} Run: {fix}"
+        console.show_error(message)
         return int(body["exit_code"])
     if body["status"] == "shown" and _wants_editor(options, stdout, stdin):
         return _review_prices(target, console, stdin, str(body["file"]))

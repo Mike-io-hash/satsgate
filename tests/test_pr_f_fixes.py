@@ -380,7 +380,7 @@ def test_a5_person_reviews_prices_and_gets_ready(world, monkeypatch: pytest.Monk
     assert code == 0, text
     assert GATE_INTRO in text
     assert READY_LINE in text
-    assert "Go to Main Menu:" in text
+    assert "Go to Satsgate Dashboard:" in text
     assert "Not live yet" in text
     assert "\x1b[" not in text
     saved = json.loads((work / "satsgate-gate.json").read_text(encoding="utf-8"))
@@ -404,7 +404,7 @@ def test_a5_person_reviews_prices_and_gets_ready(world, monkeypatch: pytest.Monk
     colored = strip_ansi(out + err)
     assert code == 0, colored
     assert "Ready." in colored
-    assert "Go to Main Menu:" in colored
+    assert "Go to Satsgate Dashboard:" in colored
 
     agent = folder.parent / "m4-agent"
     agent.mkdir()
@@ -1259,8 +1259,8 @@ def test_first_install_person_plain_has_ready_and_no_color(core: Core, work: Pat
 
 def test_release_version_and_changelog() -> None:
     root = Path(__file__).resolve().parents[1]
-    assert 'version = "0.18.1"' in (root / "cli" / "pyproject.toml").read_text(encoding="utf-8")
-    assert '__version__ = "0.18.1"' in (root / "cli" / "src" / "satsgate" / "__init__.py").read_text(encoding="utf-8")
+    assert 'version = "0.18.2"' in (root / "cli" / "pyproject.toml").read_text(encoding="utf-8")
+    assert '__version__ = "0.18.2"' in (root / "cli" / "src" / "satsgate" / "__init__.py").read_text(encoding="utf-8")
     readme = (root / "README.md").read_text(encoding="utf-8")
     assert "0.17.0" in readme or "0.16.1" in readme
     cli = (root / "cli" / "README.md").read_text(encoding="utf-8")
