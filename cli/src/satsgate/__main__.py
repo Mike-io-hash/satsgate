@@ -610,6 +610,10 @@ def main(argv: list[str] | None = None) -> None:
     notice = update_notice.maybe_start(tokens)
     try:
         code = run(argv)
+    except KeyboardInterrupt:
+        lead = "\n" if sys.stderr.isatty() else ""
+        sys.stderr.write(f"{lead}Stopped.\n")
+        raise SystemExit(130)
     except SystemExit as exc:
         status = exc.code
         if status is None:

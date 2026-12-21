@@ -1,4 +1,4 @@
-"""CLI 0.18.0: global account, projects, dashboard, and the listed UX fixes."""
+"""CLI 0.18.1: global account, projects, dashboard, and the listed UX fixes."""
 
 from __future__ import annotations
 

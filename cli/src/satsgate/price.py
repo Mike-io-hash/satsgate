@@ -15,7 +15,7 @@ from typing import Any, TextIO
 
 import yaml
 
-from satsgate import invocation, liveprice
+from satsgate import account_store, invocation, liveprice
 from satsgate.closing import emit_menu
 from satsgate.envelope import finish
 from satsgate.ui import Ui
@@ -327,13 +327,7 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
     header = f"Prices in {file_name} ({target.mode}, {'MCP tools' if target.kind == 'mcp' else 'HTTP routes'}):"
     before = copy.deepcopy(target.table)
     can_toggle = target.table.usdc in {"live", "test"}
-    if console.ui.rich:
-        console._write(
-            console.stdout,
-            console.ui.card("Prices", [header] + _paint_price_table(console, price_table.table_lines(target.table)), tone="cyan"),
-        )
-    else:
-        console.say(header)
+    console.say(header)
 
     def ask(prompt: str) -> str:
         line = console.ask(prompt)
@@ -394,6 +388,13 @@ def run_price(
     human = _tty(stdout) and not options.json_mode
     console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
+    if human and account_store.is_project(root):
+        try:
+            header = account_store.project_header(root, account_store.read_account_key())
+        except files.FileRefusal:
+            header = None
+        if header:
+            console.say(header)
     pinned: list[str] = []
     if options.prices is None and (modes.read_mode(root, options.config) or {}).get("mode") == "gate":
         from satsgate import gate_price

@@ -310,6 +310,7 @@ def run_menu(
     while True:
         if header:
             stdout.write(header + "\n")
+            stdout.write(f"All projects and account: {prefix} account\n")
         if ui.rich:
             raw.write("\n".join(rich_menu(ui)) + "\n")
         else:

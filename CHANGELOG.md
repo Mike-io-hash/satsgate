@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - 2026-12-21
+
+CLI `satsgate` 0.18.1. Polish from a real from-scratch Windows test of the global account. No API or database changes; no new dependencies or environment variables; `satsgate-proxy` stays at 0.21.5.
+
+### Fixed
+- Running `init` in your home folder no longer treats it as an old-format folder and no longer moves your account file. `init` in a home folder that is not a project now stops with the steps to create a project folder.
+- A Lightning Address that already belongs to another account now says what to do next, and that the new account was saved.
+- Ctrl+C in `init` and in every other command ends with one short line instead of a traceback (exit 130).
+- Going back from `protect` to `proxy` (or the other way) from the `init` menu no longer fails with `--prices-out needs --mode protect or --mode sdk`. Your prices are carried over, and the folder remembers the mode it ended in.
+- `satsgate account` shows the balance like `topup` does, with the paid unlocks it buys, and lists your projects.
+- `satsgate price` draws one prices table, in cyan, instead of two.
+- `protect` and `sdk` no longer print a proxy-only public URL note.
+
+### Changed
+- `status` in an old-format folder prints the command for people, not only the agent JSON.
+- Outside a project, the account panel offers `m` for the main menu; inside a project the menu points to `satsgate account`.
+- `topup`, `price`, `account` and `project` show the project header inside a project folder; `topup` shows the account as `sg_…XXXX`.
+- `project` lists projects in the same columns as the account panel and ends with the subcommands.
+- `init`: clearer Check line, the command to start a proxy that is not running, a line saying OpenAPI has no prices, a basic-table notice when no API is found, a warning before the USDC link, and the intro is not printed twice.
+- `try` explains that two accounts at the same wallet provider usually settle internally, and prints the `--check` command on Ctrl+C.
+
 ## [Package release] - 2026-12-18
 
 CLI `satsgate` 0.18.0, `satsgate-proxy` 0.21.5, and core 0.22.2. One Satsgate account for every project on this computer, a project dashboard, and the 2026-12-18 terms. No API or database changes; no new dependencies or environment variables.

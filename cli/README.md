@@ -38,7 +38,7 @@ Terms: https://satsgate.org/terms. Source: https://github.com/Mike-io-hash/satsg
 
 It does not ask for a seed, a private key, or a recovery phrase. It does not hold sats or USDC. The account key is not copied into the project `.env`. The project `.env` holds `SATSGATE_API_KEY` (`sgr_`) and `SATSGATE_ORIGIN_SECRET`.
 
-Run `init` in your project folder. Pick one option and stay with it.
+Run `init` in your project folder. Pick one option and stay with it. Do not run `init` in your home folder: that folder holds the Satsgate account, and `init` stops there unless the home folder is already a project.
 
 Option 1 (`uv`):
 

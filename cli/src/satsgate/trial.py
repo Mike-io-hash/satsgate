@@ -216,6 +216,11 @@ def _emit(console: _Console, run: _Run, state: _TryState, *, interrupt_command: 
         console.say(
             "Stopped. If you already paid, the sats are in your wallet. To try again, run: " + command
         )
+        payment_hash = str((state.challenge or {}).get("payment_hash") or "")
+        check = payment_hash or "<hash>"
+        console.say(
+            f"If you already paid, confirm it with: {invocation.cli()} try --check {check} --preimage <proof of payment>"
+        )
         return
     if console.human:
         if run.exit_code != 0 and run.error:
@@ -364,6 +369,11 @@ def _show_invoice(console: _Console, options: TryOptions, state: _TryState, addr
         return
     console.say(_REAL_MONEY.format(sats=state.amount_sats, address=address))
     console.say(_DIFFERENT_WALLET.format(address=address))
+    console.say(
+        "Note: two accounts at the same wallet provider (for example two Coinos accounts) usually settle "
+        "between themselves without using Lightning, so the payment may not be detected. "
+        "Pay from a wallet of a different provider."
+    )
     console.say(invoice)
     if not options.no_qr:
         blocks = invoice_blocks(invoice)

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
-from satsgate import account_store, files, invocation
+from satsgate import account_store, files, invocation, projects_view
 from satsgate.closing import emit_menu
 from satsgate.context import ContextError, optional_account_key, require_account_key
 from satsgate.coreapi import ApiError, raise_for_status, request
@@ -112,6 +112,13 @@ def run_project(
     console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
     prefix = invocation.cli()
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
+    if human and account_store.is_project(root):
+        try:
+            header = account_store.project_header(root, account_store.read_account_key())
+        except files.FileRefusal:
+            header = None
+        if header:
+            console.say(header)
     api_url = (options.api_url or "").strip() or DEFAULT_API
     problem = validate_api_url(api_url)
     if problem:
@@ -132,17 +139,23 @@ def run_project(
             return _emit(console, _fail(exc.code, exc.message, f"{prefix} project list", 1), human=human, stdout=stdout)
         projects = listed.get("projects") if isinstance(listed.get("projects"), list) else []
         mapping = account_store.read_projects()
+        built = projects_view.build_rows(projects, mapping, current=root)
         lines = ["Projects"]
         rows = []
-        for item in projects:
-            if not isinstance(item, dict):
-                continue
-            name = str(item.get("name") or "")
-            path = mapping.get(name, "")
-            lines.append(f"  {name}  {_payee_line(item)}  {_usage_line(item)}  {path}".rstrip())
-            rows.append({**item, "path": path or None})
+        by_name = {str(item.get("name") or ""): item for item in projects if isinstance(item, dict)}
+        for index, row in enumerate(built, start=1):
+            lines.append(projects_view.format_row(index, row))
+            item = by_name.get(str(row.get("name") or ""), {})
+            lines.append("     " + _payee_line(item if isinstance(item, dict) else {}))
+            raw = by_name.get(str(row.get("name") or ""), {})
+            rows.append({**raw, "path": row.get("path") or None})
         if not projects:
             lines = [f"! No projects yet. To set one up in a project folder: {prefix} init"]
+        elif human:
+            lines.append(
+                f"Next: {prefix} project create <name> | status [name] | payee <name> --lightning … | "
+                f"rotate-key <name> | delete <name>"
+            )
         body = _body(ok=True, exit_code=0, status="ok", projects=rows, _lines=lines)
         if human and console.ui.rich:
             console._write(console.stdout, console.ui.card("Projects", lines[1:] or lines, tone="cyan"))

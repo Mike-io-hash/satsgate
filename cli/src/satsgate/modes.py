@@ -123,11 +123,16 @@ def mode_file_path(root: Path, mode: str | None = None) -> Path:
         if legacy.is_file() and not legacy.is_symlink():
             return legacy
         return current
+    # `record_mode` always writes `.satsgate/mode.json` as well as `mode_<mode>/mode.json`,
+    # so the legacy file is the most recently written record when it is present.
+    legacy = root / ".satsgate" / MODE_FILE
+    if legacy.is_file() and not legacy.is_symlink():
+        return legacy
     for name in MODES:
         current = mode_state_dir(root, name) / MODE_FILE
         if current.is_file() and not current.is_symlink():
             return current
-    return root / ".satsgate" / MODE_FILE
+    return legacy
 
 
 def record_mode(
@@ -177,19 +182,30 @@ def _read_mode_file(path: Path, root: Path, config: str) -> dict[str, Any] | Non
 
 
 def read_mode(root: Path, config: str = "satsgate-proxy.yaml") -> dict[str, Any] | None:
-    """The recorded mode, else what the files in this folder show, else None."""
-    for name in MODES:
-        path = mode_state_dir(root, name) / MODE_FILE
-        if path.is_file() and not path.is_symlink():
-            found = _read_mode_file(path, root, config)
-            if found is not None:
-                return found
+    """The recorded mode, else what the files in this folder show, else None.
+
+    `record_mode` always writes `.satsgate/mode.json` as well as `mode_<mode>/mode.json`,
+    so the legacy file is the most recently written record when it is valid.
+    """
     path = root / ".satsgate" / MODE_FILE
     found = _read_mode_file(path, root, config) if path.is_file() and not path.is_symlink() else None
     if found is not None:
         return found
+    for name in MODES:
+        current = mode_state_dir(root, name) / MODE_FILE
+        if current.is_file() and not current.is_symlink():
+            found = _read_mode_file(current, root, config)
+            if found is not None:
+                return found
     if (root / config).exists():
-        return {"mode": "proxy", "kind": "api", "prices_file": None}
+        kind = "api"
+        try:
+            text = (root / config).read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        if "signal: in_band" in text:
+            kind = "mcp"
+        return {"mode": "proxy", "kind": kind, "prices_file": None}
     return None
 
 

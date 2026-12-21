@@ -1,4 +1,4 @@
-"""CLI 0.18.0 and proxy 0.21.5: menu, sub-flows, email, site, and a busy listen port."""
+"""CLI 0.18.1 and proxy 0.21.5: menu, sub-flows, email, site, and a busy listen port."""
 
 from __future__ import annotations
 
