@@ -1,0 +1,83 @@
+"""Shared project rows for the account panel, `satsgate account`, and `satsgate project`."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from satsgate import account_store, modes
+
+
+def build_rows(
+    items: list[Any],
+    mapping: dict[str, str] | None = None,
+    *,
+    current: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Rows from the core project list, the local folder map, and the mode recorded in each folder."""
+    mapping = mapping if mapping is not None else account_store.read_projects()
+    rows: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
+        folder = mapping.get(name)
+        recorded = None
+        if folder and Path(folder).is_dir():
+            recorded = modes.read_mode(Path(folder))
+        mode = (recorded or {}).get("mode") or "proxy"
+        kind = (recorded or {}).get("kind") or "api"
+        usage = item.get("usage") if isinstance(item.get("usage"), dict) else {}
+        live = int(item.get("live_sites_count") or 0) > 0
+        path = mapping.get(name)
+        this_folder = False
+        if current is not None and path:
+            this_folder = account_store.same_folder(Path(path), current)
+        elif current is not None and account_store.is_project(current):
+            info = account_store.read_project(current) or {}
+            this_folder = str(info.get("name") or "") == name
+        rows.append(
+            {
+                "name": name,
+                "modes": [mode],
+                "live": live,
+                "path": path,
+                "usage": {
+                    "free_unlocks": int(usage.get("free_unlocks") or 0),
+                    "paid_unlocks": int(usage.get("paid_unlocks") or 0),
+                },
+                "kind": kind,
+                "this_folder": this_folder,
+                "item": item,
+            }
+        )
+    return rows
+
+
+def format_row(index: int, item: dict[str, Any]) -> str:
+    """One panel row: `  1) name   mode (API)   live|not live   F free, P paid this month   path`."""
+    mode = (item.get("modes") or ["proxy"])[0]
+    kind = item.get("kind") or "api"
+    live = "live" if item.get("live") else "not live"
+    usage = item.get("usage") or {}
+    path = item.get("path") or ""
+    mark = " (this folder)" if item.get("this_folder") else ""
+    return (
+        f"  {index}) {item.get('name')}{mark}   {account_store.mode_label(str(mode), str(kind))}     {live}       "
+        f"{int(usage.get('free_unlocks') or 0)} free, {int(usage.get('paid_unlocks') or 0)} paid this month   {path}"
+    ).rstrip()
+
+
+def json_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The JSON shape appended to `satsgate account --json`."""
+    return [
+        {
+            "name": row.get("name"),
+            "modes": list(row.get("modes") or ["proxy"]),
+            "live": bool(row.get("live")),
+            "usage": dict(row.get("usage") or {}),
+            "path": row.get("path"),
+            "kind": row.get("kind") or "api",
+        }
+        for row in rows
+    ]

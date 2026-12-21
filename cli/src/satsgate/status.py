@@ -19,7 +19,7 @@ import yaml
 from satsgate_proxy.config import key_fingerprint
 from satsgate_sdk import SatsgateError
 
-from satsgate import account_store, invocation, liveprice
+from satsgate import account_store, invocation, liveprice, projects_view
 from satsgate.closing import emit_menu
 from satsgate.envelope import finish
 from satsgate.ui import Ui
@@ -247,12 +247,21 @@ def run_status(
                 console.say(line)
         if not body.get("error") and body.get("scope") == "account":
             projects = body.get("projects") if isinstance(body.get("projects"), list) else []
-            if projects and _tty(stdin):
+            if _tty(stdin):
+                prompt = (
+                    f"Pick a project (1-{len(projects)}), m for the main menu, or Enter to quit: "
+                    if projects
+                    else "Type m for the main menu, or press Enter to quit: "
+                )
                 try:
-                    answer = console.ask(f"Pick a project (1-{len(projects)}), or press Enter to quit: ").strip()
+                    answer = console.ask(prompt).strip()
                 except KeyboardInterrupt:
                     return 0
-                if answer.isdigit():
+                if answer.lower() in {"m", "menu"}:
+                    from satsgate.helpcmd import run_menu
+
+                    return run_menu(stdin=stdin, stdout=stdout, stderr=stderr)
+                if answer.isdigit() and projects:
                     index = int(answer)
                     if 1 <= index <= len(projects):
                         chosen = projects[index - 1]
@@ -274,6 +283,8 @@ def run_status(
     else:
         body.pop("_notes", None)
         body.pop("_config", None)
+        body.pop("_human_follow", None)
+        body.pop("_panel_rows", None)
         stdout.write(json.dumps(finish(body)) + "\n")
     return int(body["exit_code"])
 
@@ -297,29 +308,20 @@ def _collect_account_scope(
     finally:
         client.close()
     mapping = account_store.read_projects()
-    projects = []
-    for item in info.get("projects") or []:
-        if not isinstance(item, dict):
-            continue
-        name = str(item.get("name") or "")
-        recorded = modes.read_mode(Path(mapping[name])) if name in mapping and Path(mapping[name]).is_dir() else None
-        mode = (recorded or {}).get("mode") or "proxy"
-        kind = (recorded or {}).get("kind") or "api"
-        usage = item.get("usage") if isinstance(item.get("usage"), dict) else {}
-        live = int(item.get("live_sites_count") or 0) > 0
-        projects.append(
-            {
-                "name": name,
-                "modes": [mode],
-                "live": live,
-                "path": mapping.get(name),
-                "usage": {
-                    "free_unlocks": int(usage.get("free_unlocks") or 0),
-                    "paid_unlocks": int(usage.get("paid_unlocks") or 0),
-                },
-                "kind": kind,
-            }
-        )
+    root = Path(options.cwd) if options.cwd is not None else Path.cwd()
+    built = projects_view.build_rows(info.get("projects") or [], mapping, current=root)
+    body["_panel_rows"] = built
+    projects = [
+        {
+            "name": row["name"],
+            "modes": row["modes"],
+            "live": row["live"],
+            "path": row["path"],
+            "usage": row["usage"],
+            "kind": row["kind"],
+        }
+        for row in built
+    ]
     body["account"] = {
         "client_id": info.get("client_id"),
         "key_preview": key_preview(key),
@@ -387,6 +389,10 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
             error={"code": "legacy_folder_format", "message": LEGACY_MESSAGE, "fix": (options_for_agent(root) or [f"{invocation.cli()} init"])[0]},
         )
         body["options"] = options_for_agent(root)
+        if say is not None:
+            from satsgate.legacy import human_status_lines
+
+            body["_human_follow"] = human_status_lines(root)
         return body
     try:
         key = _status_account_key(root)
@@ -833,7 +839,7 @@ def _shown(line: str) -> str:
 def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) -> list[str]:
     sections = _human_sections(body, has_referral=has_referral)
     if sections["error"]:
-        return ui.card("Error", [_shown(str(sections["error"][0]))], tone="red", icon=ui.bad)
+        return ui.card("Error", [_shown(str(line)) for line in sections["error"]], tone="red", icon=ui.bad)
     rows: list[str] = []
 
     def add(block: list[str]) -> None:
@@ -913,26 +919,25 @@ def _account_panel_lines(body: dict[str, Any]) -> list[str]:
         email_line,
         "Projects",
     ]
-    projects = body.get("projects") if isinstance(body.get("projects"), list) else []
+    projects = body.get("_panel_rows") if isinstance(body.get("_panel_rows"), list) else body.get("projects")
+    projects = projects if isinstance(projects, list) else []
     if not projects:
         lines.append(f"! No projects yet. To set one up in a project folder: {invocation.cli()} init")
         return [f"Account {preview}"] + lines
     for index, item in enumerate(projects, start=1):
-        mode = (item.get("modes") or ["proxy"])[0]
-        kind = item.get("kind") or "api"
-        live = "live" if item.get("live") else "not live"
-        usage = item.get("usage") or {}
-        path = item.get("path") or ""
-        lines.append(
-            f"  {index}) {item.get('name')}   {account_store.mode_label(str(mode), str(kind))}     {live}       "
-            f"{int(usage.get('free_unlocks') or 0)} free, {int(usage.get('paid_unlocks') or 0)} paid this month   {path}".rstrip()
-        )
+        lines.append(projects_view.format_row(index, item))
     return [f"Account {preview}"] + lines
 
 
 def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[str]:
     if body["error"]:
-        return [str(body["error"]["message"])]
+        lines = [str(body["error"]["message"])]
+        follow = body.get("_human_follow")
+        if isinstance(follow, list):
+            lines.extend(str(item) for item in follow)
+        elif body["error"].get("fix"):
+            lines.append(str(body["error"]["fix"]))
+        return lines
     if body.get("scope") == "account":
         return _account_panel_lines(body)
     lines: list[str] = []

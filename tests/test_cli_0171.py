@@ -1,4 +1,4 @@
-"""CLI 0.18.0, proxy 0.21.5, core 0.22.2, connect page 0.18.5.
+"""CLI 0.18.1, proxy 0.21.5, core 0.22.2, connect page 0.18.5.
 
 Color screens, invocation prefixes, human dates, the proxy listen command, and a
 re-run of init in a folder that is already set up.
@@ -117,7 +117,7 @@ def test_dependency_floors_are_not_behind_the_tree() -> None:
 
     assert floor("satsgate-sdk") >= version(sdk)
     assert floor("satsgate-proxy") >= version(proxy)
-    assert cli["project"]["version"] == __version__ == "0.18.0"
+    assert cli["project"]["version"] == __version__ == "0.18.1"
     assert proxy == "0.21.5"
     connect = json.loads((ROOT / "web" / "connect" / "package.json").read_text(encoding="utf-8"))
     assert connect["version"] == "0.18.5"
@@ -163,7 +163,7 @@ def test_color_menu_uses_the_help_cards(monkeypatch: pytest.MonkeyPatch) -> None
         visible = strip_ansi(rendered)
         assert "\x1b[" in rendered
         assert "╭" in visible and "╰" in visible
-        assert "Satsgate CLI 0.18.0" in visible
+        assert "Satsgate CLI 0.18.1" in visible
         assert "Manage your paywall" in visible
         assert "Set up or extend" in visible
         assert "More" in visible
@@ -880,7 +880,7 @@ def test_human_screens_use_the_visual_identity(monkeypatch: pytest.MonkeyPatch, 
             stderr=_TTY(),
             root=tmp_path,
             fetch=lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("offline")),
-            versions={"satsgate": "0.18.0", "satsgate-sdk": "0.11.3", "satsgate-proxy": "0.21.5"},
+            versions={"satsgate": "0.18.1", "satsgate-sdk": "0.11.3", "satsgate-proxy": "0.21.5"},
         )
         return stdout.getvalue()
 

@@ -129,6 +129,8 @@ class InitOptions:
     project: str | None = None
     adopt_folder_account: bool = False
     use_global_account: bool = False
+    inherited_prices_out: bool = False
+    inherited_yaml_out: bool = False
 
 
 @dataclass
@@ -203,6 +205,11 @@ class _Run:
     fly_person: list[str] = field(default_factory=list)
     explicit_public: str | None = None
     focused: str | None = None  # a short sub-flow: it prints only its own section
+    from_focused: bool = False  # the focused summary already ran in this invocation
+    prior_mode: str | None = None
+    prior_kind: str | None = None
+    prior_prices: str | None = None
+    carry_mode: str | None = None  # the mode whose saved table is the price source after a switch
 
 
 class _Console:
@@ -357,7 +364,7 @@ class _Console:
         split = self.ui.split_table(text)
         if split is not None:
             table, rest = split
-            rows.extend(self.ui.card("Prices", table))
+            rows.extend(self.ui.card("Prices", table, tone="cyan"))
             if rest:
                 rows.append("")
                 for line in rest:
@@ -871,16 +878,26 @@ def _flush_closing(console: _Console, run: _Run) -> None:
     console._write(console.stdout, rows)
 
 
+def _come_back() -> str:
+    return f"Come back any time: {invocation.cli()}"
+
+
 def _emit(console: _Console, run: _Run) -> None:
     _keep_ref(run)
     if run.focused and console.human:
         if run.exit_code != 0 and run.error:
+            if run.error.get("code") == "interrupted":
+                console.say(str(run.error["message"]))
+                console.say(_come_back())
+                return
             fix = _person_fix(run.fix, run.options) if run.fix else None
             if run.error_spoken:
                 if fix:
                     console.say(fix)
+                console.say(_come_back())
                 return
             console.show_error(run.error["message"], fix)
+            console.say(_come_back())
             return
         if run.exit_code == 0:
             emit_menu(console)
@@ -904,8 +921,13 @@ def _emit(console: _Console, run: _Run) -> None:
         elif run.error:
             if console.closing is not None:
                 console.closing = None
+            if run.error.get("code") == "interrupted":
+                console.say(str(run.error["message"]))
+                console.say(_come_back())
+                return
             fix = _person_fix(run.fix, run.options) if run.fix else None
             console.show_error(run.error["message"], fix)
+            console.say(_come_back())
             return
         if console.closing is not None:
             _flush_closing(console, run)
@@ -1318,6 +1340,33 @@ def _confirm_new_account(console: _Console, options: InitOptions, exists: bool) 
     return bool(options.new_account)
 
 
+def _fail_payee_taken(run: _Run, *, step: str, lead: str) -> None:
+    created_here = run.reused_account is False and account_store.read_account_key() == run.account_key
+    message = lead
+    if created_here:
+        message += (
+            f" Your new account ({key_preview(run.account_key)}) is saved and will be reused. "
+            "Run satsgate init again and type a different Lightning Address."
+        )
+    else:
+        message += " Run satsgate init again and type a different Lightning Address."
+    _fail(
+        run,
+        code="payee_in_other_account",
+        step=step,
+        message=message,
+        exit_code=3,
+        status="payee_in_other_account",
+    )
+    if account_store.read_account_key() == run.account_key and run.error is not None:
+        run.error["account_saved"] = True
+    if not run.human and run.options is not None:
+        run.fix = (
+            _rerun(dataclasses.replace(run.options, lightning_address=None), human=False)
+            + " --lightning-address you@wallet.example"
+        )
+
+
 def _set_payee(run: _Run, client: SatsgateClient, address: str, *, replace: bool) -> bool:
     try:
         body = client.get_client()
@@ -1346,16 +1395,13 @@ def _set_payee(run: _Run, client: SatsgateClient, address: str, *, replace: bool
     except SatsgateError as exc:
         code = _error_code(exc)
         if exc.status_code == 409 and code == "payee_in_other_account":
-            _fail(
+            _fail_payee_taken(
                 run,
-                code="payee_in_other_account",
                 step="set_payee",
-                message=(
+                lead=(
                     "That Lightning Address is already linked to another Satsgate account. "
                     "Use a different Lightning Address, or use the account it belongs to."
                 ),
-                exit_code=3,
-                status="payee_in_other_account",
             )
             run.payee = current or None
             return False
@@ -1519,6 +1565,9 @@ def _ensure_project(run: _Run, options: InitOptions, console: _Console, root: Pa
                 return None
             created = raise_for_status(status, data, fallback="Could not create the project.")
         except ApiError as exc:
+            if exc.code == "payee_in_other_account":
+                _fail_payee_taken(run, step="project", lead=exc.message.rstrip())
+                return None
             _fail(run, code=exc.code, step="project", message=exc.message, exit_code=3 if exc.status in {401, 403, 409, 451} else 1, status="failed")
             return None
         api_key = created.get("api_key")
@@ -1735,6 +1784,10 @@ def _deliver_connect(run: _Run, root: Path, console: _Console, url: str, expires
     """Human TTY prints the link once. Every other mode writes a 0600 file and does not print it."""
     run.connect_expires = int(expires)
     if console.human and _tty(console.stdout):
+        console.say(
+            "Open this link in your browser and follow the steps to connect your USDC wallet on Base. "
+            "Do not share it with anyone."
+        )
         console.say(url)
         answer = console.ask("Open the connect link in a browser? [y/N] ")
         if answer.strip().lower() in {"y", "yes"}:
@@ -3231,10 +3284,11 @@ def _usdc_steps(run: _Run, options: InitOptions) -> list[str]:
             )
         else:
             steps.append("USDC on Base is on. Buyers pay your verified wallet directly.")
-        steps.append(
-            f"Buyers need a public URL. server.public_base is {_public_url(options)}. Run satsgate init with "
-            "--public-url https://your-api.example to change it."
-        )
+        if (options.mode or run.mode) == "proxy":
+            steps.append(
+                f"Buyers need a public URL. server.public_base is {_public_url(options)}. Run satsgate init with "
+                "--public-url https://your-api.example to change it."
+            )
         return steps
     if run.usdc_status == "pending":
         where = f"Open the link in {run.connect_file}" if run.connect_file else "Open the connect link"
@@ -3573,14 +3627,19 @@ def _build_table(
                 run.warnings.append("catalog_truncated" if "truncated" in str(detail["detail"]) else "catalog_names_skipped")
         else:
             run.warnings.append("catalog_not_detected")
-            console.step(
-                f"No {what} list found at {detail.get('url')} ({detail.get('detail')}). "
-                + (
+            url = detail.get("url")
+            reason = detail.get("detail")
+            if kind == "mcp":
+                console.step(
+                    f"No tools list found at {url} ({reason}), so no tools were read and a basic price table was created. "
                     "Every tool costs 10 sats. Add tools below for other prices, or start your MCP server and run init again."
-                    if kind == "mcp"
-                    else "Every path costs 10 sats. Add routes below for other prices, or start your API and run init again."
                 )
-            )
+            else:
+                console.step(
+                    f"No routes list found at {url} ({reason}), so no routes were read and a basic price table was created. "
+                    "Every path costs 10 sats. Add routes below for other prices, or start your API and run init again."
+                )
+    table = _apply_mode_carry(run, options, console, table)
     try:
         price_table.apply_flags(table, _all_prices(options))
     except price_table.CatalogError as exc:
@@ -3613,6 +3672,123 @@ def _has_listed_rows(table: price_table.Catalog | None) -> bool:
     if table is None:
         return False
     return any(row.target != table.default_target and row.source != "free_default" for row in table.rows)
+
+
+def _prices_intro(table: price_table.Catalog) -> str:
+    detected = any(row.source == "detected" for row in table.rows)
+    if table.kind == "mcp":
+        if detected:
+            return (
+                "Prices: every tool costs 10 sats unless the table says otherwise. "
+                "MCP does not publish prices, so detected tools start at 10 sats; change them below. "
+                "initialize and tools/list stay free."
+            )
+        return "Prices: every tool costs 10 sats unless the table says otherwise. initialize and tools/list stay free."
+    if detected:
+        return (
+            "Prices: every request costs 10 sats unless the table says otherwise. "
+            "OpenAPI does not include prices, so detected routes start at 10 sats; change them below. "
+            "Free paths never charge."
+        )
+    return "Prices: every request costs 10 sats unless the table says otherwise. Free paths never charge."
+
+
+def _source_table_for_mode(
+    root: Path, options: InitOptions, mode: str, api_url: str, prior_prices: str | None = None
+) -> tuple[price_table.Catalog | None, str]:
+    if mode == "proxy":
+        existing = _existing_yaml(root, options, api_url)
+        name = _yaml_path(root, options).name
+        if existing.state == "own" and existing.table is not None and _has_listed_rows(existing.table):
+            return existing.table, name
+        return None, name
+    recorded = modes.read_mode(root) or {}
+    name = options.prices_out or prior_prices or recorded.get("prices_file") or modes.PRICES_FILE
+    _loaded, raw, _problem = modes.load_prices(root, str(name) if name else None)
+    if isinstance(raw, dict):
+        table = price_table.from_prices(raw)
+        if _has_listed_rows(table):
+            return table, Path(str(name)).name
+    return None, Path(str(name or modes.PRICES_FILE)).name
+
+
+def _seed_listed_rows(table: price_table.Catalog, source: price_table.Catalog) -> None:
+    for row in source.rows:
+        if row.target == source.default_target or row.source == "free_default":
+            continue
+        if table.find(row.target) is None:
+            table.rows.insert(price_table._insert_at(table), price_table.Row(row.target, row.price, "kept"))
+
+
+def _carry_counts(table: price_table.Catalog, source: price_table.Catalog) -> tuple[int, int]:
+    kept = 0
+    new = 0
+    for row in table.rows:
+        if row.target == table.default_target or row.source == "free_default":
+            continue
+        before = source.find(row.target)
+        if before is not None and before.source != "free_default" and row.source == "kept":
+            kept += 1
+        elif row.source == "detected":
+            new += 1
+    return kept, new
+
+
+def _carry_line(kind: str, kept: int, new: int, file_name: str) -> str | None:
+    if kept <= 0:
+        return None
+    price_word = "price" if kept == 1 else "prices"
+    line = f"Prices: kept {kept} {price_word} from {file_name}."
+    if new <= 0:
+        return line
+    if kind == "mcp":
+        noun = "tool" if new == 1 else "tools"
+        verb = "starts" if new == 1 else "start"
+    else:
+        noun = "route" if new == 1 else "routes"
+        verb = "starts" if new == 1 else "start"
+    return line + f" {new} new {noun} {verb} at 10 sats; change them below."
+
+
+def _apply_mode_carry(
+    run: _Run, options: InitOptions, console: _Console, table: price_table.Catalog
+) -> price_table.Catalog:
+    if not run.carry_mode:
+        return table
+    root = Path(options.cwd) if options.cwd is not None else Path.cwd()
+    source, file_name = _source_table_for_mode(root, options, run.carry_mode, run.api_url, run.prior_prices)
+    if source is None or source.kind != table.kind:
+        return table
+    found = bool(run.found_routes) or (table.detection or {}).get("source") not in {None, "none"}
+    if not found:
+        _seed_listed_rows(table, source)
+    _carry_prices(table, source)
+    kept, new = _carry_counts(table, source)
+    line = _carry_line(table.kind, kept, new, file_name)
+    if line:
+        console.step(line)
+    return table
+
+
+def _note_mode_switch(run: _Run, options: InitOptions) -> None:
+    current = options.mode or run.mode
+    prior = run.prior_mode
+    if not prior or not current or prior == current:
+        return
+    if prior not in {"proxy", "protect", "sdk"} or current not in {"proxy", "protect", "sdk"}:
+        return
+    kind = options.kind or run.kind or "api"
+    if run.prior_kind and kind != run.prior_kind:
+        return
+    run.carry_mode = prior
+
+
+def _record_proxy_if_needed(run: _Run, root: Path, options: InitOptions) -> None:
+    if (options.mode or run.mode) != "proxy":
+        return
+    recorded = modes.read_mode(root)
+    if recorded and recorded.get("mode") in {"protect", "sdk"}:
+        modes.record_mode(root, "proxy", options.kind or run.kind or "api", None)
 
 
 _PRICES_OUT_NEEDS_MODE = "--prices-out needs --mode protect or --mode sdk"
@@ -3707,6 +3883,7 @@ def _take_recorded_mode(options: InitOptions, run: _Run, root: Path, console: _C
                 return  # the gate file is not a --prices-out file
             if options.prices_out is None and isinstance(saved_prices, str) and saved_prices:
                 options.prices_out = saved_prices
+                options.inherited_prices_out = True
             return
     yaml_path = _yaml_path(root, options)
     if yaml_path.exists() and not yaml_path.is_symlink():
@@ -4124,6 +4301,7 @@ def _finish_in_app(
         console.step(
             f"Prices: keeping the table in {name}. To change a price, run satsgate price {noun}. To read {again} again, run satsgate init --redetect."
         )
+        table = _apply_mode_carry(run, options, console, table)
         try:
             price_table.apply_flags(table, _all_prices(options))
         except price_table.CatalogError as exc:
@@ -4166,11 +4344,7 @@ def _finish_in_app(
         return
     table.usdc = mode
     if console.human:
-        console.step(
-            "Prices: every request costs 10 sats unless the table says otherwise. Free paths never charge."
-            if table.kind == "api"
-            else "Prices: every tool costs 10 sats unless the table says otherwise. initialize and tools/list stay free."
-        )
+        console.step(_prices_intro(table))
         price_table.review(
             table,
             console.ask,
@@ -4715,7 +4889,10 @@ def _saved_check(run: _Run, options: InitOptions, console: _Console, root: Path,
         console.step(f"! The saved proxy config could not be checked ({exc}).")
         return
     target = _probe_target(options, settings, existing.table)
-    console.step("Check: one unpaid request through the proxy, to see the 402 a buyer gets. Nothing is paid.")
+    console.step(
+        "Check: one unpaid request through a temporary in-memory copy of your proxy config, "
+        "to see the 402 a buyer gets. Your real proxy is not touched. Nothing is paid."
+    )
     if not _probe(
         run,
         settings,
@@ -4919,6 +5096,10 @@ def _focused_usdc(
             _fail(run, code=_error_code(exc), step="connect", message=str(exc), exit_code=1, status="failed")
             return True
         url = str(link.get("connect_url") or "")
+        console.say(
+            "Open this link in your browser and follow the steps to connect your USDC wallet on Base. "
+            "Do not share it with anyone."
+        )
         console.say(url)
         answer = console.ask("Open it in your browser? [Y/n] ")
         if answer.strip().lower() not in {"n", "no"}:
@@ -4998,6 +5179,9 @@ def _focused_summary(
             except (httpx.HTTPError, ValueError, OSError, TypeError):
                 running = False
         console.say(f"Proxy {host}:{port}: {'running' if running else 'not running'}")
+        if not running:
+            yaml_name = options.yaml_out or "satsgate-proxy.yaml"
+            console.say(f"Start it: {invocation.proxy()} --config {yaml_name}")
     elif mode == "gate":
         _summarize_hosted_gate(options, console, sdk_transport, run, root, key)
         return True
@@ -5022,10 +5206,7 @@ def _focused_summary(
             console.say("  3) USDC on Base")
             console.say("  4) Mode")
             console.say("  Enter) Nothing, keep as is")
-            try:
-                choice = console.ask("Choice [Enter]: ").strip()
-            except KeyboardInterrupt:
-                return True
+            choice = console.ask("Choice [Enter]: ").strip()
             if choice == "1":
                 options.lightning_address = None
                 options.replace_lightning_address = True
@@ -5033,14 +5214,26 @@ def _focused_summary(
             if choice == "2":
                 options.redetect = True
                 run.focused = None
+                run.from_focused = True
                 return False
             if choice == "3":
                 options.usdc = "live"
                 return _focused_usdc(options, console, transport, run, root, existing)
             if choice == "4":
+                previous = options.mode or run.mode or "proxy"
                 console.say(modes.MODE_QUESTION)
                 options.mode = _ask_mode(console)
+                if options.mode == "proxy" and options.inherited_prices_out:
+                    options.prices_out = None
+                    options.inherited_prices_out = False
+                if options.mode in {"protect", "sdk"} and options.inherited_yaml_out:
+                    options.yaml_out = None
+                    options.inherited_yaml_out = False
+                run.mode = options.mode
                 run.focused = None
+                run.from_focused = True
+                if previous != options.mode:
+                    run.carry_mode = previous if previous in {"proxy", "protect", "sdk"} else None
                 return False
     return True
 
@@ -5115,6 +5308,36 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.mode = options.mode
     if options.kind is not None:
         run.kind_locked = True
+    if _in_home(root) and not account_store.is_project(root):
+        prefix = invocation.cli()
+        human_message = (
+            "! You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project.\n"
+            "Open your project folder and run init there. If you do not have one yet:\n"
+            "  mkdir my-api\n"
+            "  cd my-api\n"
+            "  satsgate init"
+        )
+        json_message = (
+            "You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project. "
+            "Open your project folder and run init there."
+        )
+        _fail(
+            run,
+            code="home_folder_not_a_project",
+            step="validate",
+            message=human_message if console.human else json_message,
+            exit_code=2,
+            status="usage",
+        )
+        if not console.human:
+            run.fix = f"Open your project folder, then run: {prefix} init --json"
+        return
+    prior = modes.read_mode(root)
+    if prior:
+        run.prior_mode = str(prior.get("mode") or "") or None
+        run.prior_kind = str(prior.get("kind") or "api")
+        saved_prices = prior.get("prices_file")
+        run.prior_prices = str(saved_prices) if isinstance(saved_prices, str) and saved_prices else None
     if not _reject_mode_flags(run, options, console):
         return
     _take_recorded_mode(options, run, root, console)
@@ -5294,15 +5517,20 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         supplied_public=supplied_public,
     ):
         return
-    if console.human and _in_home(root):
+    if run.from_focused:
+        app_mode = options.mode in {"protect", "sdk", "gate"}
+        existing = _Existing() if app_mode else _existing_yaml(root, options, raw_url)
+        yaml_name = _yaml_path(root, options).name
+    if console.human and _in_home(root) and account_store.is_project(root):
         console.step(
-            "! You are in your home folder. Satsgate writes its files here (.satsgate/, .env). "
-            "To keep them together, you can stop and run this inside your project folder instead."
+            "! Your home folder is set up as a project, so your account file and project files share one folder. "
+            "To keep them apart, set up new projects in their own folders."
         )
-    console.step(
-        "Satsgate puts a paywall in front of your API or MCP server. Buyers pay your Lightning Address directly. "
-        "No KYC and non-custodial."
-    )
+    if not run.from_focused:
+        console.step(
+            "Satsgate puts a paywall in front of your API or MCP server. Buyers pay your Lightning Address directly. "
+            "No KYC and non-custodial."
+        )
     if run.fly_implied and console.human:
         console.step(fly_deploy.MODE_LINE)
     if options.target == "cloudflare" and console.human:
@@ -5314,6 +5542,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     elif options.mode is None:
         options.mode = "proxy"
     run.mode = options.mode
+    _note_mode_switch(run, options)
     if not _reject_mode_flags(run, options, console):
         return
     if options.mode in {"protect", "sdk", "gate"} and not app_mode:
@@ -5678,11 +5907,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             table.usdc = mode
             run.kept_usdc = existing.state == "own" and request is None and mode != "off"
             if console.human:
-                console.step(
-                    "Prices: every request costs 10 sats unless the table says otherwise. Free paths never charge."
-                    if kind == "api"
-                    else "Prices: every tool costs 10 sats unless the table says otherwise. initialize and tools/list stay free."
-                )
+                console.step(_prices_intro(table))
                 edit = True
                 if run.table_kept:
                     console.say("\n".join(price_table.table_lines(table, set())))
@@ -5741,7 +5966,10 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         # Without accepted terms a new account cannot charge: the setup is saved, the 402 check is skipped.
         charge_ok = run.terms is None or bool(run.terms["can_charge"])
         if charge_ok:
-            console.step("Check: one unpaid request through the proxy, to see the 402 a buyer gets. Nothing is paid.")
+            console.step(
+                "Check: one unpaid request through a temporary in-memory copy of your proxy config, "
+                "to see the 402 a buyer gets. Your real proxy is not touched. Nothing is paid."
+            )
 
         def probe_and_check() -> bool:
             if not _probe(
@@ -5813,6 +6041,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         if not charge_ok:
             run.status = "terms_required"
         _fill_actions(run, options, human=console.human)
+        _record_proxy_if_needed(run, root, options)
         _finish_success(run, console)
     finally:
         client.close()
@@ -5912,6 +6141,14 @@ def run_init(
     previous = _quiet_http()
     try:
         _execute(options, console, transport, run)
+    except KeyboardInterrupt:
+        message = "Stopped. Files already written stay as they are. To continue: satsgate init"
+        if human:
+            console.say(message)
+            console.say(_come_back())
+            _restore_http(previous)
+            return 130
+        _fail(run, code="interrupted", step="init", message=message, exit_code=130, status="interrupted")
     except files.FileRefusal as exc:
         _fail(run, code=exc.code, step="write", message=str(exc), exit_code=3, status=exc.code)
     except Exception as exc:

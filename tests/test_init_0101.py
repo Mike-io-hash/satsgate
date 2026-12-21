@@ -146,9 +146,10 @@ def test_person_is_asked_and_no_is_the_default(tmp_path: Path, core: Core, first
     assert f"Account: SATSGATE_API_KEY in .env belongs to Satsgate account {first[1]}, but .satsgate/account.env is not in this folder" in out
     assert "Open a NEW account and replace SATSGATE_API_KEY in .env with a key for it? [y/N] " in err
     lines = out.rstrip().splitlines()
-    assert lines[-2].startswith("No account was opened and nothing was changed.") and lines[-2].endswith(STOP_TAIL)
-    assert RESTORE in lines[-2]
-    assert lines[-1] == f"satsgate init --mode protect --api-url {API} --usdc=off --replace-api-key"
+    assert lines[-3].startswith("No account was opened and nothing was changed.") and lines[-3].endswith(STOP_TAIL)
+    assert RESTORE in lines[-3]
+    assert lines[-2] == f"satsgate init --mode protect --api-url {API} --usdc=off --replace-api-key"
+    assert lines[-1] == "Come back any time: uvx satsgate"
     assert _account_posts(core) == posts
     assert _tree(work) == before
 
@@ -307,7 +308,9 @@ def test_person_fix_and_json_fix(tmp_path: Path, core: Core, overrides: dict, pe
     human = _folder(tmp_path, "person-fix")
     code, _body, out, err = invoke(human, core.transport, json_mode=False, kind="api", stdin=Scripted(["\n"], tty=True), framework=None, **overrides)
     assert code == 2, out + err
-    assert out.rstrip().splitlines()[-1] == person
+    lines = out.rstrip().splitlines()
+    assert lines[-2] == person
+    assert lines[-1] == "Come back any time: uvx satsgate"
 
 
 def test_person_keeps_the_public_url_they_typed(tmp_path: Path, core: Core, first: tuple[Path, int]) -> None:
@@ -316,7 +319,9 @@ def test_person_keeps_the_public_url_they_typed(tmp_path: Path, core: Core, firs
         work, core, mode="gate", public_url="https://shop.example.com", json_mode=False, accept_terms=False, stdin=Scripted(["n\n"], tty=True)
     )
     assert code == 3, out + err
-    assert out.rstrip().splitlines()[-1] == f"satsgate init --mode gate --public-url https://shop.example.com --api-url {API} --usdc=off --replace-api-key"
+    lines = out.rstrip().splitlines()
+    assert lines[-2] == f"satsgate init --mode gate --public-url https://shop.example.com --api-url {API} --usdc=off --replace-api-key"
+    assert lines[-1] == "Come back any time: uvx satsgate"
 
 
 def test_replace_api_key_help_covers_the_missing_account_file() -> None:

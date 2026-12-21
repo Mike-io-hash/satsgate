@@ -18,7 +18,7 @@ from typing import Any, Callable, NoReturn, TextIO
 import httpx
 from satsgate_proxy.config import key_fingerprint
 
-from satsgate import invocation
+from satsgate import account_store, invocation
 from satsgate.closing import emit_menu
 from satsgate.ui import Ui
 from satsgate import files, modes
@@ -432,7 +432,7 @@ def _announce(console: _Console, result: _Outcome) -> None:
     if not console.human or result.spoken:
         return
     lines = [
-        f"Account {result.client_id} (fingerprint {result.fingerprint})",
+        f"Account {result.key_preview or result.client_id} (fingerprint {result.fingerprint})",
         f"Prepaid balance: {modes.balance_text(result.balance_msat, result.balance_sats)}. Free unlocks left this month: {result.free_unlocks}.",
     ]
     if console.ui.rich:
@@ -1677,6 +1677,14 @@ def run_topup(
     stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdin) and _tty(stdout) and not options.json_mode
     console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
+    root = Path(options.cwd) if getattr(options, "cwd", None) is not None else Path.cwd()
+    if human and account_store.is_project(root):
+        try:
+            header = account_store.project_header(root, account_store.read_account_key())
+        except files.FileRefusal:
+            header = None
+        if header:
+            console.say(header)
     sdk_transport, _proxy = _split_transport(transport)
     result = _Outcome()
     waiter = sleep if sleep is not None else time.sleep

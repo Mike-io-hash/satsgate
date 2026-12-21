@@ -52,6 +52,12 @@ def json_body() -> dict[str, Any]:
     return finish(body)
 
 
+def _protected_account_name(name: str) -> bool:
+    if name in {"account.env", "projects.json"}:
+        return True
+    return name.startswith("account.") and name.endswith(".env")
+
+
 def archive_legacy(root: Path) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
     source = root / ".satsgate"
@@ -60,11 +66,28 @@ def archive_legacy(root: Path) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     if not source.is_dir():
         return dest
+    user_folder = False
+    try:
+        user_folder = source.resolve() == account_store.user_dir().resolve()
+    except OSError:
+        user_folder = False
+    override = account_store.account_file_override()
+    override_name = override.name if override is not None else None
     for child in list(source.iterdir()):
         if child.name.startswith("legacy-"):
             continue
         if child.name in {"project.json", "project.env"} or child.name.startswith("mode_"):
             continue
+        if user_folder and _protected_account_name(child.name):
+            continue
+        if override_name and child.name == override_name:
+            continue
+        if override is not None:
+            try:
+                if child.resolve() == override.resolve():
+                    continue
+            except OSError:
+                pass
         target = dest / child.name
         if target.exists():
             continue
@@ -72,7 +95,8 @@ def archive_legacy(root: Path) -> Path:
     return dest
 
 
-def prompt_choice(console: _Console, root: Path) -> str | None:
+def choice_lines(root: Path) -> list[tuple[str, str]]:
+    """Numbered choices for a person, with the same texts and availability as the prompt."""
     folder_key = account_store.folder_legacy_key(root) or ""
     folder_preview = key_preview(folder_key) if folder_key else "sg_…"
     global_key = None
@@ -82,20 +106,41 @@ def prompt_choice(console: _Console, root: Path) -> str | None:
         global_key = None
     can_adopt = not global_key and not account_store.account_file_is_read_only()
     can_use_global = bool(global_key)
-    console.say(f"! {LEGACY_MESSAGE}")
-    mapping: dict[str, str] = {}
+    rows: list[tuple[str, str]] = []
     number = 1
     if can_adopt:
-        console.say(f"  {number}) Make this folder's account ({folder_preview}) your Satsgate account")
-        mapping[str(number)] = "adopt"
+        rows.append((str(number), f"Make this folder's account ({folder_preview}) your Satsgate account"))
         number += 1
     if can_use_global:
         preview = key_preview(global_key or "")
-        console.say(f"  {number}) Start this project under your Satsgate account ({preview})")
-        mapping[str(number)] = "global"
+        rows.append((str(number), f"Start this project under your Satsgate account ({preview})"))
         number += 1
-    console.say(f"  {number}) Stop")
-    mapping[str(number)] = "stop"
+    rows.append((str(number), "Stop"))
+    return rows
+
+
+def human_status_lines(root: Path) -> list[str]:
+    prefix = invocation.cli()
+    lines = [
+        f"To update this folder, run: {prefix} init",
+        "You will be asked to choose:",
+    ]
+    for number, text in choice_lines(root):
+        lines.append(f"  {number}) {text}")
+    return lines
+
+
+def prompt_choice(console: _Console, root: Path) -> str | None:
+    console.say(f"! {LEGACY_MESSAGE}")
+    mapping: dict[str, str] = {}
+    for number, text in choice_lines(root):
+        console.say(f"  {number}) {text}")
+        if text == "Stop":
+            mapping[number] = "stop"
+        elif text.startswith("Make this folder's account"):
+            mapping[number] = "adopt"
+        else:
+            mapping[number] = "global"
     try:
         answer = console.ask("Choice: ").strip()
     except KeyboardInterrupt:

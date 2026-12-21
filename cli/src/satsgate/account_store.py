@@ -41,6 +41,14 @@ def user_dir() -> Path:
     return Path.home() / ".satsgate"
 
 
+def same_folder(left: Path, right: Path) -> bool:
+    """True when both paths resolve to the same folder. A path that cannot be resolved is not a match."""
+    try:
+        return left.resolve() == right.resolve()
+    except OSError:
+        return False
+
+
 def user_dir_display() -> str:
     text = str(user_dir())
     sep = "\\" if os.name == "nt" else "/"
@@ -268,6 +276,12 @@ def folder_legacy_key(root: Path) -> str | None:
 
 def is_legacy_folder(root: Path) -> bool:
     if is_project(root):
+        return False
+    # The home folder holds the global account in `.satsgate/`. That is not an old-format project.
+    try:
+        if root.resolve() == Path.home().resolve():
+            return False
+    except OSError:
         return False
     return folder_legacy_key(root) is not None
 

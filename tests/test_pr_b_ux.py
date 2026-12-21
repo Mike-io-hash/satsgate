@@ -36,9 +36,12 @@ _ROUTES = [
     "/v1/delta",
     "/v1/telemetry/containers/{container_id}",
 ]
-_HOME_WARNING = (
-    "! You are in your home folder. Satsgate writes its files here (.satsgate/, .env). "
-    "To keep them together, you can stop and run this inside your project folder instead."
+_HOME_STOP = (
+    "! You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project."
+)
+_HOME_PROJECT = (
+    "! Your home folder is set up as a project, so your account file and project files share one folder. "
+    "To keep them apart, set up new projects in their own folders."
 )
 
 
@@ -653,8 +656,11 @@ def test_home_folder_warning_is_soft_and_absent_from_json(tmp_path: Path, monkey
             stdout=out,
             stderr=err,
         )
-        assert code == 0, out.text() + err.text()
-        assert _HOME_WARNING in out.text()
+        assert code == 2, out.text() + err.text()
+        text = out.text() + err.text()
+        assert _HOME_STOP in text
+        assert "mkdir my-api" in text
+        assert "cd my-api" in text
         project = tmp_path / "project"
         project.mkdir()
         out = Buf(tty=True)
@@ -675,7 +681,7 @@ def test_home_folder_warning_is_soft_and_absent_from_json(tmp_path: Path, monkey
             stderr=Buf(),
         )
         assert code == 0, out.text()
-        assert _HOME_WARNING not in out.text()
+        assert _HOME_STOP not in out.text()
         hidden = tmp_path / "json"
         hidden.mkdir()
         monkeypatch.setattr(Path, "home", lambda: hidden)
@@ -687,9 +693,10 @@ def test_home_folder_warning_is_soft_and_absent_from_json(tmp_path: Path, monkey
             stdout=out,
             stderr=Buf(),
         )
-        assert code == 0, out.text()
-        assert _HOME_WARNING not in out.text()
-        assert "home folder" not in out.text()
+        body = json.loads(out.text())
+        assert code == 2, out.text()
+        assert body["error"]["code"] == "home_folder_not_a_project"
+        assert _HOME_STOP not in out.text()
     finally:
         core.close()
 

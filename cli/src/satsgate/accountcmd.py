@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
-from satsgate import account_store, invocation
+from satsgate import account_store, files, invocation, modes, projects_view
 from satsgate.closing import emit_menu
 from satsgate.context import ContextError, require_account_key
 from satsgate.coreapi import ApiError, raise_for_status, request
@@ -130,16 +130,33 @@ def run_account(
         return _emit(console, _fail(exc.code, exc.message, f"{prefix} account", 1), human=human, stdout=stdout)
     preview = key_preview(key)
     fingerprint = key_fingerprint(key)
-    balance = info.get("balance_sats")
     remaining = info.get("quota_remaining")
     email = info.get("alert_email") or "not set"
     email_status = info.get("alert_email_status") or ""
+    msat = info.get("balance_msat")
+    if isinstance(msat, int) and not isinstance(msat, bool):
+        unlocks = msat // 2000
+    else:
+        sats = info.get("balance_sats")
+        try:
+            unlocks = int(sats) // 2 if sats is not None else 0
+        except (TypeError, ValueError):
+            unlocks = 0
+    root = Path(options.cwd) if options.cwd is not None else Path.cwd()
+    mapping = account_store.read_projects()
+    built = projects_view.build_rows(info.get("projects") or [], mapping, current=root)
     lines = [
         f"Account {preview} (fingerprint {fingerprint})",
-        f"Prepaid balance: {balance} sats",
+        f"Prepaid balance: {modes.balance_text(info.get('balance_msat'), info.get('balance_sats'))} (about {unlocks} paid unlocks)",
         f"Free unlocks left this month: {remaining}",
         f"Alerts email: {email}" + (f" ({email_status})" if email_status else ""),
+        "Projects",
     ]
+    if not built:
+        lines.append(f"! No projects yet. To set one up in a project folder: {prefix} init")
+    else:
+        for index, row in enumerate(built, start=1):
+            lines.append(projects_view.format_row(index, row))
     body = _body(
         ok=True,
         exit_code=0,
@@ -147,8 +164,20 @@ def run_account(
         account={"key_preview": preview, "fingerprint": fingerprint, "client_id": info.get("client_id")},
         _lines=lines,
     )
-    if human and console.ui.rich:
-        console._write(console.stdout, console.ui.card(f"Account {preview}", lines[1:], tone="cyan"))
-        emit_menu(console)
-        return 0
+    body["balance_sats"] = info.get("balance_sats")
+    body["free_unlocks_left"] = remaining if isinstance(remaining, int) and not isinstance(remaining, bool) else None
+    body["projects"] = projects_view.json_rows(built)
+    if human:
+        header = None
+        if account_store.is_project(root):
+            try:
+                header = account_store.project_header(root, key)
+            except files.FileRefusal:
+                header = None
+        if header:
+            console.say(header)
+        if console.ui.rich:
+            console._write(console.stdout, console.ui.card(f"Account {preview}", lines[1:], tone="cyan"))
+            emit_menu(console)
+            return 0
     return _emit(console, body, human=human, stdout=stdout)

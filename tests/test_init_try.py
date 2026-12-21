@@ -380,6 +380,8 @@ def test_try_1_19_ctrl_c_while_waiting_is_exit_130_and_revokes(core: Core, work:
     code, _body, out, _err = run(work, core, stdin=Answers([]), stdout_tty=True, json_mode=False, sleep=interrupt)
     assert code == 130
     assert "If you already paid, the sats are in your wallet." in out
+    assert "If you already paid, confirm it with:" in out
+    assert "try --check" in out and "--preimage" in out
     assert core.keys(work)[0]["revoked_at"] is not None
 
 
