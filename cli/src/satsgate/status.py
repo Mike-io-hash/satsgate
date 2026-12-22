@@ -233,6 +233,20 @@ def run_status(
         _restore_http(previous)
     has_referral = bool(body.pop("_referral_block", False))
     if human:
+        if not body.get("error") and body.get("scope") == "account" and _tty(stdin):
+            from dataclasses import replace
+
+            from satsgate.navigation import run_session
+
+            return run_session(
+                "dashboard",
+                stdin=stdin,
+                stdout=stdout,
+                stderr=stderr,
+                options=replace(options, account_scope=True),
+                transport=transport,
+                first_body=body,
+            )
         root = Path(options.cwd) if options.cwd is not None else Path.cwd()
         header = None
         if body.get("scope") != "account":
@@ -248,9 +262,6 @@ def run_status(
             for line in _human_lines(body, has_referral=has_referral):
                 console.say(line)
         if not body.get("error") and body.get("scope") == "account":
-            projects = body.get("projects") if isinstance(body.get("projects"), list) else []
-            if _tty(stdin):
-                return _dashboard_prompt(console, projects, stdin=stdin, stdout=stdout, stderr=stderr)
             return int(body["exit_code"])
         if not body.get("error"):
             emit_menu(console)
@@ -827,6 +838,7 @@ _DASHBOARD_ACTIONS = (
     "  u) update    Update Satsgate global packages",
     "  a) account   View account details or rotate account key",
     "  s) site      List or delete hosted gate sites",
+    "  c) usdc      Connect a wallet to accept USDC on Base",
 )
 
 
@@ -969,37 +981,63 @@ def _render_dashboard(ui: Ui, body: dict[str, Any]) -> list[str]:
     return rows
 
 
-def _dashboard_prompt(
-    console: Any,
-    projects: list[Any],
+def dashboard_screen(
+    options: StatusOptions,
     *,
     stdin: TextIO,
     stdout: TextIO,
     stderr: TextIO,
-) -> int:
+    transport: Any = None,
+    body: dict[str, Any] | None = None,
+) -> Any:
+    """Render the Dashboard and return an outcome for the session loop."""
+    from dataclasses import replace
+
+    from satsgate.closing import suppress_menu
+    from satsgate.navigation import Exit, Goto, Ran
+
+    human = True
+    console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
+    if body is None:
+        previous = _quiet_http()
+        try:
+            body = _collect(replace(options, account_scope=True), transport, say=console.say)
+        finally:
+            _restore_http(previous)
+        body.pop("_referral_block", None)
+    if body.get("error"):
+        if console.ui.rich:
+            console._write(console.stdout, _render_status(console.ui, body))
+        else:
+            for line in _human_lines(body):
+                console.say(line)
+        return Exit(int(body.get("exit_code") or 1))
+    if console.ui.rich:
+        console._write(console.stdout, _render_status(console.ui, body))
+    else:
+        for line in _human_lines(body):
+            console.say(line)
+    projects = body.get("projects") if isinstance(body.get("projects"), list) else []
     while True:
         prompt = (
-            f"Pick a project (1-{len(projects)}), or t/e/r/u/a/s (Enter to exit): "
+            f"Pick a project (1-{len(projects)}), or t/e/r/u/a/s/c (Enter to exit): "
             if projects
-            else "Choose t/e/r/u/a/s, or press Enter to exit: "
+            else "Choose t/e/r/u/a/s/c, or press Enter to exit: "
         )
         try:
             answer = console.ask(prompt).strip()
         except KeyboardInterrupt:
-            return 0
+            return Exit(0)
         picked = answer.lower()
         if picked in {"", "q", "quit"}:
-            return 0
+            return Exit(0)
         if projects and picked.isdigit():
             index = int(picked)
             if 1 <= index <= len(projects):
                 chosen = projects[index - 1]
                 path = chosen.get("path") if isinstance(chosen, dict) else None
                 if path and Path(str(path)).is_dir():
-                    os.chdir(path)
-                    from satsgate.helpcmd import run_menu
-
-                    return run_menu(stdin=stdin, stdout=stdout, stderr=stderr)
+                    return Goto("project", Path(str(path)))
                 name = chosen.get("name") if isinstance(chosen, dict) else ""
                 prefix = invocation.cli()
                 console.show_error(
@@ -1008,11 +1046,16 @@ def _dashboard_prompt(
                     "  cd your-project-folder\n"
                     f"  {prefix} init --project {name}"
                 )
-                return 3
-        dispatched = _dashboard_dispatch(picked, stdin=stdin, stdout=stdout, stderr=stderr)
+                return Exit(3)
+        try:
+            with suppress_menu():
+                dispatched = _dashboard_dispatch(picked, stdin=stdin, stdout=stdout, stderr=stderr)
+        except KeyboardInterrupt:
+            stdout.write("\n")
+            return Exit(0)
         if dispatched is not None:
-            return dispatched
-        note = "! That is not an option. Pick a project number or one of t, e, r, u, a, s."
+            return Ran(dispatched, "dashboard")
+        note = "! That is not an option. Pick a project number or one of t, e, r, u, a, s, c."
         if console.ui.rich:
             console._write(console.stdout, console.ui.line(note))
         else:
@@ -1047,6 +1090,10 @@ def _dashboard_dispatch(picked: str, *, stdin: TextIO, stdout: TextIO, stderr: T
         from satsgate.sitecmd import SiteOptions, run_site
 
         return run_site(SiteOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if picked in {"c", "usdc"}:
+        from satsgate.usdccmd import UsdcOptions, run_usdc
+
+        return run_usdc(UsdcOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
     return None
 
 

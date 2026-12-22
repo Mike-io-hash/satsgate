@@ -117,7 +117,7 @@ def test_dependency_floors_are_not_behind_the_tree() -> None:
 
     assert floor("satsgate-sdk") >= version(sdk)
     assert floor("satsgate-proxy") >= version(proxy)
-    assert cli["project"]["version"] == __version__ == "0.18.2"
+    assert cli["project"]["version"] == __version__ == "0.18.3"
     assert proxy == "0.21.5"
     connect = json.loads((ROOT / "web" / "connect" / "package.json").read_text(encoding="utf-8"))
     assert connect["version"] == "0.18.5"
@@ -545,8 +545,9 @@ def test_email_site_referral_json_keys(tmp_path: Path) -> None:
     )
     lines = [line for line in shown.getvalue().splitlines() if line.strip()]
     assert lines[0] == "No hosted gate sites on this account."
-    assert lines[1].startswith("To set one up: ")
-    assert lines[1].endswith("init --mode gate")
+    assert lines[1] == "To set one up, open a project folder and run:"
+    assert lines[2].strip() == "cd your-project-folder"
+    assert lines[3].strip().endswith("init --mode gate")
 
     core = {
         "ok": True,

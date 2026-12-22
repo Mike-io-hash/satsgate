@@ -155,7 +155,7 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
             if optional_account_key():
                 message = (
                     "! You are in your home folder, not inside a project folder.\n"
-                    "To pick a project, open the Satsgate Dashboard:\n"
+                    "To pick a project, open the SATSGATE DASHBOARD:\n"
                     f"  {prefix}\n"
                     "Or open your project folder and run init to add a new project:\n"
                     "  cd your-project-folder\n"

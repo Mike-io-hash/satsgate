@@ -29,7 +29,7 @@ _VALUE_FLAGS = rf"(?:--(?:{_VALUE_FLAG_NAMES})(?:=| ){_VAL})"
 _COMMAND = re.compile(
     r"(?<![\w./@-])(?:"
     r"(?:(?:uvx |python3? -m )?satsgate(?:-proxy|_proxy)?|uvx satsgate-proxy|python3? -m satsgate_proxy)"
-    r" (?:init|try|topup|status|price|referral|help|update|email|site|menu|project|account|--version|<command>|--config(?:=| )" + _VAL + r")"
+    r" (?:init|try|topup|status|price|referral|help|update|email|site|menu|project|account|usdc|--version|<command>|--config(?:=| )" + _VAL + r")"
     r"(?: (?:--[\w-]+=[^\s,;)]*[^\s.,;)]|" + _VALUE_FLAGS + r"|--[\w-]+))*"
     r"|(?<=Go to Satsgate Dashboard: )(?:uvx satsgate|python3? -m satsgate|satsgate)(?![\w./-])"
     r"|cd (?:your-project-folder|<your-project-folder>|my-api)(?![\w-])"
@@ -47,7 +47,8 @@ _COMMAND = re.compile(
 _LABEL = re.compile(r"^([A-Z][A-Za-z ]{1,24}:)(?= )")
 _MARKER = re.compile(r"^(\s*)((?:\d+\)|[-*\u2022]) )")
 _HINT = re.compile(r"(\[(?:y/N|Y/n|y/n|\d+|Enter|Press Enter[^\]]*)\])")
-_NUMBER = re.compile(r"^(\d+\))(?= )")
+_NUMBER = re.compile(r"^((?:\d+|[pd])\))(?= )")
+_BARE_CLI = re.compile(r"^(\s+)((?:uvx satsgate|python3? -m satsgate|satsgate))$")
 # A line that starts with one of these is a result: it gets a check mark (or an amber !) in front.
 GOOD_PREFIXES = ("Checked:", "Account:", "Found ", "Check OK:", "Terms accepted", "Ready.", "Wallet connected.")
 WARN_PREFIXES = ("Action needed:", "Not sold:", "Still sold,", "Not live yet")
@@ -230,12 +231,22 @@ class Ui:
             accent = "orange" if tone == "orange" else "cyan"
         if not self.color:
             return [text]
-        width = min(max(len(strip_ansi(text)) + 4, 24), self.width)
-        inner = width - 4
 
         def paint(piece: str) -> str:
             return self.paint(tone, piece)
 
+        if len(strip_ansi(text)) > self.width - 4:
+            width = self.width
+            inner = width - 4
+            rows = [paint(self.tl + self.h * (width - 2) + self.tr)]
+            for piece in self.wrap(text, inner, "   "):
+                body = self.inline(piece, accent=accent)
+                pad = max(inner - len(strip_ansi(body)), 0)
+                rows.append(paint(self.v) + " " + body + (" " * pad) + " " + paint(self.v))
+            rows.append(paint(self.bl + self.h * (width - 2) + self.br))
+            return rows
+        width = min(max(len(strip_ansi(text)) + 4, 24), self.width)
+        inner = width - 4
         body = self.inline(text, accent=accent)
         pad = max(inner - len(strip_ansi(body)), 0)
         return [
@@ -257,10 +268,21 @@ class Ui:
         inner = self.width - 4
         head = f" {icon + ' ' if icon else ''}{title} " if title else ""
         rows = [paint(self.tl + self.h) + paint(head) + paint(self.h * max(self.width - 3 - len(head), 1) + self.tr)]
+        previous = ""
         for raw in lines:
+            dashboard_command = previous.rstrip().endswith("SATSGATE DASHBOARD:") and _BARE_CLI.match(raw)
+            previous = raw
             for piece in (self.wrap(raw, inner, self._hang(raw, "")) if raw else [""]):
                 pad = max(inner - len(strip_ansi(piece)), 0)
-                rows.append(paint(self.v) + " " + self.inline(piece, accent=accent) + " " * pad + " " + paint(self.v))
+                if dashboard_command:
+                    match = _BARE_CLI.match(piece) or _BARE_CLI.match(raw)
+                    if match is not None:
+                        body = match.group(1) + self.paint("orange", match.group(2))
+                    else:
+                        body = self.inline(piece, accent=accent)
+                else:
+                    body = self.inline(piece, accent=accent)
+                rows.append(paint(self.v) + " " + body + " " * pad + " " + paint(self.v))
         rows.append(paint(self.bl + self.h * (self.width - 2) + self.br))
         return rows
 

@@ -45,10 +45,21 @@ def _body(**kwargs: Any) -> dict[str, Any]:
     return finish(base)
 
 
-def _emit(console: _Console, body: dict[str, Any], *, human: bool, stdout: TextIO, lines: list[str] | None = None) -> int:
+def _emit(
+    console: _Console,
+    body: dict[str, Any],
+    *,
+    human: bool,
+    stdout: TextIO,
+    lines: list[str] | None = None,
+    card_title: str | None = None,
+) -> int:
     if human and body["exit_code"] == 0:
-        for line in lines or []:
-            console.say(line)
+        if card_title and console.ui.color:
+            console._write(console.stdout, console.ui.card(card_title, lines or [], tone="cyan"))
+        else:
+            for line in lines or []:
+                console.say(line)
         emit_menu(console)
         return 0
     if human:
@@ -245,15 +256,21 @@ def run_site(
             }
         )
     lines = [_line(site) for site in sites]
+    card_title = None
     if not lines:
+        prefix = invocation.cli()
         lines = [
             "No hosted gate sites on this account.",
-            f"To set one up: {invocation.cli()} init --mode gate",
+            "To set one up, open a project folder and run:",
+            "  cd your-project-folder",
+            f"  {prefix} init --mode gate",
         ]
+        card_title = "Hosted gate sites"
     return _emit(
         console,
         _body(ok=True, exit_code=0, status="shown", count=len(public), sites=public),
         human=human,
         stdout=stdout,
         lines=lines,
+        card_title=card_title,
     )

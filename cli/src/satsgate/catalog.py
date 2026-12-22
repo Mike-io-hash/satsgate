@@ -756,13 +756,71 @@ def _numbered_table_lines(catalog: Catalog, expanded: set[str]) -> list[str]:
     return lines
 
 
+def _route_depth(target: str) -> int:
+    """How many non-empty segments a route has. `/v1/alerts` has 2; `/ping` has 1."""
+    return len([part for part in target.split("/") if part])
+
+
 def _listed_example(catalog: Catalog, expanded: set[str]) -> tuple[str, int] | None:
-    """The first listed row shown in this view, and its number in that view."""
+    """A listed row shown in this view, and its number in that view.
+
+    API catalogs prefer the first eligible route with two or more segments, so the
+    example shows that the full route goes before the price. MCP catalogs keep the
+    first eligible tool.
+    """
+    first: tuple[str, int] | None = None
     for number, row in enumerate(_shown_rows(catalog, expanded), start=1):
         if row.target == catalog.default_target or row.source == "free_default":
             continue
-        return row.target, number
-    return None
+        if first is None:
+            first = (row.target, number)
+        if catalog.kind == "api" and _route_depth(row.target) >= 2:
+            return row.target, number
+        if catalog.kind != "api":
+            return row.target, number
+    return first
+
+
+def _suffix_matches(catalog: Catalog, new_target: str) -> list[Row]:
+    """Listed API routes that the new route ends like, in table order."""
+    if catalog.kind != "api":
+        return []
+    if not new_target.startswith("/") or new_target in {"/", catalog.default_target} or "*" in new_target:
+        return []
+    matches: list[Row] = []
+    for row in catalog.rows:
+        if row.target == catalog.default_target or row.source == "free_default":
+            continue
+        if row.target != new_target and row.target.endswith(new_target):
+            matches.append(row)
+    return matches
+
+
+def _match_label(row: Row, shown: list[Row]) -> str:
+    for number, item in enumerate(shown, start=1):
+        if item is row or item.target == row.target:
+            return f"#{number} {row.target}"
+    return row.target
+
+
+def _added_route_notice(catalog: Catalog, new_row: Row, expanded: set[str]) -> str | None:
+    """One line after a new route that ends like a listed one. None when there is no match."""
+    matches = _suffix_matches(catalog, new_row.target)
+    if not matches:
+        return None
+    shown = _shown_rows(catalog, expanded)
+    labels = [_match_label(row, shown) for row in matches]
+    if len(labels) == 1:
+        meant = labels[0]
+    elif len(labels) == 2:
+        meant = f"{labels[0]} or {labels[1]}"
+    else:
+        meant = f"{labels[0]}, {labels[1]}, or {len(labels) - 2} more"
+    price = _price_text(effective(catalog, new_row))
+    return (
+        f"Added new route {new_row.target} ({price}). Did you mean {meant}? "
+        f'Use "{new_row.target}=remove" to drop it.'
+    )
 
 
 def editor_help(catalog: Catalog, expanded: set[str] | None = None) -> str:
@@ -825,7 +883,9 @@ def _named_tool(catalog: Catalog, target: str) -> bool:
     return catalog.kind == "mcp" and any(row.target == target for row in catalog.rows)
 
 
-def _apply_one(catalog: Catalog, item: str, expanded: set[str], *, in_batch: bool) -> str | None:
+def _apply_one(
+    catalog: Catalog, item: str, expanded: set[str], *, in_batch: bool, added: list[Row] | None = None
+) -> str | None:
     """Apply one price change to `catalog`. An error string means nothing in this call was applied."""
     grouped = _collapsed(catalog, expanded)
     if in_batch and (item.lower() in _BATCH_WORDS or (grouped and item.isdigit())):
@@ -847,6 +907,7 @@ def _apply_one(catalog: Catalog, item: str, expanded: set[str], *, in_batch: boo
         target = catalog.default_target
     if value is None:
         return _missing_price(target)
+    before = {id(row) for row in catalog.rows}
     try:
         if value.lower() in {"remove", "delete"}:
             apply_change(catalog, target, None, source="remove", drop=True)
@@ -854,6 +915,10 @@ def _apply_one(catalog: Catalog, item: str, expanded: set[str], *, in_batch: boo
             apply_change(catalog, target, parse_price(value), source="edited")
     except CatalogError as exc:
         return str(exc)
+    if added is not None:
+        for row in catalog.rows:
+            if id(row) not in before:
+                added.append(row)
     return None
 
 
@@ -927,10 +992,18 @@ def review(
                 say(f'There is no group {lowered}. Type a number from the list, or "all".')
             continue
         trial = copy.deepcopy(catalog)
-        error = _apply_one(trial, answer, expanded, in_batch=False)
+        added: list[Row] = []
+        error = _apply_one(trial, answer, expanded, in_batch=False, added=added)
         if error is None:
             _take_rows(catalog, trial)
             draw()
+            for row in added:
+                live = catalog.find(row.target)
+                if live is None:
+                    continue
+                notice = _added_route_notice(catalog, live, expanded)
+                if notice:
+                    say(notice)
             continue
         if "," not in answer and ";" not in answer:
             say(error)
@@ -940,14 +1013,22 @@ def review(
             say(error)
             continue
         trial = copy.deepcopy(catalog)
+        added = []
         for part in parts:
-            part_error = _apply_one(trial, part, expanded, in_batch=True)
+            part_error = _apply_one(trial, part, expanded, in_batch=True, added=added)
             if part_error is not None:
                 say(f'Nothing was changed. In "{part}", {part_error}')
                 break
         else:
             _take_rows(catalog, trial)
             draw()
+            for row in added:
+                live = catalog.find(row.target)
+                if live is None:
+                    continue
+                notice = _added_route_notice(catalog, live, expanded)
+                if notice:
+                    say(notice)
 
 
 # ---------------------------------------------------------------- JSON and YAML
