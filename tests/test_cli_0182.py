@@ -255,6 +255,7 @@ def test_dashboard_shortcuts_and_invalid_m(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr("satsgate.accountcmd.run_account", record("account"))
     monkeypatch.setattr("satsgate.sitecmd.run_site", record("site"))
     monkeypatch.setattr("satsgate.update.run", record("update"))
+    monkeypatch.setattr("satsgate.usdccmd.run_usdc", record("usdc"))
 
     def press(answer: str) -> int:
         calls.clear()
@@ -270,6 +271,8 @@ def test_dashboard_shortcuts_and_invalid_m(monkeypatch: pytest.MonkeyPatch) -> N
     assert press("r\n") == 0 and calls[0][0] == "referral"
     assert press("a\n") == 0 and calls[0][0] == "account"
     assert press("s\n") == 0 and calls[0][0] == "site"
+    assert press("c\n") == 0 and calls[0][0] == "usdc"
+    assert press("usdc\n") == 0 and calls[0][0] == "usdc"
     assert press("u\n") == 0 and calls[0][0] == "update"
     assert calls[0][1][0].no_files is True
     stdout = _TTY()
@@ -278,12 +281,13 @@ def test_dashboard_shortcuts_and_invalid_m(monkeypatch: pytest.MonkeyPatch) -> N
     text = stdout.getvalue() + stderr.getvalue()
     assert code == 0, text
     assert "That is not an option" in text
-    assert stderr.getvalue().count("Choose t/e/r/u/a/s") == 2
+    assert stderr.getvalue().count("Choose t/e/r/u/a/s/c") == 2
 
 
 def test_dashboard_opens_project_menu_and_missing_folder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     folder = tmp_path / "freight-api"
     folder.mkdir()
+    save_account("sg_test_account_key_value", folder)
     _project(folder)
     body = _panel(
         projects=[{"name": "freight-api", "path": str(folder), "modes": ["proxy"], "kind": "api", "live": False, "usage": {}}]
@@ -291,15 +295,18 @@ def test_dashboard_opens_project_menu_and_missing_folder(monkeypatch: pytest.Mon
     monkeypatch.setattr("satsgate.status._collect", lambda *args, **kwargs: dict(body))
     seen: list[str] = []
 
-    def menu(**kwargs):
+    def fake_status(options, **kwargs):
         seen.append(str(Path.cwd()))
         return 0
 
-    monkeypatch.setattr("satsgate.helpcmd.run_menu", menu)
+    monkeypatch.setattr("satsgate.status.run_status", fake_status)
     previous = Path.cwd()
+    stdout = _TTY()
     try:
-        assert run_status(StatusOptions(json_mode=False), stdout=_TTY(), stderr=_TTY(), stdin=_TTY("1\n")) == 0
+        # Dashboard, pick project 1, Project Menu option 1 (status), then Enter to leave.
+        assert run_status(StatusOptions(json_mode=False), stdout=stdout, stderr=_TTY(), stdin=_TTY("1\n1\n\n")) == 0
         assert seen == [str(folder)]
+        assert "PROJECT MENU · freight-api" in stdout.getvalue()
     finally:
         import os
 
@@ -342,7 +349,7 @@ def test_status_json_account_scope_keeps_key_order(monkeypatch: pytest.MonkeyPat
 # --- 3.4 project menu ------------------------------------------------------
 
 
-def test_project_menu_is_nine_cyan_options(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_project_menu_is_eight_cyan_options(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     folder = tmp_path / "freight-api"
     folder.mkdir()
     _project(folder, "freight-api")
@@ -365,7 +372,6 @@ def test_project_menu_is_nine_cyan_options(monkeypatch: pytest.MonkeyPatch, tmp_
             "status",
             "price",
             "init",
-            "init --usdc",
             "init --target fly",
             "site",
             "update",
@@ -376,9 +382,9 @@ def test_project_menu_is_nine_cyan_options(monkeypatch: pytest.MonkeyPatch, tmp_
         assert "files init wrote in this project" in text
         for banned in ("topup", "email", "referral", "project", "account", "<command> --help"):
             assert f") python -m satsgate {banned}" not in text
-        assert "d) Satsgate Dashboard" in text
+        assert "d) Go to Satsgate Dashboard" in text
         assert "--help" in text
-        assert "Choose an option (1-9, command name, d for Dashboard, Enter to exit): " in stderr.getvalue()
+        assert "Choose an option (1-8, command name, d for Dashboard, Enter to exit): " in stderr.getvalue()
         _color(monkeypatch)
         colored = _TTY()
         assert run_menu(stdin=_TTY("\n"), stdout=colored, stderr=_TTY()) == 0
@@ -386,7 +392,7 @@ def test_project_menu_is_nine_cyan_options(monkeypatch: pytest.MonkeyPatch, tmp_
         assert "1;36" in rendered
         assert "1;38;5;208" in rendered  # the Dashboard shortcut
         visible = strip_ansi("\n".join(rich_project_menu(Ui(color=True, width=80), project_name="freight-api", mode_label="proxy (API)", preview="sg_…test")))
-        assert visible.count(") python -m satsgate") == 9
+        assert visible.count(") python -m satsgate") == 8
     finally:
         invocation.set_style(None)
 
@@ -397,19 +403,22 @@ def test_d_from_project_opens_the_global_dashboard(monkeypatch: pytest.MonkeyPat
     _project(folder, "freight-api")
     save_account("sg_test_account_key_value")
     monkeypatch.chdir(folder)
+    body = _panel()
     seen: list[bool] = []
 
-    def fake_status(options, **kwargs):
+    def fake_collect(options, *args, **kwargs):
         seen.append(bool(options.account_scope))
-        stdout = kwargs["stdout"]
-        stdout.write("(this folder)\n")
-        return 0
+        return dict(body)
 
-    monkeypatch.setattr("satsgate.status.run_status", fake_status)
-    assert run_menu(stdin=_TTY("d\n"), stdout=_TTY(), stderr=_TTY()) == 0
+    monkeypatch.setattr("satsgate.status._collect", fake_collect)
+    stdout = _TTY()
+    assert run_menu(stdin=_TTY("d\n\n"), stdout=stdout, stderr=_TTY()) == 0
     assert seen == [True]
-    assert run_menu(stdin=_TTY("dashboard\n"), stdout=_TTY(), stderr=_TTY()) == 0
+    assert "SATSGATE DASHBOARD" in stdout.getvalue()
+    stdout = _TTY()
+    assert run_menu(stdin=_TTY("dashboard\n\n"), stdout=stdout, stderr=_TTY()) == 0
     assert seen[-1] is True
+    assert "SATSGATE DASHBOARD" in stdout.getvalue()
 
 
 def test_help_json_and_direct_commands_stay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -524,8 +533,8 @@ def test_price_in_home_points_at_the_dashboard_or_a_project_folder() -> None:
         code = run_price(PriceOptions(cwd=home, json_mode=False), stdout=stdout, stderr=_TTY(), stdin=_TTY())
         text = stdout.getvalue()
         assert code == 3, text
-        assert "Satsgate Dashboard" in text
-        assert text.index("Satsgate Dashboard") < text.index("cd your-project-folder")
+        assert "SATSGATE DASHBOARD" in text
+        assert text.index("SATSGATE DASHBOARD") < text.index("cd your-project-folder")
         raw = io.StringIO()
         code = run_price(PriceOptions(cwd=home, json_mode=True), stdout=raw, stderr=io.StringIO(), stdin=io.StringIO())
         body = json.loads(raw.getvalue())
@@ -552,7 +561,7 @@ def test_init_in_home_with_account_names_the_dashboard_first() -> None:
         )
         text = out.getvalue()
         assert code == 2, text
-        assert "Satsgate Dashboard" in text
+        assert "SATSGATE DASHBOARD" in text
         assert "cd your-project-folder" in text
         assert "&&" not in text
 

@@ -85,7 +85,7 @@ def test_init_in_home_without_project_stops(tmp_path: Path) -> None:
         text = out.getvalue() + err.getvalue()
         assert code == 2, text
         assert "You are in your home folder." in text
-        assert "Satsgate Dashboard" in text
+        assert "SATSGATE DASHBOARD" in text
         lines = [line.strip() for line in text.splitlines()]
         assert "cd your-project-folder" in lines
         assert any(line.endswith(" init") for line in lines)
@@ -581,7 +581,7 @@ def test_panel_prompt_offers_menu(monkeypatch: pytest.MonkeyPatch) -> None:
     code = run_status(StatusOptions(json_mode=False), stdout=stdout, stderr=stderr, stdin=stdin)
     text = stdout.getvalue() + stderr.getvalue()
     assert code == 0, text
-    assert "Choose t/e/r/u/a/s, or press Enter to exit:" in text
+    assert "Choose t/e/r/u/a/s/c, or press Enter to exit:" in text
 
     body["projects"] = [
         {"name": "freight-api", "path": "/tmp/freight-api", "modes": ["proxy"], "kind": "api", "live": False, "usage": {}}
@@ -592,7 +592,7 @@ def test_panel_prompt_offers_menu(monkeypatch: pytest.MonkeyPatch) -> None:
     stdin = Buf("\n", tty=True)
     code = run_status(StatusOptions(json_mode=False), stdout=stdout, stderr=stderr, stdin=stdin)
     text = stdout.getvalue() + stderr.getvalue()
-    assert "Pick a project (1-1), or t/e/r/u/a/s (Enter to exit):" in text
+    assert "Pick a project (1-1), or t/e/r/u/a/s/c (Enter to exit):" in text
 
 
 def test_menu_inside_project_points_to_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -606,7 +606,7 @@ def test_menu_inside_project_points_to_account(tmp_path: Path, monkeypatch: pyte
     assert run_menu(stdin=stdin, stdout=stdout, stderr=stderr) == 0
     text = stdout.getvalue()
     assert "PROJECT MENU ·" in text
-    assert "d) Satsgate Dashboard" in text
+    assert "d) Go to Satsgate Dashboard" in text
 
 
 def test_init_texts_for_check_routes_and_intro(tmp_path: Path) -> None:
@@ -711,7 +711,7 @@ def test_dependency_floors_match_the_tree() -> None:
 
     assert floor("satsgate-proxy") >= version(proxy)
     assert floor("satsgate-sdk") >= version(sdk)
-    assert cli["project"]["version"] == "0.18.2"
+    assert cli["project"]["version"] == "0.18.3"
 
 
 def test_visual_identity_prices_card_is_cyan() -> None:

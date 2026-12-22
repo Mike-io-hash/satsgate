@@ -35,6 +35,7 @@ In the rest of this file, `satsgate ...` stands for `uvx satsgate ...` (Option 1
 - Exit codes: 0 done, 1 the API or the network failed, 2 usage, 3 a human has to decide, 4 rate-limited.
 - To list every command with the prefix you started with, run `uvx satsgate help --json` (Option 1) or `python -m satsgate help --json` (Option 2). It prints one JSON object and needs no account or network. Every CLI JSON object also includes `menu_command`, that same command for the way you started the CLI. `satsgate` with no subcommand on a terminal opens the Satsgate Dashboard when an account exists outside a project folder, the Project Menu inside a project folder, or a short welcome when there is no account yet. `satsgate menu` does the same. `satsgate help` is still the full command list.
 - `satsgate email you@example.com` registers an optional alert email. `satsgate email --remove` deletes it. `satsgate site` lists hosted gate sites; `satsgate site delete SLUG --yes` removes one.
+- `satsgate usdc --json` connects a wallet for USDC on Base on the whole account. `status` is `pending` while the owner still has to open the saved link, or `connected` when a wallet is already verified. `satsgate usdc --check --json` only reads that state and never creates a link. Do not re-run without `--check` while a link is pending; a new link invalidates the previous one.
 - Start the proxy on another port with `satsgate-proxy --listen 127.0.0.1:8081` (or `python -m satsgate_proxy --listen 127.0.0.1:8081`). If the port is taken, the proxy exits 3.
 
 ## Update

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Package release] - 2026-12-22
+
+CLI `satsgate` 0.18.3. Polish from a second real Windows test: a clearer price example, USDC on Base connected from the Satsgate Dashboard, and one-letter navigation between the Project Menu and the Dashboard. No API or database changes; no new dependencies or environment variables; `satsgate-proxy` stays at 0.21.5.
+
+### Added
+- `satsgate usdc` (and `c) usdc` in the Satsgate Dashboard's Account actions) connects a wallet to accept USDC on Base for the whole account, with no project folder needed. It shows the wallet that is already connected and never replaces it unless you ask (`--replace`). Agents get `--json` and a `--check` that never creates a new link. It is listed in `help --json`.
+- After any command you run from the Project Menu, a cyan `p)` card returns to the Project Menu and an orange `d)` card opens the Satsgate Dashboard; after any Account action in the Dashboard, a `d)` card returns to the Dashboard. Enter exits. Commands you run directly from the shell, with `--json`, or without a terminal never wait for input.
+- When you add a route in the price editor that ends like a listed one (for example `/search` when `/v1/tariffs/search` is listed), it is still added, and the editor now says which listed route you may have meant and how to drop the new one.
+
+### Changed
+- The price editor's example now prefers a route with more than one segment from your table (for example `/v1/alerts=15`) over a one-segment route such as `/ping`, so it is clear that the full route goes before the price.
+- The Project Menu has 8 options: `init --usdc` moved to the Dashboard as `usdc` (a wallet belongs to the account, not to one project). `satsgate init --usdc` keeps working unchanged. Turn USDC on or off for one project with `price` (press `u`) or `init`.
+- `satsgate site` with no hosted gate sites now says to open a project folder first (`cd your-project-folder`, then `init --mode gate`), each command on its own line.
+- The home-folder error now says `open the SATSGATE DASHBOARD:` and shows its command in the Dashboard orange, so it stands out from the two project commands below it. `price` in the home folder uses the same wording.
+
+### Fixed
+- One-line cards (the Dashboard shortcut cards) no longer break their border on terminals narrower than their text; they wrap instead.
+
 ## [Landing page] - 2026-12-21
 
 Public landing page (`satsgate.org`) update. No package, API, or database changes.

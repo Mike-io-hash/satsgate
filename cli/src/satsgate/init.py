@@ -800,6 +800,10 @@ def _out(console: _Console, role: str, text: str) -> None:
 
 
 def _emit_manage(console: _Console) -> None:
+    from satsgate.closing import menu_suppressed
+
+    if menu_suppressed():
+        return
     text = menu_text()
     if console.closing is not None:
         console.closing.append(("menu", text))
@@ -2859,7 +2863,15 @@ def _usdc_request(run: _Run, options: InitOptions) -> tuple[bool, str | None]:
     return True, usdc
 
 
-def _wait_for_wallet(console: _Console, client: SatsgateClient, expires: int, run: _Run | None = None) -> bool:
+def _wait_for_wallet(
+    console: _Console,
+    client: SatsgateClient,
+    expires: int,
+    run: _Run | None = None,
+    *,
+    retry_command: str = "satsgate init --usdc",
+    connected_message: str = "Wallet connected. USDC is on.",
+) -> bool:
     """Poll the wallet check while the person connects. Enter continues without USDC."""
     seconds = max(0.0, min(float(_CONNECT_WAIT_SECONDS), float(expires) - time.time()))
     limit = time.monotonic() + seconds
@@ -2868,7 +2880,10 @@ def _wait_for_wallet(console: _Console, client: SatsgateClient, expires: int, ru
     while time.monotonic() < limit:
         if holder["done"].wait(timeout=_CONNECT_POLL_SECONDS):
             console.take(holder)
-            console.say("Going on without USDC for now. After you connect the wallet with the saved link, run satsgate init --usdc.")
+            console.say(
+                "Going on without USDC for now. After you connect the wallet with the saved link, run "
+                f"{retry_command}."
+            )
             return False
         try:
             body = client.get_client()
@@ -2882,9 +2897,12 @@ def _wait_for_wallet(console: _Console, client: SatsgateClient, expires: int, ru
             # block can say paid service is paused; USDC is not connected.
             return False
         if body.get("payee_evm_verified"):
-            console.say("Wallet connected. USDC is on.")
+            console.say(connected_message)
             return True
-    console.say("The wallet was not connected in time. Going on without USDC. To add it later, run satsgate init --usdc.")
+    console.say(
+        "The wallet was not connected in time. Going on without USDC. To add it later, run "
+        f"{retry_command}."
+    )
     return False
 
 
@@ -5306,7 +5324,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         if account_store.read_account_key():
             human_message = (
                 "! You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project.\n"
-                "To manage your existing projects, open the Satsgate Dashboard:\n"
+                "To manage your existing projects, open the SATSGATE DASHBOARD:\n"
                 f"  {prefix}\n"
                 "To add a new project, open its folder and run init there:\n"
                 "  cd your-project-folder\n"

@@ -21,6 +21,7 @@ from satsgate.status import StatusOptions, run_status
 from satsgate.topup import TopupOptions, run_topup
 from satsgate.trial import TryOptions, run_try
 from satsgate.update import run as run_update
+from satsgate.usdccmd import UsdcOptions, run_usdc
 from satsgate import update_notice
 from satsgate_proxy import __version__ as proxy_version
 from satsgate_sdk import __version__ as sdk_version
@@ -340,7 +341,12 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     account.add_argument("--yes", action="store_true", help="Rotate without asking.")
     account.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
     account.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
-    for item in (init, trial, price, status, referral, topup, update, help_cmd, email, site, menu, project, account):
+    usdc = sub.add_parser("usdc", help="Connect a wallet to accept USDC on Base for your whole account.")
+    usdc.add_argument("--check", action="store_true", help="Only show whether a wallet is connected. Never creates a link.")
+    usdc.add_argument("--replace", action="store_true", help="Connect a different wallet even if one is already connected.")
+    usdc.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    usdc.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    for item in (init, trial, price, status, referral, topup, update, help_cmd, email, site, menu, project, account, usdc):
         if item is init:
             continue
         item.add_argument("--project", default=None, help="Run this command in the named project's folder.")
@@ -579,6 +585,10 @@ def run(argv: list[str] | None = None) -> int:
     if args.command == "account":
         return run_account(
             AccountOptions(action=args.action, yes=bool(args.yes), json_mode=bool(args.json), api_url=args.api_url)
+        )
+    if args.command == "usdc":
+        return run_usdc(
+            UsdcOptions(check=bool(args.check), replace=bool(args.replace), api_url=args.api_url, json_mode=bool(args.json))
         )
     if args.command is None:
         if not bool(getattr(args, "json", False)) and _streams_are_tty():

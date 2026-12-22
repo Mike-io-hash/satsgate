@@ -237,6 +237,8 @@ USDC from `init`: when the EVM wallet is already verified, a new table has USDC 
 
 Agents: `--usdc` (live), `--usdc=test` (Base Sepolia), `--usdc=off`. Without a verified wallet, `--usdc` writes the link to `.satsgate/connect-link.txt` (0600, never printed), leaves USDC off, sets `usdc.status` to `pending` (the top-level `status` stays `ready`), and adds the exact command to run after connecting. A person gets the same file too, with its expiry, and the rerun command without `--json`. `--want-usdc` still works as `--usdc=test` and warns `want_usdc_renamed`. Paying a test offer is a step for a buyer agent (`satsgate-mcp-pay`), with the key on the buyer's machine. Test mode is free.
 
+`satsgate usdc` connects a wallet to the **account** (once). `--check` reads the state and never creates a link. `--replace` connects a different wallet. `--json` saves the link to `~/.satsgate/connect-link.txt` (0600), never prints it, and returns `connect_link_file` and `connect_expires_at`. Per project, turn USDC on or off with `price` (press `u`) or `init --usdc[=test|=off]`.
+
 A re-run does not turn USDC off by itself. On a table `init` wrote, `--usdc=off` turns it off. On a 0.4 config, delete the YAML and run `init` again with `--usdc=off`. It is regenerated and the keys are reused. Manual edits to the YAML are lost. To keep them, remove the route's `x402` and `x402_mode` lines and restart the proxy instead.
 
 Lightning has no test network. A paid Lightning request moves real sats to the merchant's own address.
