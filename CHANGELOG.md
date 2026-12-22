@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Landing page] - 2026-12-21
+
+Public landing page (`satsgate.org`) update. No package, API, or database changes.
+
+### Changed
+- The landing page's `uv` and `pip` install commands now start with `cd your-project-folder` on both the default page and referral (`?ref=`) pages, while the `Try it first` commands stay runnable from any folder.
+- The *In short → Start* line now notes running in your project folder and keeps the referral code in the `pip` command on `?ref=` pages.
+
 ## [Package release] - 2026-12-21
 
 CLI `satsgate` 0.18.2. Clear separation between the global Satsgate Dashboard (orange identity) and the per-project Project Menu (cyan identity), plus UX and Windows PowerShell 5.1 fixes. No API or database changes; no new dependencies or environment variables; `satsgate-proxy` stays at 0.21.5.

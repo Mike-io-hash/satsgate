@@ -65,7 +65,11 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [Package release] - 2026-12-21"
+    assert heading == "## [Landing page] - 2026-12-21"
+    landing_page, after = after.split("## [Package release] - 2026-12-21\n", 1)
+    assert "cd your-project-folder" in landing_page
+    assert "No package, API, or database changes." in landing_page
+    assert "## [" not in landing_page
     current, after = after.split("## [Package release] - 2026-12-21\n", 1)
     assert "0.18.2" in current and "0.21.5" in current
     assert "## [" not in current
@@ -240,6 +244,6 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     assert "`satsgate-proxy` 0.15.1" in entry
     assert "`satsgate-mcp` 0.14.1" in entry
     assert "`satsgate` 0.1.4" in entry
-    matched = re.fullmatch(r"## \[(?:Package release|Docs and landing|Docs|Landing|\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})", heading)
+    matched = re.fullmatch(r"## \[(?:Package release|Docs and landing|Docs|Landing page|Landing|\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})", heading)
     assert matched is not None, f"set the release date in {heading!r}"
     date.fromisoformat(matched.group(1))

@@ -489,7 +489,7 @@ _READING_ORDER = (
     "For",
     "Developers and small teams with an API, an MCP server or a tool, especially when the buyers are AI agents.",
     "Start",
-    "Run uvx satsgate init, or with pip: pip install -U satsgate, then python -m satsgate init. An agent adds --json, which does not prompt.",
+    "In your project folder, run uvx satsgate init, or with pip: pip install -U satsgate, then python -m satsgate init. An agent adds --json, which does not prompt.",
     "Docs",
 )
 
@@ -645,20 +645,20 @@ def test_placeholders_stay_only_in_the_referral_commands() -> None:
     assert "}}" not in index
     assert "--ref" not in index
     assert index.count("uvx satsgate init") == 2
-    assert "<pre><code>uvx satsgate init</code></pre>" in index
-    assert "<pre><code>pip install -U satsgate\npython -m satsgate init</code></pre>" in index
-    assert "<dd>Run <code>uvx satsgate init</code>, or with pip: <code>pip install -U satsgate</code>, then <code>python -m satsgate init</code>. An agent adds <code>--json</code>, which does not prompt.</dd>" in index
+    assert "<pre><code>cd your-project-folder\nuvx satsgate init</code></pre>" in index
+    assert "<pre><code>cd your-project-folder\npip install -U satsgate\npython -m satsgate init</code></pre>" in index
+    assert "<dd>In your project folder, run <code>uvx satsgate init</code>, or with pip: <code>pip install -U satsgate</code>, then <code>python -m satsgate init</code>. An agent adds <code>--json</code>, which does not prompt.</dd>" in index
     assert '<a href="/terms">Terms</a>' in index
     assert "/terms#referral-program" not in index
     pip_command = "python -m satsgate init --ref " + REF_PLACEHOLDER
-    assert ref.count("{{") == 3
-    assert ref.count("}}") == 3
-    assert ref.count(REF_PLACEHOLDER) == 3
+    assert ref.count("{{") == 4
+    assert ref.count("}}") == 4
+    assert ref.count(REF_PLACEHOLDER) == 4
     assert ref.count(command) == 2
-    assert ref.count(pip_command) == 1
-    assert f"<pre><code>pip install -U satsgate\n{pip_command}</code></pre>" in ref
-    assert f"<pre><code>{command}</code></pre>" in ref
-    assert f"<dd>Run <code>{command}</code>, or with pip: <code>pip install -U satsgate</code>, then <code>python -m satsgate init</code>. An agent adds <code>--json</code>, which does not prompt.</dd>" in ref
+    assert ref.count(pip_command) == 2
+    assert f"<pre><code>cd your-project-folder\n{command}</code></pre>" in ref
+    assert f"<pre><code>cd your-project-folder\npip install -U satsgate\n{pip_command}</code></pre>" in ref
+    assert f"<dd>In your project folder, run <code>{command}</code>, or with pip: <code>pip install -U satsgate</code>, then <code>{pip_command}</code>. An agent adds <code>--json</code>, which does not prompt.</dd>" in ref
     assert "Someone shared Satsgate with you." in ref
     assert 'href="/terms#referral-program"' in ref
 
@@ -697,8 +697,10 @@ def test_install_block_reads_in_order_and_try_needs_no_api() -> None:
         for needle in (
             "Run in your project folder.",
             "Option 1 (uv)",
+            "cd your-project-folder",
             "uvx satsgate init",
             "Option 2 (pip)",
+            "cd your-project-folder",
             "pip install -U satsgate",
             "python -m satsgate init",
             "Try it first: no API needed, one real 10-sat payment to your own Lightning Address.",
@@ -712,6 +714,7 @@ def test_install_block_reads_in_order_and_try_needs_no_api() -> None:
             found = text.find(needle, position)
             assert found >= position, needle
             position = found + len(needle)
+        assert "cd your-project-folder" not in _TRY_BLOCK
         assert "<script" not in page.lower()
 
 
@@ -729,9 +732,11 @@ def test_css_off_reading_order() -> None:
     index_order = list(_READING_ORDER)
     ref_order = list(_READING_ORDER)
     ref_order[-2] = (
-        "Run uvx satsgate init --ref "
+        "In your project folder, run uvx satsgate init --ref "
         + REF_PLACEHOLDER
-        + ", or with pip: pip install -U satsgate, then python -m satsgate init. An agent adds --json, which does not prompt."
+        + ", or with pip: pip install -U satsgate, then python -m satsgate init --ref "
+        + REF_PLACEHOLDER
+        + ". An agent adds --json, which does not prompt."
     )
     for page, order in ((index, index_order), (ref, ref_order)):
         text = _visible_text(page)
