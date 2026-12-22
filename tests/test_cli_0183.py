@@ -6,6 +6,8 @@ import inspect
 import io
 import json
 import os
+import queue
+import threading
 import time
 from pathlib import Path
 
@@ -1130,3 +1132,178 @@ def test_new_texts_have_no_double_ampersand_and_plain_has_no_ansi(monkeypatch: p
     for text in texts:
         assert "&&" not in text
         assert "\x1b[" not in text
+
+
+class _BlockingStdin:
+    """A TTY stdin whose readline() blocks until a line is pushed, like a real terminal."""
+
+    def __init__(self) -> None:
+        self._queue: queue.Queue[str | None] = queue.Queue()
+
+    def isatty(self) -> bool:
+        return True
+
+    def readline(self) -> str:
+        item = self._queue.get()
+        if item is None:
+            return ""
+        return item
+
+    def push(self, line: str) -> None:
+        self._queue.put(line)
+
+    def fileno(self) -> int:
+        raise OSError("no fileno")
+
+
+def _wait_until(predicate, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.02)
+    raise AssertionError("timed out waiting for the interactive session")
+
+
+def _usdc_connect_handler(state: dict):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/payee/evm/connect"):
+            state["connects"] = int(state.get("connects") or 0) + 1
+            return httpx.Response(
+                200,
+                json={"ok": True, "connect_url": LINK, "expires_at": int(time.time()) + 3600},
+            )
+        if request.url.path.endswith("/v1/client"):
+            verified = bool(state.get("verified"))
+            return httpx.Response(
+                200,
+                json=_client_info(
+                    payee_evm_verified=verified,
+                    payee_evm_address=ADDR if verified else None,
+                ),
+            )
+        return httpx.Response(404, json={"ok": False, "error": "missing"})
+
+    return handler
+
+
+def _drive_dashboard_usdc(monkeypatch: pytest.MonkeyPatch, stdin: _BlockingStdin, stdout: _TTY, stderr: _TTY, state: dict):
+    monkeypatch.setattr("satsgate.init._CONNECT_POLL_SECONDS", 0.01)
+    monkeypatch.setattr("webbrowser.open", lambda *_a, **_k: None)
+    transport = httpx.MockTransport(_usdc_connect_handler(state))
+    real_usdc = run_usdc
+
+    def with_transport(options, **kwargs):
+        options.api_url = API
+        kwargs["transport"] = transport
+        return real_usdc(options, **kwargs)
+
+    monkeypatch.setattr("satsgate.usdccmd.run_usdc", with_transport)
+    result: dict[str, int] = {}
+
+    def run() -> None:
+        result["code"] = run_status(
+            StatusOptions(api_url=API),
+            transport=transport,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+        )
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    _wait_until(lambda: "Choose t/e/r/u/a/s/c, or press Enter to exit:" in stderr.getvalue())
+    stdin.push("c\n")
+    _wait_until(lambda: "Open it in your browser?" in stderr.getvalue() + stdout.getvalue())
+    stdin.push("n\n")
+    _wait_until(lambda: "Waiting for the wallet." in stdout.getvalue())
+    state["verified"] = True
+    _wait_until(lambda: "Choose d (Dashboard), or Enter to exit:" in stderr.getvalue())
+    _wait_until(lambda: "Ready. USDC on Base: on" in stdout.getvalue())
+    return thread, result
+
+
+def test_one_d_after_wallet_connect_returns_to_the_dashboard(monkeypatch: pytest.MonkeyPatch) -> None:
+    save_account(KEY)
+    stdin = _BlockingStdin()
+    stdout = _TTY()
+    stderr = _TTY()
+    state: dict = {"verified": False}
+    thread, result = _drive_dashboard_usdc(monkeypatch, stdin, stdout, stderr, state)
+    before = stdout.getvalue().count("SATSGATE DASHBOARD")
+    stdin.push("d\n")
+    _wait_until(lambda: stdout.getvalue().count("SATSGATE DASHBOARD") > before, timeout=3.0)
+    _wait_until(lambda: stderr.getvalue().count("Choose t/e/r/u/a/s/c, or press Enter to exit:") >= 2)
+    stdin.push("\n")
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert result.get("code") == 0
+    assert stdout.getvalue().count("SATSGATE DASHBOARD") >= 2
+
+
+def test_one_enter_after_wallet_connect_exits(monkeypatch: pytest.MonkeyPatch) -> None:
+    save_account(KEY)
+    stdin = _BlockingStdin()
+    stdout = _TTY()
+    stderr = _TTY()
+    state: dict = {"verified": False}
+    thread, result = _drive_dashboard_usdc(monkeypatch, stdin, stdout, stderr, state)
+    stdin.push("\n")
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert result.get("code") == 0
+    assert "Choose d (Dashboard), or Enter to exit:" in stderr.getvalue()
+
+
+def test_one_p_after_init_wallet_wait_returns_to_the_project_menu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "my-api"
+    folder.mkdir()
+    save_account(KEY, folder)
+    _project(folder, "my-api")
+    monkeypatch.chdir(folder)
+
+    def fake_init(*_a, **kwargs):
+        from satsgate.init import _Console
+
+        console = _Console(kwargs["stdin"], kwargs["stdout"], kwargs["stderr"], human=True, ui=Ui())
+        console.read_in_background()
+        kwargs["stdout"].write("Wallet connected.\n")
+        return 0
+
+    monkeypatch.setattr("satsgate.init.run_init", fake_init)
+    stdin = _BlockingStdin()
+    stdout = _TTY()
+    stderr = _TTY()
+    result: dict[str, int] = {}
+
+    def run() -> None:
+        result["code"] = run_menu(stdin=stdin, stdout=stdout, stderr=stderr)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    _wait_until(lambda: "Choose an option (1-8, command name, d for Dashboard, Enter to exit): " in stderr.getvalue())
+    stdin.push("3\n")
+    _wait_until(lambda: "Choose p (Project Menu), d (Dashboard), or Enter to exit: " in stderr.getvalue())
+    stdin.push("p\n")
+    _wait_until(lambda: stdout.getvalue().count("PROJECT MENU · my-api") >= 2, timeout=3.0)
+    stdin.push("\n")
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert result.get("code") == 0
+
+
+def test_pending_reader_is_shared_with_stringio_and_eof() -> None:
+    from satsgate.stdin_pending import read_in_background, read_line, take_pending_line
+
+    stream = io.StringIO("first\nsecond\n")
+    holder = read_in_background(stream)
+    holder["done"].wait(timeout=1)
+    assert take_pending_line(stream) == "first\n"
+    assert read_line(stream) == "second\n"
+    empty = io.StringIO("")
+    read_in_background(empty)
+    assert read_line(empty) == ""
+    assert take_pending_line(empty) is None
+

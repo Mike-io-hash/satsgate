@@ -12,7 +12,6 @@ import re
 import secrets
 import ssl
 import sys
-import threading
 import time
 from types import SimpleNamespace
 from datetime import datetime, timezone
@@ -275,33 +274,32 @@ class _Console:
         else:
             self.stderr.write(prompt)
         self.stderr.flush()
-        pending = self._pending
-        if pending is not None:
-            self._pending = None
-            pending["done"].wait()
-            return str(pending["line"])
-        return self.stdin.readline()
+        from satsgate.stdin_pending import read_line
+
+        return read_line(self.stdin)
 
     def read_in_background(self) -> dict[str, Any]:
         """Start one stdin read without blocking. The next `ask` returns that line if it is still unread."""
-        if self._pending is not None:
-            return self._pending
-        holder: dict[str, Any] = {"done": threading.Event(), "line": ""}
+        from satsgate.stdin_pending import pending_holder, read_in_background
 
-        def read() -> None:
-            try:
-                holder["line"] = self.stdin.readline()
-            except Exception:
-                holder["line"] = ""
-            holder["done"].set()
-
-        threading.Thread(target=read, daemon=True).start()
+        existing = pending_holder(self.stdin)
+        if existing is not None:
+            self._pending = existing
+            return existing
+        holder = read_in_background(self.stdin)
         self._pending = holder
         return holder
 
     def take(self, holder: dict[str, Any]) -> str:
+        from satsgate.stdin_pending import drop_pending
+
+        drop_pending(self.stdin, holder)
         if self._pending is holder:
             self._pending = None
+        holder["done"].wait()
+        error = holder.get("error")
+        if isinstance(error, BaseException):
+            raise error
         return str(holder["line"])
 
     def step(self, text: str) -> None:

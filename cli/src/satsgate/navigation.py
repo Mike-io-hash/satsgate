@@ -58,7 +58,9 @@ def _ask(ui: Ui, stdin: TextIO, stdout: TextIO, stderr: TextIO, prompt: str) -> 
     stderr.write(ui.prompt(prompt))
     stderr.flush()
     try:
-        answer = stdin.readline()
+        from satsgate.stdin_pending import read_line
+
+        answer = read_line(stdin)
     except KeyboardInterrupt:
         stdout.write("\n")
         return None
