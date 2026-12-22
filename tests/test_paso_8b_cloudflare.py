@@ -250,7 +250,7 @@ def test_8b_price_edits_src_prices_and_says_redeploy(tmp_path: Path, core: Core)
     text = "".join(out)
     assert "Saved in src/satsgate-prices.json." in text
     assert "Redeploy to apply it: uvx --from workers-py pywrangler deploy" in text
-    assert text.rstrip().endswith("Go to Main Menu: uvx satsgate")
+    assert text.rstrip().endswith("Go to Satsgate Dashboard: uvx satsgate")
     assert json.loads((work / "src/satsgate-prices.json").read_text())["prices"]["/hello"] == 15
     out.clear()
     assert run_price(PriceOptions(changes=[("/hello", 20)], json_mode=True, cwd=work), stdout=Sink(False), stderr=Sink(False)) == 0

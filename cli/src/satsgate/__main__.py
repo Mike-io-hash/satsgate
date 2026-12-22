@@ -456,6 +456,15 @@ def price_options_from(args: argparse.Namespace, parser: argparse.ArgumentParser
     )
 
 
+def _open_start_screen() -> int:
+    """Dashboard outside a project when an account exists. Otherwise the Project Menu or the welcome card."""
+    from satsgate.account_store import is_project, read_account_key
+
+    if not is_project(Path.cwd()) and read_account_key():
+        return run_status(StatusOptions())
+    return run_menu()
+
+
 def run(argv: list[str] | None = None) -> int:
     supplied = argv is not None
     tokens = list(sys.argv[1:] if argv is None else argv)
@@ -467,11 +476,7 @@ def run(argv: list[str] | None = None) -> int:
     if tokens in ([], ["menu"], ["menu", "--json"]):
         json_mode = "--json" in tokens
         if not json_mode and _streams_are_tty():
-            from satsgate.account_store import is_project, read_account_key
-
-            if not is_project(Path.cwd()) and read_account_key():
-                return run_status(StatusOptions())
-            return run_menu()
+            return _open_start_screen()
         return run_help(json_mode=json_mode)
     project_flag = None
     cleaned: list[str] = []
@@ -545,7 +550,7 @@ def run(argv: list[str] | None = None) -> int:
     if args.command == "menu":
         if args.json or not _streams_are_tty():
             return run_help(json_mode=bool(args.json))
-        return run_menu()
+        return _open_start_screen()
     if args.command == "email":
         return run_email(EmailOptions(address=args.address, remove=bool(args.remove), api_url=args.api_url, json_mode=bool(args.json)))
     if args.command == "site":
@@ -577,7 +582,7 @@ def run(argv: list[str] | None = None) -> int:
         )
     if args.command is None:
         if not bool(getattr(args, "json", False)) and _streams_are_tty():
-            return run_menu()
+            return _open_start_screen()
         return run_help(json_mode=False)
     if args.command != "init":
         parser.print_help(sys.stderr)

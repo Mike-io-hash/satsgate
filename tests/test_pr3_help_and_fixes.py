@@ -82,7 +82,7 @@ def test_help_plain_prefixes_and_a_pipe(style) -> None:
     for name, prefix in expected.items():
         style(name)
         text = plain_text()
-        assert text.startswith("Satsgate CLI 0.18.1: manage and configure your Lightning + USDC paywall.\n")
+        assert text.startswith("Satsgate CLI 0.18.2: manage and configure your Lightning + USDC paywall.\n")
         assert f"  {prefix} status\n" in text
         assert f"  {prefix} init --usdc\n" in text
         assert f"  {prefix} init --target fly\n" in text
@@ -106,7 +106,7 @@ def test_help_rich_cards_and_no_color(style, monkeypatch: pytest.MonkeyPatch) ->
 
     rendered = _pty_text(write)
     visible = strip_ansi(rendered)
-    assert "╭" in visible or "┌" in visible or "Satsgate CLI 0.18.1" in visible
+    assert "╭" in visible or "┌" in visible or "Satsgate CLI 0.18.2" in visible
     assert "Manage your paywall" in visible
     assert "python -m satsgate status" in visible
     assert "\x1b[1;36mpython -m satsgate status" in rendered
@@ -142,7 +142,7 @@ def test_help_json_is_one_line_and_localized(style) -> None:
         "menu_command",
     ]
     assert body["schema_version"] == 1 and body["ok"] is True and body["exit_code"] == 0
-    assert body["version"] == "0.18.1"
+    assert body["version"] == "0.18.2"
     assert body["invocation"] == "uvx satsgate"
     assert list(body["links"]) == ["docs", "terms", "agents_md"]
     names = [item["name"] for item in body["commands"]]
@@ -213,7 +213,7 @@ def test_help_command_and_manage_in_every_mode(tmp_path: Path) -> None:
                 **human_flags,
             )
             assert code == 0, out + err
-            assert "Go to Main Menu:" in out
+            assert "Go to Satsgate Dashboard:" in out
             if name != "proxy":
                 assert out.rstrip().endswith("Ready.") or "Ready." in out.splitlines()
         declined = tmp_path / "declined"
@@ -288,10 +288,10 @@ def test_gate_help_command_and_manage(tmp_path: Path, monkeypatch: pytest.Monkey
             stdin=Scripted(["\n", "\n", "n\n"], tty=True),
         )
         assert code == 0, out + err
-        assert "Go to Main Menu:" in out
+        assert "Go to Satsgate Dashboard:" in out
         assert "Ready. Site " in out
-        assert out.index("Ready. Site ") < out.index("Go to Main Menu:")
-        manage = out.index("Go to Main Menu:")
+        assert out.index("Ready. Site ") < out.index("Go to Satsgate Dashboard:")
+        manage = out.index("Go to Satsgate Dashboard:")
         last = out.rstrip().rsplit("\n", 1)[-1]
         assert last.startswith("Live:") or last.startswith("Not live yet") or last.startswith("Deploy it with two things:")
         assert manage < out.rindex(last.strip()[:12])

@@ -104,7 +104,10 @@ def test_human_output_counts_and_reasons(tmp_path: Path) -> None:
     code, _body, text = _run(root, _Core(respond), human=True)
     assert code == 0
     assert f"Your referral link: {LINK}" in text
-    assert f"Command to share:   {INSTALL}" in text
+    assert "Command to share:" in text
+    assert "cd your-project-folder" in text
+    assert INSTALL in text
+    assert "&&" not in text
     assert EXPLAINER in text
     assert "Referred accounts: 150" in text
     assert "  Waiting for a first paid top-up: 2" in text
@@ -249,7 +252,7 @@ def test_use_success_prints_the_date_from_the_core(tmp_path: Path) -> None:
     assert text.strip() == (
         "Referral code ref-7KQ2M9 added. Your first paid top-up before 2027-06-08 "
         "adds extra prepaid credit equal to that top-up, up to 10,000 sats.\n"
-        "Go to Main Menu: uvx satsgate"
+        "Go to Satsgate Dashboard: uvx satsgate"
     )
     assert body is None
 
@@ -320,10 +323,10 @@ def test_missing_account_rejected_key_and_network(tmp_path: Path) -> None:
     empty.mkdir()
     code, body, text = _run(empty, _Core(lambda _request: httpx.Response(500)))
     assert code == 2
-    assert "No account in .satsgate/. Run satsgate try or satsgate init here." in text
+    assert "No account in .satsgate/. Open your project folder (cd your-project-folder) and run satsgate init, or run satsgate try to test first." in text
     assert body["error"] == {
         "code": "missing_account",
-        "message": "No account in .satsgate/. Run satsgate try or satsgate init here.",
+        "message": "No account in .satsgate/. Open your project folder (cd your-project-folder) and run satsgate init, or run satsgate try to test first.",
         "fix": "uvx satsgate init",
     }
     assert body["fix"] == "uvx satsgate init"

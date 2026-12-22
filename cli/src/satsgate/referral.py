@@ -37,7 +37,10 @@ CODE_RE = re.compile(r"^ref-[0-9A-HJKMNP-TV-Z]{6}$")
 FIX_USE = "uvx satsgate referral --use <code>"
 DISABLED_DETAIL = "The referral program is not enabled on this Satsgate server."
 DISABLED_FIX = "uvx satsgate status"
-MISSING_DETAIL = "No account in .satsgate/. Run satsgate try or satsgate init here."
+MISSING_DETAIL = (
+    "No account in .satsgate/. Open your project folder (cd your-project-folder) "
+    "and run satsgate init, or run satsgate try to test first."
+)
 MISSING_FIX = "uvx satsgate init"
 REJECTED_DETAIL = "The account key was rejected."
 REJECTED_FIX = "uvx satsgate status"
@@ -305,12 +308,36 @@ def share_command(body: dict) -> str | None:
     return install if isinstance(install, str) else None
 
 
+def share_command_lines(body: dict) -> list[str]:
+    """Human install steps, each command on its own line, with no ``&&``."""
+    lines = ["Command to share:"]
+    pip = body.get("install_pip")
+    if invocation.style() in {"module", "script"} and isinstance(pip, str) and pip:
+        parts = [part.strip() for part in pip.split(" && ") if part.strip()]
+        shown: list[str] = []
+        inserted = False
+        for part in parts:
+            if not inserted and " init" in f" {part}":
+                shown.append("cd your-project-folder")
+                inserted = True
+            shown.append(part)
+        if not inserted:
+            shown.append("cd your-project-folder")
+        lines.extend(f"  {part}" for part in shown)
+        return lines
+    install = body.get("install")
+    if isinstance(install, str) and install:
+        lines.append("  cd your-project-folder")
+        lines.append(f"  {install}")
+    return lines
+
+
 def human_lines(body: dict) -> list[str]:
     """c1–c5, then c6 or c7 when the account cannot receive a reward yet."""
     counts = _counts(body)
     lines = [
         f"Your referral link: {body.get('link')}",
-        f"Command to share:   {share_command(body)}",
+        *share_command_lines(body),
         "",
         EXPLAINER,
         "",

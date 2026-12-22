@@ -55,7 +55,7 @@ def test_menu_and_help_share_one_registry() -> None:
     assert by_name["site"] == descriptions["site"]
 
 
-def test_bare_satsgate_on_a_tty_dispatches_and_non_tty_prints_help(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bare_satsgate_on_a_tty_dispatches_and_non_tty_prints_help(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from satsgate.__main__ import run
 
     monkeypatch.setattr("satsgate.helpcmd._dispatch", lambda name, **_kw: 0 if name == "status" else 2)
@@ -63,8 +63,20 @@ def test_bare_satsgate_on_a_tty_dispatches_and_non_tty_prints_help(monkeypatch: 
     stdout = _Stream(tty=True)
     stderr = _Stream(tty=True)
     assert run_menu(stdin=stdin, stdout=stdout, stderr=stderr) == 0
-    assert "1) " in stdout.getvalue()
-    assert "Choose an option" in stderr.getvalue()
+    welcome = stdout.getvalue()
+    assert "No Satsgate account is set up yet." in welcome
+    assert "cd your-project-folder" in welcome
+    assert "Choose an option" not in stderr.getvalue()
+    project = tmp_path / "api"
+    project.mkdir()
+    (project / ".satsgate").mkdir()
+    (project / ".satsgate" / "project.json").write_text('{"name": "api", "modes": ["proxy"]}\n', encoding="utf-8")
+    monkeypatch.chdir(project)
+    menu_out = _Stream(tty=True)
+    menu_err = _Stream(tty=True)
+    assert run_menu(stdin=_Stream("1\n", tty=True), stdout=menu_out, stderr=menu_err) == 0
+    assert "PROJECT MENU · api" in menu_out.getvalue()
+    assert "Choose an option" in menu_err.getvalue()
     stdout2 = _Stream(tty=False)
     assert run_menu(stdin=_Stream(tty=False), stdout=stdout2, stderr=_Stream(tty=False)) == 0
     assert "Satsgate CLI" in stdout2.getvalue()
@@ -95,13 +107,13 @@ def test_mini_card_color_and_plain_and_prefix() -> None:
         rows = colored.mini_card(text)
         plain = strip_ansi("\n".join(rows))
         assert "╭" in plain and "╰" in plain
-        assert "Go to Main Menu: python -m satsgate" in plain
+        assert "Go to Satsgate Dashboard: python -m satsgate" in plain
         assert "\x1b[" in rows[1]
         assert Ui(color=False).mini_card(text) == [text]
         invocation.set_style("uvx")
-        assert menu_text() == "Go to Main Menu: uvx satsgate"
+        assert menu_text() == "Go to Satsgate Dashboard: uvx satsgate"
         invocation.set_style("script")
-        assert menu_text() == "Go to Main Menu: satsgate"
+        assert menu_text() == "Go to Satsgate Dashboard: satsgate"
     finally:
         invocation.set_style(None)
 
@@ -469,7 +481,7 @@ def test_gate_rerun_shows_a_live_site_and_its_prices(tmp_path: Path, monkeypatch
     assert _gate_price_line(1) in text
     assert "every other path" not in text
     assert text.index("Prices:") < text.index("Ready.")
-    assert "Go to Main Menu" in text
+    assert "Go to Satsgate Dashboard" in text
     assert _payload(run)["gate"] == {"site": "my-api", "live": True}
 
 
@@ -490,7 +502,7 @@ def test_gate_rerun_when_the_site_is_not_live(tmp_path: Path, monkeypatch: pytes
     assert "every other path" not in text
     assert "Ready." not in text
     assert "status to see what is left." in text
-    assert "Go to Main Menu" in text
+    assert "Go to Satsgate Dashboard" in text
     assert _payload(run)["gate"] == {"site": "my-api", "live": False}
 
 

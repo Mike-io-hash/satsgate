@@ -85,10 +85,11 @@ def test_init_in_home_without_project_stops(tmp_path: Path) -> None:
         text = out.getvalue() + err.getvalue()
         assert code == 2, text
         assert "You are in your home folder." in text
-        assert "mkdir my-api" in text.splitlines() or any(line.strip() == "mkdir my-api" for line in text.splitlines())
+        assert "Satsgate Dashboard" in text
         lines = [line.strip() for line in text.splitlines()]
-        assert "mkdir my-api" in lines
-        assert "cd my-api" in lines
+        assert "cd your-project-folder" in lines
+        assert any(line.endswith(" init") for line in lines)
+        assert "mkdir my-api" not in lines
         assert "&&" not in text
         assert not (home / ".satsgate" / "project.json").exists()
         assert account_env().is_file()
@@ -227,7 +228,7 @@ def test_payee_in_other_account_tells_the_next_step(tmp_path: Path) -> None:
         assert "already linked to another Satsgate account" in text
         assert "Your new account" in text
         assert text.count("type a different Lightning Address") == 1
-        assert "Come back any time:" in text
+        assert "Go to Satsgate Dashboard:" in text
     finally:
         _close(http)
 
@@ -250,7 +251,7 @@ def test_ctrl_c_in_init_is_one_line(tmp_path: Path) -> None:
         assert code == 130, text
         assert "Traceback" not in text
         assert "Stopped. Files already written stay as they are." in text
-        assert "Come back any time:" in text
+        assert "Go to Satsgate Dashboard:" in text
 
         raw = Buf()
 
@@ -580,7 +581,7 @@ def test_panel_prompt_offers_menu(monkeypatch: pytest.MonkeyPatch) -> None:
     code = run_status(StatusOptions(json_mode=False), stdout=stdout, stderr=stderr, stdin=stdin)
     text = stdout.getvalue() + stderr.getvalue()
     assert code == 0, text
-    assert "Type m for the main menu, or press Enter to quit:" in text
+    assert "Choose t/e/r/u/a/s, or press Enter to exit:" in text
 
     body["projects"] = [
         {"name": "freight-api", "path": "/tmp/freight-api", "modes": ["proxy"], "kind": "api", "live": False, "usage": {}}
@@ -591,7 +592,7 @@ def test_panel_prompt_offers_menu(monkeypatch: pytest.MonkeyPatch) -> None:
     stdin = Buf("\n", tty=True)
     code = run_status(StatusOptions(json_mode=False), stdout=stdout, stderr=stderr, stdin=stdin)
     text = stdout.getvalue() + stderr.getvalue()
-    assert "Pick a project (1-1), m for the main menu, or Enter to quit:" in text
+    assert "Pick a project (1-1), or t/e/r/u/a/s (Enter to exit):" in text
 
 
 def test_menu_inside_project_points_to_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -604,8 +605,8 @@ def test_menu_inside_project_points_to_account(tmp_path: Path, monkeypatch: pyte
     stdin = Buf("\n", tty=True)
     assert run_menu(stdin=stdin, stdout=stdout, stderr=stderr) == 0
     text = stdout.getvalue()
-    assert "All projects and account:" in text
-    assert "account" in text
+    assert "PROJECT MENU ·" in text
+    assert "d) Satsgate Dashboard" in text
 
 
 def test_init_texts_for_check_routes_and_intro(tmp_path: Path) -> None:
@@ -710,7 +711,7 @@ def test_dependency_floors_match_the_tree() -> None:
 
     assert floor("satsgate-proxy") >= version(proxy)
     assert floor("satsgate-sdk") >= version(sdk)
-    assert cli["project"]["version"] == "0.18.1"
+    assert cli["project"]["version"] == "0.18.2"
 
 
 def test_visual_identity_prices_card_is_cyan() -> None:

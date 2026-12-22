@@ -41,7 +41,7 @@ def resolve_root(cwd: Path | None, project: str | None) -> Path:
             3,
             "project_folder_unknown",
             f"Project '{name}' has no folder recorded on this computer.",
-            f"cd <your-project-folder> && {prefix} init --project {name}",
+            "Open its folder and run:\n  cd your-project-folder\n  " + f"{prefix} init --project {name}",
         )
     raise ContextError(
         2,

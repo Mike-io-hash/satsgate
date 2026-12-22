@@ -305,7 +305,7 @@ def test_the_five_errors_in_json_and_for_a_person(core: Core, folder: Path) -> N
         # A person gets the same command without --json and without the example Lightning Address.
         lines = out.rstrip().splitlines()
         assert lines[-2] == fix.replace(" --json", "").replace(" --lightning-address you@wallet.example", "")
-        assert lines[-1] == "Come back any time: uvx satsgate"
+        assert lines[-1] == "Go to Satsgate Dashboard: uvx satsgate"
         assert "Traceback" not in out and "Traceback" not in err
 
 

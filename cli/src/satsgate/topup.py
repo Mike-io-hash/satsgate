@@ -619,7 +619,10 @@ def _load_account(options: TopupOptions, result: _Outcome, console: _Console, ro
         if options.account_env:
             message = f"No SATSGATE_ACCOUNT_KEY in {options.account_env}."
         else:
-            message = "No account in .satsgate/. Run satsgate try or satsgate init here."
+            message = (
+                "No account in .satsgate/. Open your project folder (cd your-project-folder) "
+                "and run satsgate init, or run satsgate try to test first."
+            )
         _fail(result, console, code="missing_account", message=message, fix="satsgate init", exit_code=2)
     try:
         values = files.parse_env(files.read_text(path))
@@ -645,7 +648,10 @@ def _load_account(options: TopupOptions, result: _Outcome, console: _Console, ro
         if options.account_env:
             message = f"No SATSGATE_ACCOUNT_KEY in {options.account_env}."
         else:
-            message = "No account in .satsgate/. Run satsgate try or satsgate init here."
+            message = (
+                "No account in .satsgate/. Open your project folder (cd your-project-folder) "
+                "and run satsgate init, or run satsgate try to test first."
+            )
         _fail(result, console, code="missing_account", message=message, fix="satsgate init", exit_code=2)
     if key.startswith("sgr_"):
         _fail(

@@ -48,6 +48,19 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("--version", "more", "Print installed satsgate, satsgate-sdk, and satsgate-proxy versions.", supports_json=False),
 )
 
+# The interactive list inside a project folder. `satsgate help` and `satsgate help --json` keep ENTRIES.
+PROJECT_MENU_ROWS: tuple[tuple[str, str], ...] = (
+    ("status", "Check balance, free monthly quota, Lightning Address, terms, and proxy/routes for this project."),
+    ("price", "See your routes and change their prices"),
+    ("init", "Edit this project's paywall (Lightning, routes, USDC, mode)"),
+    ("init --usdc", "Connect a wallet to also accept USDC on Base."),
+    ("init --target fly", "Generate deploy files for Fly.io (or --target cloudflare for Workers)."),
+    ("site", "List or delete your hosted gate sites"),
+    ("update", "Update Satsgate and the files init wrote in this project."),
+    ("try", "Pay a demo paywall once, to your own Lightning Address. No API needed."),
+    ("--version", "Print installed satsgate, satsgate-sdk, and satsgate-proxy versions."),
+)
+
 _SECTION = (
     ("manage", "Manage your paywall"),
     ("setup", "Set up or extend"),
@@ -280,47 +293,140 @@ def _dispatch(name: str, *, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> in
     return 2
 
 
+def _welcome_lines() -> list[str]:
+    prefix = invocation.cli()
+    return [
+        "No Satsgate account is set up yet.",
+        "",
+        "To put a paywall on your API or MCP server, open your project folder and run init:",
+        "  cd your-project-folder",
+        f"  {prefix} init",
+        "",
+        "Or try a demo paywall first (no API needed):",
+        f"  {prefix} try",
+    ]
+
+
+def _show_welcome(ui: Ui, stdout: TextIO) -> None:
+    lines = _welcome_lines()
+    if ui.rich:
+        _raw_stream(stdout).write("\n".join(ui.card("Welcome to Satsgate", lines, tone="orange")) + "\n")
+        return
+    stdout.write("\n".join(lines) + "\n")
+
+
+def _project_identity(cwd: Any) -> tuple[str, str, str]:
+    from satsgate import account_store, modes
+
+    info = account_store.read_project(cwd) or {}
+    name = str(info.get("name") or cwd.name)
+    recorded = None
+    try:
+        recorded = modes.read_mode(cwd)
+    except Exception:
+        recorded = None
+    mode = str((recorded or {}).get("mode") or "proxy")
+    kind = str((recorded or {}).get("kind") or "api")
+    try:
+        key = account_store.read_account_key()
+    except Exception:
+        key = None
+    preview = account_store.key_preview(key) if key else "sg_…"
+    return name, account_store.mode_label(mode, kind), preview
+
+
+def rich_project_menu(ui: Ui, *, project_name: str, mode_label: str, preview: str) -> list[str]:
+    """Cyan project menu: the nine project commands, then the orange Dashboard shortcut."""
+    prefix = invocation.cli()
+    rows: list[str] = []
+    rows.extend(ui.banner(f"PROJECT MENU · {project_name}", f"Mode {mode_label} · account {preview}", tone="cyan"))
+    words = max(ui.width - 8, 20)
+    groups = (
+        ("Project", PROJECT_MENU_ROWS[:6], 1),
+        ("Tools", PROJECT_MENU_ROWS[6:], 7),
+    )
+    for title, items, start in groups:
+        lines: list[str] = []
+        for offset, (name, summary) in enumerate(items):
+            number = start + offset
+            lines.append(f"{number}) {_command(prefix, name)}")
+            wrapped = ui.wrap(summary, words, "")
+            lines.extend(f"    {piece}" for piece in wrapped)
+        if rows and rows[-1] != "":
+            rows.append("")
+        rows.extend(ui.card(title, lines, tone="cyan"))
+    rows.append("")
+    rows.extend(ui.mini_card("d) Satsgate Dashboard (account, all projects, topup, email, referral)", tone="orange"))
+    tip = f"Tip: add --help to any command (e.g. {prefix} init --help)"
+    rows.append(ui.paint("dim", tip))
+    return rows
+
+
+def _project_menu_plain(project_name: str, mode_label: str, preview: str) -> list[str]:
+    prefix = invocation.cli()
+    lines = [
+        f"PROJECT MENU · {project_name}",
+        f"Mode {mode_label} · account {preview}",
+        "",
+    ]
+    for index, (name, summary) in enumerate(PROJECT_MENU_ROWS, start=1):
+        lines.append(f"  {index}) {prefix} {name}")
+        lines.append(f"      {summary}")
+    lines.append("")
+    lines.append("  d) Satsgate Dashboard (account, all projects, topup, email, referral)")
+    lines.append(f"  Tip: add --help to any command (e.g. {prefix} init --help)")
+    lines.append("")
+    return lines
+
+
+def _open_dashboard(*, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int:
+    from satsgate.status import StatusOptions, run_status
+
+    return run_status(StatusOptions(account_scope=True), stdin=stdin, stdout=stdout, stderr=stderr)
+
+
 def run_menu(
     *,
     stdin: TextIO | None = None,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> int:
-    """Numbered menu on a terminal. Enter, q, or Ctrl-C leaves with exit 0."""
+    """Project Menu on a terminal, or a welcome card when there is no account yet.
+
+    Enter, q, or Ctrl-C leaves with exit 0. A terminal outside a project, with an account, opens the Dashboard.
+    """
     stdin = stdin if stdin is not None else sys.stdin
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
     if not (_tty(stdout) and _tty(stdin)):
         return run_help(stdout=stdout, stderr=stderr)
-    rows = menu_rows()
-    names = {name.lower(): index for index, (name, _summary) in enumerate(rows)}
-    prefix = invocation.cli()
-    ui = Ui.for_streams(stdout, stderr, human=True)
-    raw = _raw_stream(stdout)
     from pathlib import Path
 
-    from satsgate.account_store import is_project, project_header, read_account_key
+    from satsgate.account_store import is_project, read_account_key
 
-    header = None
-    if is_project(Path.cwd()):
-        try:
-            header = project_header(Path.cwd(), read_account_key())
-        except Exception:
-            header = None
+    cwd = Path.cwd()
+    try:
+        account_key = read_account_key()
+    except Exception:
+        account_key = None
+    ui = Ui.for_streams(stdout, stderr, human=True)
+    if not is_project(cwd) and not account_key:
+        _show_welcome(ui, stdout)
+        return 0
+    if not is_project(cwd):
+        from satsgate.status import StatusOptions, run_status
+
+        return run_status(StatusOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    project_name, mode_label, preview = _project_identity(cwd)
+    rows = PROJECT_MENU_ROWS
+    names = {name.lower(): index for index, (name, _summary) in enumerate(rows)}
+    raw = _raw_stream(stdout)
     while True:
-        if header:
-            stdout.write(header + "\n")
-            stdout.write(f"All projects and account: {prefix} account\n")
         if ui.rich:
-            raw.write("\n".join(rich_menu(ui)) + "\n")
+            raw.write("\n".join(rich_project_menu(ui, project_name=project_name, mode_label=mode_label, preview=preview)) + "\n")
         else:
-            lines = [f"Satsgate CLI {__version__}", ""]
-            for index, (name, summary) in enumerate(rows, start=1):
-                lines.append(f"  {index}) {prefix} {name}")
-                lines.append(f"      {summary}")
-            lines.append("")
-            stdout.write("\n".join(lines) + "\n")
-        stderr.write(ui.prompt("Choose an option (number or name, Enter to exit): "))
+            stdout.write("\n".join(_project_menu_plain(project_name, mode_label, preview)) + "\n")
+        stderr.write(ui.prompt("Choose an option (1-9, command name, d for Dashboard, Enter to exit): "))
         stderr.flush()
         try:
             answer = stdin.readline()
@@ -332,6 +438,12 @@ def run_menu(
         picked = answer.strip().lower()
         if picked in {"", "q", "quit"}:
             return 0
+        if picked in {"d", "dashboard"}:
+            try:
+                return _open_dashboard(stdin=stdin, stdout=stdout, stderr=stderr)
+            except KeyboardInterrupt:
+                stdout.write("\n")
+                return 0
         index: int | None = None
         if picked.isdigit():
             number = int(picked)
@@ -340,10 +452,11 @@ def run_menu(
         elif picked in names:
             index = names[picked]
         if index is None:
+            note = "! That is not an option. Type 1-9, a command name, or d for the Satsgate Dashboard."
             if ui.rich:
-                raw.write("\n".join(ui.line("! That is not a menu option. Type a number or a command name.")) + "\n")
+                raw.write("\n".join(ui.line(note)) + "\n")
             else:
-                stdout.write("That is not a menu option. Type a number or a command name.\n")
+                stdout.write(note + "\n")
             continue
         try:
             return _dispatch(rows[index][0], stdin=stdin, stdout=stdout, stderr=stderr)
