@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-23
+
+Core 0.23.0. Machines, per-machine keys, installations, per-installation configuration, and machine link codes. Additive database migration. No CLI, proxy, SDK, MCP, or gate changes.
+
+### Added
+- Machines registered in an account, each with its own `sgm_` machine key, an editable name, and its last connection.
+- Installations: one project on one machine, each with its own `sgp_` key. Adding an installation never revokes another.
+- Configuration stored per installation, with a revision, the time of the last change, and the machine that made it.
+- Machine link codes: short, one use, 15 minutes, cancelled after failed attempts. The new machine receives its own machine key once.
+- Registration of existing machines and upload of their current configuration without changing prices.
+
+### Changed
+- `POST /v1/projects/{name}/rotate-key` no longer revokes keys that belong to installations.
+
 ## [Package release] - 2026-12-22
 
 CLI `satsgate` 0.18.3. Polish from a second real Windows test: a clearer price example, USDC on Base connected from the Satsgate Dashboard, and one-letter navigation between the Project Menu and the Dashboard. No API or database changes; no new dependencies or environment variables; `satsgate-proxy` stays at 0.21.5.

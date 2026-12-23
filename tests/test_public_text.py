@@ -869,7 +869,7 @@ def _app_version() -> str:
     return re.search(r'^APP_VERSION = "([^"]+)"', text, re.M).group(1)
 
 
-_CORE_VERSION = "0.22.2"
+_CORE_VERSION = "0.23.0"
 _VERSION_REFRESH = "core version changed: refresh the OpenAPI snapshot and its expected delta"
 _OPENAPI_SHA256 = "f93c71e3b43da7f9fe3acaabefeaa3ce559c09e7cb998713518f84fdc1f4ff8b"
 _FORECAST_OLD = "Pace of recent paid unlocks, in milisatoshis. Never names a pack."
@@ -885,7 +885,7 @@ _TOPUP_NEW = (
     "key cannot top up. The credited millisatoshis include the per-top-up bonus."
 )
 _OPENAPI_DELTA = (
-    (("info", "version"), "0.20.3", "0.22.2"),
+    (("info", "version"), "0.20.3", "0.23.0"),
     (("paths", "/v1/usage/forecast", "get", "description"), _FORECAST_OLD, _FORECAST_NEW),
     (("paths", "/v1/topup/lightning", "post", "description"), _TOPUP_OLD, _TOPUP_NEW),
 )
@@ -1693,8 +1693,16 @@ def test_t_m1_2_openapi_delta_is_exact(tmp_path: Path) -> None:
     _apply_terms_acceptance_schema(expected)
     _apply_referral_schema(expected)
     _apply_projects_schema(expected)
+    _apply_machines_schema(expected)
     live = _load_production_openapi(tmp_path / "openapi.sqlite3")
     assert _canonical(live) == _canonical(expected)
+
+
+def _apply_machines_schema(document: dict) -> None:
+    """0.23.0 adds machines, installations, per-installation config, and link codes."""
+    added = json.loads((ROOT / "tests" / "fixtures" / "openapi-0.23.0-machines.json").read_text(encoding="utf-8"))
+    document["components"]["schemas"].update(added["schemas"])
+    document["paths"].update(added["paths"])
 
 
 def _apply_referral_schema(document: dict) -> None:

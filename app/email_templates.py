@@ -112,6 +112,9 @@ def render(kind: str, *, client_id: int, params: dict) -> tuple[str, str, str]:
         "alert_email_removed": _removed,
         "alert_email_confirmed": _confirmed,
         "account_key_rotated": _account_key_rotated,
+        "machine_linked": _machine_linked,
+        "machine_removed": _machine_removed,
+        "machine_key_rotated": _machine_key_rotated,
         "webhook_disabled": _webhook_disabled,
         "balance.low": _balance_low,
         "balance.zero": _balance_zero,
@@ -379,6 +382,50 @@ def _account_key_rotated(*, client_id: int, params: dict) -> tuple[str, str, str
         ]
     )
     return "Satsgate: your account key was rotated", text, _html_of(text)
+
+
+def _machine_linked(*, client_id: int, params: dict) -> tuple[str, str, str]:
+    name = params.get("machine") or "a machine"
+    text = "\n\n".join(
+        [
+            f"Account #{int(client_id)}",
+            f"A machine named {name} was linked to this account.",
+            f"When: {params.get('at') or ''}.",
+            _if_it_wasnt_you(),
+            "If this was you, you don't need to do anything else.",
+        ]
+    )
+    return "Satsgate: a machine was linked", text, _html_of(text)
+
+
+def _machine_removed(*, client_id: int, params: dict) -> tuple[str, str, str]:
+    name = params.get("machine") or "a machine"
+    text = "\n\n".join(
+        [
+            f"Account #{int(client_id)}",
+            f"The machine named {name} was removed from this account. Its projects keep charging with their last applied settings.",
+            f"When: {params.get('at') or ''}.",
+            _if_it_wasnt_you(),
+            "If this was you, you don't need to do anything else.",
+        ]
+    )
+    return "Satsgate: a machine was removed", text, _html_of(text)
+
+
+def _machine_key_rotated(*, client_id: int, params: dict) -> tuple[str, str, str]:
+    name = params.get("machine") or "a machine"
+    prefix = params.get("prefix") or ""
+    text = "\n\n".join(
+        [
+            f"Account #{int(client_id)}",
+            f"The key of the machine named {name} was rotated. The new key starts with {prefix}.",
+            f"When: {params.get('at') or ''}.",
+            "The previous machine key stopped working immediately. Other machines keep working.",
+            _if_it_wasnt_you(),
+            "If this was you, you don't need to do anything else.",
+        ]
+    )
+    return "Satsgate: a machine key was rotated", text, _html_of(text)
 
 
 def _webhook_disabled(*, client_id: int, params: dict) -> tuple[str, str, str]:

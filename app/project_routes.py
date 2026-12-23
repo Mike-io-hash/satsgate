@@ -212,7 +212,7 @@ def v1_projects_get(name: str, x_api_key: str | None = Header(default=None, alia
     if auth.scope == db_keys.SCOPE_PROJECT:
         if name.strip().lower() != (auth.project_name or ""):
             return _not_found()
-    elif auth.scope != db_keys.SCOPE_ACCOUNT:
+    elif auth.scope not in db_keys.ACCOUNT_SCOPES:
         return _core()._insufficient_scope(auth.scope)
     project = get_project(config.DB_PATH, client_id=auth.client.id, name=name)
     if project is None:
@@ -474,7 +474,7 @@ def v1_client_payee_check(
     auth = _core()._authenticate(x_api_key)
     if isinstance(auth, JSONResponse):
         return auth
-    if auth.scope not in {db_keys.SCOPE_ACCOUNT, db_keys.SCOPE_PROJECT}:
+    if auth.scope not in {db_keys.SCOPE_ACCOUNT, db_keys.SCOPE_MACHINE, db_keys.SCOPE_PROJECT}:
         return _core()._insufficient_scope(auth.scope)
     supplied = None if body is None else body.lightning_address
     if supplied is not None and str(supplied).strip():

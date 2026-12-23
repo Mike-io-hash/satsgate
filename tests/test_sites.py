@@ -292,7 +292,7 @@ def test_migration_adds_tables_and_leaves_a_realistic_database(tmp_path, monkeyp
     ]
     expected = dict(before)
     expected["clients"] = before["clients"] + payee_columns
-    expected["api_keys"] = before["api_keys"] + ["project_id"]
+    expected["api_keys"] = before["api_keys"] + ["project_id", "machine_id", "installation_id"]
     expected["ledger"] = before["ledger"] + ["network", "amount_usd_atomic", "delta_msat", "project_id"]
     expected["topups"] = before["topups"] + [
         "rail",
@@ -329,7 +329,7 @@ def test_migration_adds_tables_and_leaves_a_realistic_database(tmp_path, monkeyp
     assert site_count == 0
 
     with TestClient(module.app) as http:
-        assert http.get("/health").json() == {"ok": True, "version": "0.22.2"}
+        assert http.get("/health").json() == {"ok": True, "version": "0.23.0"}
         balance = http.get("/v1/balance", headers={"X-Api-Key": legacy_key})
         assert balance.status_code == 200
         assert balance.json()["balance_msat"] == 0
@@ -632,14 +632,14 @@ def test_admin_routes_hide_when_the_token_is_unset(tmp_path, monkeypatch):
     with TestClient(module.app) as http:
         assert http.post("/v1/admin/sites/my-shop/approve").status_code == 404
         assert http.get("/v1/admin/sites").status_code == 404
-        assert http.get("/health").json()["version"] == "0.22.2"
+        assert http.get("/health").json()["version"] == "0.23.0"
 
 
 def test_missing_site_secret_key_refuses_create_and_boots(tmp_path, monkeypatch):
     module = _load_app(tmp_path, SATSGATE_SITE_SECRET_KEY="")
     _patch_dns(monkeypatch, module)
     with TestClient(module.app) as http:
-        assert http.get("/health").json()["version"] == "0.22.2"
+        assert http.get("/health").json()["version"] == "0.23.0"
         account = _buy(http)
         response = http.post(
             "/v1/sites",

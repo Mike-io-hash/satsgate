@@ -105,8 +105,8 @@ Create a project with the account key (`sg_`). The response includes the project
 - `GET /v1/projects` lists active projects
 - `GET /v1/projects/{name}` reads one project. A project key can read only its own name
 - `GET /v1/project` is the project key's own status. An account key uses `GET /v1/projects`
-- `DELETE /v1/projects/{name}` revokes that project's keys and disables its sites. The name can be used again
-- `POST /v1/projects/{name}/rotate-key` replaces that project's key and leaves every other key in place
+- `DELETE /v1/projects/{name}` revokes that project's keys, including installation keys, marks its installations deleted, and disables its sites. The name can be used again
+- `POST /v1/projects/{name}/rotate-key` replaces that project's legacy key and leaves installation keys in place. The response includes `kept_installation_keys`
 - `POST /v1/projects/{name}/payee` sets or clears the project's Lightning Address. An empty value inherits the account address
 - `POST /v1/projects/{name}/payee/evm/challenge`, `POST /v1/projects/{name}/payee/evm`, and `POST /v1/projects/{name}/payee/evm/connect` verify an EVM payout address for that project. The connect link works with `/v1/connect/evm`
 
@@ -619,6 +619,74 @@ Tokens issued before 0.4.0 were signed JSON in url-safe base64. This server stil
 - `node client_nwc_demo.mjs` (pays `/v1/tickets` using NWC)
 - `POST /v1/topup/lightning` with `{"sats": 1000}` (top up prepaid balance via Lightning)
 - `node client_paywall_credit_demo.mjs <resource> <amount_sats>` (challenge + pay + verify; spends 1 payment verification)
+
+## Machines, installations, and link codes
+
+Satsgate never connects to a machine. Machines always connect out. A machine on a private network, or with inbound ports closed, works the same way: it requests a link code, polls, and later reads its stored configuration. `service_url` is stored as data and is never fetched. Link endpoints never return the account key `sg_`.
+
+A machine key (`sgm_`) can do the same account calls as the account key, except `POST /v1/client/api-key/rotate`, which returns `403 insufficient_scope`. An installation key is an `sgp_` bound to one installation. It charges like any other project key.
+
+Errors use `{"ok": false, "error", "detail", "fix"}`. Timestamps are Unix seconds UTC.
+
+### Register a machine
+
+`POST /v1/machines/register` with the account key or a machine key.
+
+```json
+{"machine_ref": "nb-7f3a9c2e1b0d4e6f", "name": "notebook", "issue_key": true, "installations": [{"project": "freight-api", "config": {"schema": 1, "mode": "proxy", "kind": "api", "service_url": "http://127.0.0.1:8001", "usdc": "off", "routes": [{"path": "/rates", "price_sats": 20}], "default_price_sats": 20, "detection": "ok"}}]}
+```
+
+Idempotent on `machine_ref`. A new machine returns `201` and `machine_key` once. An existing active machine returns `200` and `created: false`. Unknown projects are listed in `skipped` with `reason: "project_not_found"`. Stored configuration is never overwritten, and prices are never changed. A removed machine returns `409 machine_removed` with detail `This machine was removed from the account. Link it again with a new link code.`
+
+An installation created by register has no installation key until the client calls `POST /v1/installations` with `reissue_key: true`.
+
+### List, read, rename, remove
+
+- `GET /v1/machines` lists active machines, oldest first, and `pending_links` for codes this account previewed.
+- `GET /v1/machines/{id}` returns the machine and its installations. Example id from a notebook named `notebook`.
+- `PATCH /v1/machines/{id}` with `{"name": "srv-fletes"}`.
+- `DELETE /v1/machines/{id}` removes access. Installation keys stay valid. Response: `{"ok": true, "removed": true, "machine": "notebook", "installations_kept": 1}`.
+
+### Rotate a machine key
+
+- `POST /v1/machines/self/rotate-key` with the machine key replaces only that key.
+- `POST /v1/machines/{id}/rotate-key` with the account key or a machine key issues one new key for that machine.
+
+### Link a new machine
+
+`POST /v1/machine-links` needs no API key. Body: `{"poll_token_hash": "<64 lowercase hex>", "suggested_name": "notebook"}`. The response includes `code` such as `K7P-4QD` and `approve_at`: `On a machine that already has your account, open the Satsgate Dashboard and choose m) machines, then a) approve.`
+
+- `POST /v1/machine-links/poll` with `{"code": "K7P-4QD", "poll_token": "..."}`. After approval the first successful poll returns `machine_key` once. The same poll token may retrieve it again for 300 seconds.
+- `POST /v1/machine-links/preview` with the account key or a machine key and `{"code": "K7P-4QD"}`.
+- `POST /v1/machine-links/approve` with `{"code": "K7P-4QD", "name": "notebook"}`. Creates the machine. Never returns a machine key or the account key.
+- `POST /v1/machine-links/deny` with `{"code": "K7P-4QD"}` after this account previewed the code.
+
+Expired: `410 link_code_expired`, detail `That code expired. Run init again on that machine to get a new one.` Unknown, cancelled, approved, or delivered: `404 link_code_not_found`, detail `No machine is waiting with that code. Check the code shown on the new machine.`
+
+### Installations
+
+- `POST /v1/installations` with `{"project": "freight-api", "machine_id": 1}`. With a machine key, `machine_id` defaults to that machine. With the account key, `machine_id` is required (`400 machine_required`). A second machine gets its own `sgp_` key. Existing keys stay valid.
+- `GET /v1/installations?project=freight-api&machine_id=1`
+- `GET /v1/installation` with the installation key.
+- `POST /v1/installations/self/attach` with `{"machine_id": 2}` after the current machine was removed.
+- `POST /v1/installations/{id}/rotate-key` replaces only that installation's keys.
+
+### Configuration
+
+Document schema 1, at most 64 KiB:
+
+```json
+{"schema": 1, "mode": "proxy", "kind": "api", "service_url": "http://127.0.0.1:8001", "usdc": "off", "routes": [{"path": "/rates", "price_sats": 20}], "default_price_sats": 20, "detection": "ok"}
+```
+
+- `GET /v1/installations/{id}/config?since_revision=3` returns `changed: false` when the revision matches. An installation key may pass `applied_revision` and `redetect_done=1`.
+- `PUT /v1/installations/{id}/config` with `{"config": {...}, "base_revision": 3, "summary": "20 sats on /rates"}`. The last saved change wins. An older `base_revision` still saves and returns `overwrote_newer: true`.
+- `POST /v1/installations/{id}/redetect` stores a redetect request. The installation sees it on the next config read.
+- `GET /v1/installations/{id}/changes` returns recent changes, newest first, for a line such as `Last change: 20 sats on /rates · 23 Dec 00:30 · from notebook`.
+
+Seller-side geoblock applies to registering a machine, requesting or approving a link, rotating a machine key, and creating an installation. Reads are not geoblocked. A suspended account or an account with a flagged payee cannot add machines or installations.
+
+`SATSGATE_MACHINES_MAX_PER_ACCOUNT` defaults to 50. `SATSGATE_INSTALLATIONS_MAX_PER_MACHINE` defaults to 20. `SATSGATE_MACHINE_LINK_TTL_SECONDS` defaults to 900. `SATSGATE_MACHINE_LINK_MAX_PENDING_PER_IP` defaults to 10.
 
 ## SDK (Python)
 
