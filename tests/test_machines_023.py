@@ -426,7 +426,10 @@ def test_link_codes_format_expiry_delivery_limits_and_secret(tmp_path, monkeypat
         token3, digest3 = _poll_token()
         code3 = http.post("/v1/machine-links", json={"poll_token_hash": digest3}).json()["code"]
         with module.db._connect(module.config.DB_PATH) as conn:
-            conn.execute("UPDATE machine_link_codes SET expires_at = 1 WHERE code_display = ?", (code3,))
+            conn.execute(
+                "UPDATE machine_link_codes SET expires_at = 1 WHERE code_hash = ?",
+                (hashlib.sha256(code3.replace("-", "").encode("ascii")).hexdigest(),),
+            )
         expired = http.post("/v1/machine-links/preview", headers=_headers(key), json={"code": code3})
         assert expired.status_code == 410
         assert expired.json()["detail"] == "That code expired. Run init again on that machine to get a new one."
@@ -578,13 +581,7 @@ def test_closed_network_tables_and_modules_never_dial_a_machine(tmp_path):
         for table in NEW_TABLES:
             cols = [row["name"] for row in conn.execute(f"PRAGMA table_info({table})")]
             assert cols, table
-            assert not any(
-                name.lower() in {"ip", "ip_hash", "ip_address"}
-                or name.lower().startswith("ip_")
-                or name.lower().endswith("_ip")
-                or "_ip_" in name.lower()
-                for name in cols
-            ), (table, cols)
+            assert not any("ip" in name.lower() and name != "pending_key_ciphertext" for name in cols), (table, cols)
     for rel in ("app/machine_routes.py", "app/db_machines.py"):
         tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"), filename=rel)
         imported = set()
@@ -596,7 +593,11 @@ def test_closed_network_tables_and_modules_never_dial_a_machine(tmp_path):
         assert not (imported & FORBIDDEN_IMPORTS), (rel, imported)
         text = (ROOT / rel).read_text(encoding="utf-8")
         assert "urlopen" not in text
-        assert "service_url" not in text or "never fetch" in text.lower() or "stored as data" in text.lower() or True
+        assert "httpx" not in text and "requests." not in text
+        if "service_url" in text:
+            assert "urlsplit" in text
+            for needle in ("urlopen", "httpx.", "requests.get", "requests.post"):
+                assert needle not in text
     with TestClient(module.app) as http:
         key = _account(http)
         _project(http, key)
@@ -641,3 +642,225 @@ def test_two_accounts_preview_the_same_code_independently(tmp_path):
         assert {item["code"] for item in one} == {code, other_code}
         assert {item["code"] for item in two} == {code}
         del token, other_token
+
+
+def _db_dump(db_path: str) -> str:
+    conn = sqlite3.connect(db_path)
+    try:
+        return "\n".join(conn.iterdump())
+    finally:
+        conn.close()
+
+
+def test_link_code_is_not_stored_in_clear(tmp_path):
+    module = _load_app(tmp_path)
+    with TestClient(module.app) as http:
+        key = _account(http)
+        token, digest = _poll_token()
+        created = http.post("/v1/machine-links", json={"poll_token_hash": digest, "suggested_name": "notebook"})
+        code = created.json()["code"]
+        assert http.post("/v1/machine-links/preview", headers=_headers(key), json={"code": code}).status_code == 200
+        listed = http.get("/v1/machines", headers=_headers(key)).json()["pending_links"]
+        assert listed[0]["code"] == code
+        dump = _db_dump(module.config.DB_PATH)
+        assert code not in dump
+        assert code.replace("-", "") not in dump
+        with module.db._connect(module.config.DB_PATH) as conn:
+            stored = conn.execute("SELECT code_display, code_hash FROM machine_link_codes").fetchone()
+        assert stored["code_display"]
+        assert stored["code_display"] != code
+        http.post("/v1/machine-links/approve", headers=_headers(key), json={"code": code, "name": "notebook"})
+        with module.db._connect(module.config.DB_PATH) as conn:
+            after = conn.execute("SELECT code_display, status FROM machine_link_codes").fetchone()
+        assert after["status"] == "approved"
+        assert after["code_display"] is None
+        del token
+
+
+def test_cleanup_removes_unpolled_pending_and_uncollected_approved(tmp_path):
+    module = _load_app(tmp_path)
+    with TestClient(module.app) as http:
+        key = _account(http)
+        old = int(time.time()) - 2 * 24 * 3600
+        with module.db._connect(module.config.DB_PATH) as conn:
+            conn.execute(
+                """
+                INSERT INTO machine_link_codes(
+                  code_hash, poll_token_hash, created_at, expires_at, status, code_display
+                ) VALUES('pendinghash', 'pendingpoll', ?, ?, 'pending', 'cipher')
+                """,
+                (old, old + 10),
+            )
+            pending_id = conn.execute("SELECT id FROM machine_link_codes WHERE code_hash = 'pendinghash'").fetchone()[0]
+            conn.execute(
+                "INSERT INTO machine_link_reviews(link_id, client_id, reviewed_at) VALUES(?, 1, ?)",
+                (pending_id, old),
+            )
+            conn.execute(
+                """
+                INSERT INTO machine_link_codes(
+                  code_hash, poll_token_hash, created_at, expires_at, status, approved_at, pending_key_ciphertext
+                ) VALUES('approvedhash', 'approvedpoll', ?, ?, 'approved', ?, 'secret-cipher')
+                """,
+                (old, old + 10, old),
+            )
+        token, digest = _poll_token()
+        created = http.post("/v1/machine-links", json={"poll_token_hash": digest})
+        assert created.status_code == 201, created.text
+        with module.db._connect(module.config.DB_PATH) as conn:
+            left_pending = conn.execute(
+                "SELECT COUNT(*) FROM machine_link_codes WHERE code_hash = 'pendinghash'"
+            ).fetchone()[0]
+            left_approved = conn.execute(
+                "SELECT COUNT(*) FROM machine_link_codes WHERE code_hash = 'approvedhash'"
+            ).fetchone()[0]
+            reviews = conn.execute(
+                "SELECT COUNT(*) FROM machine_link_reviews WHERE link_id = ?",
+                (pending_id,),
+            ).fetchone()[0]
+        assert left_pending == 0
+        assert left_approved == 0
+        assert reviews == 0
+        del key, token
+
+
+def test_link_code_hash_collision_generates_another_code(tmp_path, monkeypatch):
+    module = _load_app(tmp_path)
+    machines = module.db_machines if hasattr(module, "db_machines") else __import__("app.db_machines", fromlist=["*"])
+    import sys
+
+    db_machines = sys.modules["app.db_machines"]
+    colliding = "K7P4QD"
+    digest = hashlib.sha256(colliding.encode("ascii")).hexdigest()
+    with module.db._connect(module.config.DB_PATH) as conn:
+        conn.execute(
+            """
+            INSERT INTO machine_link_codes(
+              code_hash, poll_token_hash, created_at, expires_at, status
+            ) VALUES(?, 'oldpoll', 1, 1, 'delivered')
+            """,
+            (digest,),
+        )
+    calls = {"n": 0}
+    real = db_machines._new_link_code
+
+    def fake(conn):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return colliding, digest
+        return real(conn)
+
+    monkeypatch.setattr(db_machines, "_new_link_code", fake)
+    with TestClient(module.app) as http:
+        token, poll_digest = _poll_token()
+        created = http.post("/v1/machine-links", json={"poll_token_hash": poll_digest})
+        assert created.status_code == 201, created.text
+        assert created.json()["code"] != "K7P-4QD"
+        del token, machines
+
+
+def test_failed_attempt_limits_ignore_non_guessing_errors(tmp_path):
+    module = _load_app(tmp_path, SATSGATE_MACHINES_MAX_PER_ACCOUNT="1")
+    routes = sys.modules["app.machine_routes"]
+    routes.reset_limiters()
+    with TestClient(module.app) as http:
+        key = _account(http)
+        _register(http, key)
+        token, digest = _poll_token()
+        code = http.post("/v1/machine-links", json={"poll_token_hash": digest}).json()["code"]
+        http.post("/v1/machine-links/preview", headers=_headers(key), json={"code": code})
+        for _ in range(5):
+            bad_name = http.post(
+                "/v1/machine-links/approve",
+                headers=_headers(key),
+                json={"code": code, "name": "???"},
+            )
+            assert bad_name.status_code == 400 and bad_name.json()["error"] == "invalid_machine_name"
+        still = http.post("/v1/machine-links/approve", headers=_headers(key), json={"code": code, "name": "notebook"})
+        assert still.status_code == 409 and still.json()["error"] == "machine_limit"
+        again = http.post("/v1/machine-links/preview", headers=_headers(key), json={"code": code})
+        assert again.status_code == 200, again.text
+        del token
+
+
+def test_deny_does_not_claim_cancelled_when_nothing_changed(tmp_path):
+    module = _load_app(tmp_path)
+    with TestClient(module.app) as http:
+        key = _account(http)
+        token, digest = _poll_token()
+        code = http.post("/v1/machine-links", json={"poll_token_hash": digest}).json()["code"]
+        http.post("/v1/machine-links/preview", headers=_headers(key), json={"code": code})
+        http.post("/v1/machine-links/approve", headers=_headers(key), json={"code": code, "name": "notebook"})
+        denied = http.post("/v1/machine-links/deny", headers=_headers(key), json={"code": code})
+        assert denied.status_code == 404
+        assert denied.json()["detail"] == "No machine is waiting with that code. Check the code shown on the new machine."
+        polled = http.post("/v1/machine-links/poll", json={"code": code, "poll_token": token})
+        assert polled.json()["status"] == "approved"
+        token2, digest2 = _poll_token()
+        code2 = http.post("/v1/machine-links", json={"poll_token_hash": digest2}).json()["code"]
+        http.post("/v1/machine-links/preview", headers=_headers(key), json={"code": code2})
+        with module.db._connect(module.config.DB_PATH) as conn:
+            conn.execute(
+                "UPDATE machine_link_codes SET expires_at = 1 WHERE code_hash = ?",
+                (hashlib.sha256(code2.replace("-", "").encode("ascii")).hexdigest(),),
+            )
+        expired = http.post("/v1/machine-links/deny", headers=_headers(key), json={"code": code2})
+        assert expired.status_code == 410
+        assert expired.json()["detail"] == "That code expired. Run init again on that machine to get a new one."
+        del token2
+
+
+def test_attach_respects_installations_per_machine_cap(tmp_path):
+    module = _load_app(
+        tmp_path,
+        SATSGATE_INSTALLATIONS_MAX_PER_MACHINE="1",
+        SATSGATE_MACHINES_MAX_PER_ACCOUNT="50",
+    )
+    with TestClient(module.app) as http:
+        key = _account(http)
+        _project(http, key, "freight-api")
+        _project(http, key, "weather-api")
+        one_resp = _register(http, key)
+        assert one_resp.status_code == 201, one_resp.text
+        one = one_resp.json()
+        two_resp = _register(http, key, ref="sv-7f3a9c2e1b0d4e6f", name="srv-fletes")
+        assert two_resp.status_code == 201, two_resp.text
+        two = two_resp.json()
+        first = http.post(
+            "/v1/installations",
+            headers=_headers(one["machine_key"]),
+            json={"project": "freight-api"},
+        ).json()
+        http.post(
+            "/v1/installations",
+            headers=_headers(two["machine_key"]),
+            json={"project": "weather-api"},
+        )
+        http.delete(f"/v1/machines/{one['machine']['id']}", headers=_headers(key))
+        moved = http.post(
+            "/v1/installations/self/attach",
+            headers=_headers(first["installation_key"]),
+            json={"machine_id": two["machine"]["id"]},
+        )
+        assert moved.status_code == 409 and moved.json()["error"] == "installation_limit"
+
+
+def test_pending_ip_cap_releases_approved_codes(tmp_path):
+    module = _load_app(tmp_path, SATSGATE_MACHINE_LINK_MAX_PENDING_PER_IP="1")
+    routes = sys.modules["app.machine_routes"]
+    routes.reset_limiters()
+    with TestClient(module.app) as http:
+        key = _account(http)
+        token, digest = _poll_token()
+        first = http.post("/v1/machine-links", json={"poll_token_hash": digest})
+        assert first.status_code == 201, first.text
+        code = first.json()["code"]
+        blocked = http.post("/v1/machine-links", json={"poll_token_hash": hashlib.sha256(b"other-token-value-32bytes!!!!").hexdigest()})
+        assert blocked.status_code == 429
+        http.post("/v1/machine-links/preview", headers=_headers(key), json={"code": code})
+        approved = http.post("/v1/machine-links/approve", headers=_headers(key), json={"code": code, "name": "notebook"})
+        assert approved.status_code == 200, approved.text
+        token2, digest2 = _poll_token()
+        second = http.post("/v1/machine-links", json={"poll_token_hash": digest2})
+        assert second.status_code == 201, second.text
+        del token, token2

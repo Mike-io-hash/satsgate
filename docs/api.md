@@ -638,6 +638,8 @@ Errors use `{"ok": false, "error", "detail", "fix"}`. Timestamps are Unix second
 
 Idempotent on `machine_ref`. A new machine returns `201` and `machine_key` once. An existing active machine returns `200` and `created: false`. Unknown projects are listed in `skipped` with `reason: "project_not_found"`. Stored configuration is never overwritten, and prices are never changed. A removed machine returns `409 machine_removed` with detail `This machine was removed from the account. Link it again with a new link code.`
 
+An installation created by register has no installation key until the client calls `POST /v1/installations` with `reissue_key: true`.
+
 ### List, read, rename, remove
 
 - `GET /v1/machines` lists active machines, oldest first, and `pending_links` for codes this account previewed.

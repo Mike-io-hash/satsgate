@@ -1115,7 +1115,7 @@ def _migrate_machines(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_link_reviews_client ON machine_link_reviews(client_id, reviewed_at)"
     )
-    # Display form of a still-pending code, so GET /v1/machines can list codes this account previewed.
+    # Encrypted display form of a still-pending code. Lookup uses only the SHA-256 of the normalized code.
     _add_column(conn, "machine_link_codes", "code_display", "ALTER TABLE machine_link_codes ADD COLUMN code_display TEXT")
     _add_column(conn, "api_keys", "machine_id", "ALTER TABLE api_keys ADD COLUMN machine_id INTEGER")
     _add_column(conn, "api_keys", "installation_id", "ALTER TABLE api_keys ADD COLUMN installation_id INTEGER")

@@ -712,17 +712,20 @@ def list_machines(db_path: str, *, client_id: int, caller_machine_id: int | None
             """,
             (int(client_id), now),
         ).fetchall()
-    pending_links = [
-        {
-            "code": row["code_display"],
-            "suggested_name": row["suggested_name"],
-            "requested_at": int(row["created_at"]),
-            "expires_at": int(row["expires_at"]),
-            "reviewed_at": int(row["reviewed_at"]),
-        }
-        for row in pending
-        if row["code_display"]
-    ]
+    pending_links = []
+    for row in pending:
+        shown = _decrypt_display(row["code_display"])
+        if not shown:
+            continue
+        pending_links.append(
+            {
+                "code": shown,
+                "suggested_name": row["suggested_name"],
+                "requested_at": int(row["created_at"]),
+                "expires_at": int(row["expires_at"]),
+                "reviewed_at": int(row["reviewed_at"]),
+            }
+        )
     return {"ok": True, "machines": machines, "pending_links": pending_links}
 
 
@@ -945,6 +948,25 @@ def rotate_machine_key(db_path: str, *, client_id: int, machine_id: int) -> dict
     return {"ok": True, "machine_key": fresh, "prefix": prefix, "machine": _machine_view(row)}
 
 
+def _encrypt_display(display: str) -> str | None:
+    key = config.site_secret_key()
+    if key is None:
+        return None
+    return site_secret.encrypt_origin_secret(display, key)
+
+
+def _decrypt_display(blob: str | None) -> str | None:
+    if not blob:
+        return None
+    key = config.site_secret_key()
+    if key is None:
+        return None
+    try:
+        return site_secret.decrypt_origin_secret(str(blob), key)
+    except site_secret.SiteSecretError:
+        return None
+
+
 def cleanup_link_codes(conn, now: int) -> None:
     cutoff = now - _DAY
     rows = conn.execute(
@@ -954,10 +976,12 @@ def cleanup_link_codes(conn, now: int) -> None:
           (status = 'expired' AND expires_at < ?)
           OR (status = 'cancelled' AND expires_at < ?)
           OR (status = 'delivered' AND delivered_at IS NOT NULL AND delivered_at < ?)
+          OR (status = 'pending' AND expires_at < ?)
+          OR (status = 'approved' AND COALESCE(delivered_at, approved_at) < ?)
         )
         LIMIT ?
         """,
-        (cutoff, cutoff, cutoff, _CLEANUP_LIMIT),
+        (cutoff, cutoff, cutoff, cutoff, cutoff, _CLEANUP_LIMIT),
     ).fetchall()
     ids = [int(row["id"]) for row in rows]
     if not ids:
@@ -1017,17 +1041,44 @@ def create_link_code(db_path: str, *, poll_token_hash: str, suggested_name: str 
                     "That poll token hash was already used.",
                     "Generate a new poll token and call POST /v1/machine-links again.",
                 )
-            normalized, digest = _new_link_code(conn)
-            display = format_link_code(normalized)
-            conn.execute(
-                """
-                INSERT INTO machine_link_codes(
-                  code_hash, poll_token_hash, suggested_name, created_at, expires_at,
-                  bad_poll_attempts, status, code_display
-                ) VALUES(?, ?, ?, ?, ?, 0, 'pending', ?)
-                """,
-                (digest, poll_token_hash, cleaned_suggested, now, now + ttl, display),
-            )
+            display = None
+            inserted = False
+            for _ in range(20):
+                normalized, digest = _new_link_code(conn)
+                display = format_link_code(normalized)
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO machine_link_codes(
+                          code_hash, poll_token_hash, suggested_name, created_at, expires_at,
+                          bad_poll_attempts, status, code_display
+                        ) VALUES(?, ?, ?, ?, ?, 0, 'pending', ?)
+                        """,
+                        (
+                            digest,
+                            poll_token_hash,
+                            cleaned_suggested,
+                            now,
+                            now + ttl,
+                            _encrypt_display(display),
+                        ),
+                    )
+                    inserted = True
+                    break
+                except sqlite3.IntegrityError:
+                    taken_hash = conn.execute(
+                        "SELECT 1 FROM machine_link_codes WHERE code_hash = ?",
+                        (digest,),
+                    ).fetchone()
+                    if taken_hash is None:
+                        raise
+            if not inserted or display is None:
+                raise MachineError(
+                    "link_code_unavailable",
+                    503,
+                    "A link code could not be created right now.",
+                    "Wait a few seconds and call POST /v1/machine-links again.",
+                )
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
@@ -1052,7 +1103,11 @@ def _load_link(conn, normalized: str):
 def _expire_if_needed(conn, row, now: int):
     if row["status"] == "pending" and int(row["expires_at"]) <= now:
         conn.execute(
-            "UPDATE machine_link_codes SET status = 'expired' WHERE id = ? AND status = 'pending'",
+            """
+            UPDATE machine_link_codes
+            SET status = 'expired', code_display = NULL
+            WHERE id = ? AND status = 'pending'
+            """,
             (int(row["id"]),),
         )
         return conn.execute("SELECT * FROM machine_link_codes WHERE id = ?", (int(row["id"]),)).fetchone()
@@ -1093,8 +1148,13 @@ def poll_link_code(db_path: str, *, code: str, poll_token: str) -> dict:
                 attempts = int(row["bad_poll_attempts"]) + 1
                 status = "cancelled" if attempts >= 5 and row["status"] == "pending" else row["status"]
                 conn.execute(
-                    "UPDATE machine_link_codes SET bad_poll_attempts = ?, status = ? WHERE id = ?",
-                    (attempts, status, int(row["id"])),
+                    """
+                    UPDATE machine_link_codes
+                    SET bad_poll_attempts = ?, status = ?,
+                        code_display = CASE WHEN ? = 'cancelled' THEN NULL ELSE code_display END
+                    WHERE id = ?
+                    """,
+                    (attempts, status, status, int(row["id"])),
                 )
                 conn.execute("COMMIT")
                 raise MachineError(
@@ -1274,7 +1334,8 @@ def approve_link_code(
                 """
                 UPDATE machine_link_codes
                 SET status = 'approved', approved_at = ?, client_id = ?, machine_id = ?,
-                    approved_by_machine_id = ?, machine_name = ?, pending_key_ciphertext = ?
+                    approved_by_machine_id = ?, machine_name = ?, pending_key_ciphertext = ?,
+                    code_display = NULL
                 WHERE id = ? AND status = 'pending'
                 """,
                 (now, int(client_id), machine_id, approved_by_machine_id, label, ciphertext, int(row["id"])),
@@ -1326,12 +1387,25 @@ def deny_link_code(db_path: str, *, client_id: int, code: str) -> dict:
                     "Preview the code with POST /v1/machine-links/preview, then deny it.",
                 )
             row = _expire_if_needed(conn, row, now)
-            if row["status"] == "pending":
-                conn.execute(
-                    "UPDATE machine_link_codes SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
-                    (int(row["id"]),),
-                )
+            if row["status"] == "expired":
+                conn.execute("COMMIT")
+                raise MachineError("link_code_expired", 410, LINK_EXPIRED_DETAIL, LINK_EXPIRED_DETAIL)
+            if row["status"] != "pending":
+                raise MachineError("link_code_not_found", 404, LINK_MISSING_DETAIL, "Check the code shown on the new machine.")
+            conn.execute(
+                """
+                UPDATE machine_link_codes
+                SET status = 'cancelled', code_display = NULL
+                WHERE id = ? AND status = 'pending'
+                """,
+                (int(row["id"]),),
+            )
             conn.execute("COMMIT")
+        except MachineError as exc:
+            if exc.code == "link_code_expired":
+                raise
+            conn.execute("ROLLBACK")
+            raise
         except Exception:
             conn.execute("ROLLBACK")
             raise
@@ -1580,6 +1654,19 @@ def attach_installation(db_path: str, *, client_id: int, installation_id: int, m
                     "That machine already has an installation of this project.",
                     "Use the existing installation on that machine, or attach a different machine.",
                 )
+            if not same:
+                cap = int(config.INSTALLATIONS_MAX_PER_MACHINE)
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM installations WHERE machine_id = ? AND deleted_at IS NULL",
+                    (int(machine_id),),
+                ).fetchone()
+                if count and int(count[0]) >= cap:
+                    raise MachineError(
+                        "installation_limit",
+                        409,
+                        f"This machine already has {cap} installations, the most it can have.",
+                        "Remove an installation you no longer need, then try again.",
+                    )
             if not same:
                 conn.execute(
                     "UPDATE installations SET machine_id = ? WHERE id = ?",

@@ -67,11 +67,15 @@ class _PendingByIp:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._items: dict[str, dict[str, int]] = {}
+        self._by_code: dict[str, str] = {}
 
     def count(self, ip: str, now: int) -> int:
         with self._lock:
             bucket = self._items.get(ip) or {}
             live = {code: exp for code, exp in bucket.items() if exp > now}
+            for code in list(bucket):
+                if code not in live:
+                    self._by_code.pop(code, None)
             if live:
                 self._items[ip] = live
             elif ip in self._items:
@@ -82,16 +86,30 @@ class _PendingByIp:
         with self._lock:
             bucket = self._items.setdefault(ip, {})
             bucket[code] = int(expires_at)
+            self._by_code[code] = ip
+
+    def drop(self, code: str) -> None:
+        with self._lock:
+            ip = self._by_code.pop(code, None)
+            if ip is None:
+                return
+            bucket = self._items.get(ip)
+            if bucket is not None:
+                bucket.pop(code, None)
+                if not bucket:
+                    del self._items[ip]
 
     def reset(self) -> None:
         with self._lock:
             self._items.clear()
+            self._by_code.clear()
 
 
 FAIL_ACCOUNT = _Window(_FAIL_WINDOW, _FAIL_MAX)
 FAIL_IP = _Window(_FAIL_WINDOW, _FAIL_MAX)
 FAIL_GLOBAL = _Window(_GLOBAL_WINDOW, _GLOBAL_MAX)
 PENDING_IP = _PendingByIp()
+_GUESS_ERRORS = frozenset({"link_code_not_found", "link_code_expired"})
 
 
 def reset_limiters() -> None:
@@ -412,9 +430,15 @@ def v1_machine_links_create(body: LinkRequestIn, request: Request):
 def v1_machine_links_poll(body: LinkPollIn):
     """Poll a link code with the poll token. Delivers the machine key once, plus a short grace."""
     try:
-        return db_machines.poll_link_code(config.DB_PATH, code=body.code, poll_token=body.poll_token)
+        payload = db_machines.poll_link_code(config.DB_PATH, code=body.code, poll_token=body.poll_token)
     except MachineError as exc:
         return _error(exc)
+    if payload.get("status") != "pending":
+        try:
+            PENDING_IP.drop(db_machines.format_link_code(db_machines.normalize_link_code(body.code)))
+        except MachineError:
+            pass
+    return payload
 
 
 @router.post("/v1/machine-links/preview")
@@ -434,7 +458,13 @@ def v1_machine_links_preview(
     try:
         return db_machines.preview_link_code(config.DB_PATH, client_id=auth.client.id, code=body.code)
     except MachineError as exc:
-        _record_fail(auth.client.id, ip)
+        if exc.code in _GUESS_ERRORS:
+            _record_fail(auth.client.id, ip)
+        if exc.code == "link_code_expired":
+            try:
+                PENDING_IP.drop(db_machines.format_link_code(db_machines.normalize_link_code(body.code)))
+            except MachineError:
+                pass
         return _error(exc)
 
 
@@ -459,7 +489,7 @@ def v1_machine_links_approve(
     if paused is not None:
         return paused
     try:
-        return db_machines.approve_link_code(
+        payload = db_machines.approve_link_code(
             config.DB_PATH,
             client_id=auth.client.id,
             code=body.code,
@@ -467,8 +497,19 @@ def v1_machine_links_approve(
             approved_by_machine_id=auth.machine_id,
         )
     except MachineError as exc:
-        _record_fail(auth.client.id, ip)
+        if exc.code in _GUESS_ERRORS:
+            _record_fail(auth.client.id, ip)
+        if exc.code == "link_code_expired":
+            try:
+                PENDING_IP.drop(db_machines.format_link_code(db_machines.normalize_link_code(body.code)))
+            except MachineError:
+                pass
         return _error(exc)
+    try:
+        PENDING_IP.drop(db_machines.format_link_code(db_machines.normalize_link_code(body.code)))
+    except MachineError:
+        pass
+    return payload
 
 
 @router.post("/v1/machine-links/deny")
@@ -486,10 +527,21 @@ def v1_machine_links_deny(
     if blocked is not None:
         return blocked
     try:
-        return db_machines.deny_link_code(config.DB_PATH, client_id=auth.client.id, code=body.code)
+        payload = db_machines.deny_link_code(config.DB_PATH, client_id=auth.client.id, code=body.code)
     except MachineError as exc:
-        _record_fail(auth.client.id, ip)
+        if exc.code in _GUESS_ERRORS:
+            _record_fail(auth.client.id, ip)
+        if exc.code == "link_code_expired":
+            try:
+                PENDING_IP.drop(db_machines.format_link_code(db_machines.normalize_link_code(body.code)))
+            except MachineError:
+                pass
         return _error(exc)
+    try:
+        PENDING_IP.drop(db_machines.format_link_code(db_machines.normalize_link_code(body.code)))
+    except MachineError:
+        pass
+    return payload
 
 
 @router.post("/v1/installations")
