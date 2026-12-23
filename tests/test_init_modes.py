@@ -143,11 +143,25 @@ def test_human_picks_protect_or_sdk_and_an_invalid_answer_is_asked_again(core: C
     _closing(out, modes.closing_lines("sdk", "api", summary))
 
 
+class _AccountNoThenEof:
+    def __init__(self) -> None:
+        self._answered = False
+
+    def isatty(self) -> bool:
+        return True
+
+    def readline(self) -> str:
+        if not self._answered:
+            self._answered = True
+            return "n\n"
+        return ""
+
+
 def test_eof_on_the_mode_question_is_the_proxy(core: Core, work: Path) -> None:
     code, _body, out, err = invoke(
         work,
         core.transport,
-        stdin=_Eof(),
+        stdin=_AccountNoThenEof(),
         json_mode=False,
         usdc="off",
         framework=None,

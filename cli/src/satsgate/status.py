@@ -359,6 +359,11 @@ def _collect_account_scope(
             "path": row["path"],
             "usage": row["usage"],
             "kind": row["kind"],
+            "installation_id": row.get("installation_id"),
+            "machine_id": row.get("machine_id"),
+            "machine_name": row.get("machine_name"),
+            "remote": row.get("remote"),
+            "on_machine": row.get("on_machine"),
         }
         for row in built
     ]
@@ -1123,10 +1128,17 @@ def dashboard_screen(
             index = int(picked)
             if 1 <= index <= len(projects):
                 chosen = projects[index - 1]
-                path = chosen.get("path") if isinstance(chosen, dict) else None
+                if not isinstance(chosen, dict):
+                    chosen = {}
+                path = chosen.get("path")
                 if path and Path(str(path)).is_dir():
                     return Goto("project", Path(str(path)))
-                installation_id = chosen.get("installation_id") if isinstance(chosen, dict) else None
+                installation_id = chosen.get("installation_id")
+                if not installation_id:
+                    panel = body.get("_panel_rows") if isinstance(body.get("_panel_rows"), list) else []
+                    if 1 <= index <= len(panel) and isinstance(panel[index - 1], dict):
+                        installation_id = panel[index - 1].get("installation_id")
+                        chosen = panel[index - 1]
                 if installation_id:
                     return Goto("remote_project", Path(str(installation_id)))
                 name = chosen.get("name") if isinstance(chosen, dict) else ""

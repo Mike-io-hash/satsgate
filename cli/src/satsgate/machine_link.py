@@ -24,7 +24,7 @@ def ask_yn(console: _Console, prompt: str) -> str:
     while True:
         raw = console.ask(prompt)
         if raw == "":
-            return "n"
+            raise EOFError
         answer = raw.strip().lower()
         if answer in {"y", "n"}:
             return answer
@@ -75,7 +75,7 @@ def show_denied(console: _Console) -> None:
 
 def announce_linked(console: _Console, name: str) -> None:
     folder = machine_store.saved_key_message()
-    console.say(f"This machine is linked to your Satsgate account as {name}.")
+    console.say(f"✓ This machine is linked to your Satsgate account as {name}.")
     console.say("The Dashboard on this machine shows all your machines and projects.")
     console.say(folder)
 

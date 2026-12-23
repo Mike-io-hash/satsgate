@@ -13,7 +13,8 @@ from satsgate.closing import DASHBOARD_NAV_TEXT, emit_menu
 from satsgate.context import ContextError, require_account_key
 from satsgate.coreapi import ApiError
 from satsgate.envelope import finish
-from satsgate.init import DEFAULT_API, _Console, _tty, validate_api_url
+from satsgate.coreurl import resolve_core_url
+from satsgate.init import _Console, _tty, validate_api_url
 from satsgate.ui import Ui
 
 ASK_YN = "Please answer y or n."
@@ -67,7 +68,7 @@ def _emit(console: _Console, body: dict[str, Any], *, human: bool, stdout: TextI
 
 
 def _api_url(options: MachinesOptions) -> str:
-    return (options.api_url or "").strip() or DEFAULT_API
+    return resolve_core_url(options.api_url)
 
 
 def _session(api_url: str, transport: Any) -> tuple[str, dict[str, Any] | None]:
@@ -105,7 +106,7 @@ def _ask_yn(console: _Console, prompt: str) -> str:
     while True:
         raw = console.ask(prompt)
         if raw == "":
-            return "n"
+            raise EOFError
         answer = raw.strip().lower()
         if answer in {"y", "n"}:
             return answer
@@ -223,7 +224,12 @@ def _approve_code(
         typed = console.ask(f"Machine name [{suggested}]: ").strip()
         if typed:
             chosen = typed
-        answer = _ask_yn(console, APPROVE_PROMPT)
+        try:
+            answer = _ask_yn(console, APPROVE_PROMPT)
+        except EOFError:
+            return _body(ok=True, exit_code=0, status="stopped", _lines=["Stopped. Nothing was changed."])
+        except KeyboardInterrupt:
+            raise
         if answer == "n":
             denied = machines.keyed(
                 api_url, "POST", "/v1/machine-links/deny", key=key, transport=transport, json_body={"code": code}
@@ -250,7 +256,7 @@ def _approve_code(
         exit_code=0,
         status="approved",
         machine=machine,
-        _lines=[f"Approved. {linked} is now linked to your Satsgate account."],
+        _lines=[f"✓ Approved. {linked} is now linked to your Satsgate account."],
     )
 
 
@@ -285,7 +291,9 @@ def run_machines(
         if human and options.interactive:
             from satsgate.navigation import run_session
 
-            return run_session("machines", stdin=stdin, stdout=stdout, stderr=stderr, transport=transport)
+            return run_session(
+                "machines", stdin=stdin, stdout=stdout, stderr=stderr, transport=transport, options=options
+            )
         try:
             status, payload = _list_payload(api_url, key, transport)
         except ApiError as exc:
@@ -411,10 +419,38 @@ def run_machines(
     return _emit(console, _fail("invalid_arguments", "Unknown machines action.", f"{prefix} help --json", 2), human=human, stdout=stdout)
 
 
-def _machine_plain(detail: dict[str, Any], *, this_id: int | None) -> list[str]:
+def _usage_by_project(api_url: str, key: str, transport: Any) -> dict[str, dict[str, Any]]:
+    try:
+        status, payload = machines.keyed(api_url, "GET", "/v1/projects", key=key, transport=transport)
+    except ApiError:
+        return {}
+    if status >= 400:
+        return {}
+    found: dict[str, dict[str, Any]] = {}
+    for item in payload.get("projects") or []:
+        if isinstance(item, dict) and item.get("name") and isinstance(item.get("usage"), dict):
+            found[str(item["name"])] = item["usage"]
+    return found
+
+
+def _usage_text(usage: dict[str, Any] | None) -> str:
+    if not isinstance(usage, dict):
+        return ""
+    free = int(usage.get("free_unlocks") or 0)
+    paid = int(usage.get("paid_unlocks") or 0)
+    return f"{free} free, {paid} paid this month"
+
+
+def _machine_plain(
+    detail: dict[str, Any],
+    *,
+    this_id: int | None,
+    usage_by_project: dict[str, dict[str, Any]] | None = None,
+) -> list[str]:
     name = str(detail.get("name") or "machine")
     installs = detail.get("installations") if isinstance(detail.get("installations"), list) else []
     count = len(installs)
+    usage_by_project = usage_by_project or {}
     if this_id is not None and int(detail.get("id") or 0) == this_id:
         subtitle = f"this machine · {machines.project_count_label(count)}"
     elif detail.get("last_seen_at"):
@@ -429,17 +465,28 @@ def _machine_plain(detail: dict[str, Any], *, this_id: int | None) -> list[str]:
             continue
         mode = str(item.get("mode") or "proxy")
         kind = str(item.get("kind") or "api")
-        lines.append(f"  {index}) {item.get('project')} · {account_store.mode_label(mode, kind)} · configured")
+        row = f"  {index}) {item.get('project')} · {account_store.mode_label(mode, kind)} · configured"
+        usage = _usage_text(usage_by_project.get(str(item.get("project") or "")))
+        if usage:
+            row = f"{row} · {usage}"
+        lines.append(row)
     lines.extend(["", DASHBOARD_NAV_TEXT])
     return lines
 
 
-def machines_screen(*, stdin: TextIO, stdout: TextIO, stderr: TextIO, transport: Any = None) -> Any:
+def machines_screen(
+    *,
+    stdin: TextIO,
+    stdout: TextIO,
+    stderr: TextIO,
+    transport: Any = None,
+    api_url: str | None = None,
+) -> Any:
     from satsgate.navigation import Exit, Goto
 
     human = True
     console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
-    api_url = DEFAULT_API
+    api_url = resolve_core_url(api_url)
     try:
         key, _machine = _session(api_url, transport)
         status, payload = _list_payload(api_url, key, transport)
@@ -469,16 +516,24 @@ def machines_screen(*, stdin: TextIO, stdout: TextIO, stderr: TextIO, transport:
             return Goto("dashboard")
         if answer in {"a", "approve"}:
             code = console.ask(LINK_CODE_PROMPT).strip()
-            body = _approve_code(
-                console,
-                api_url=api_url,
-                key=key,
-                code=code,
-                name=None,
-                transport=transport,
-                human=True,
-                confirm=True,
-            )
+            try:
+                body = _approve_code(
+                    console,
+                    api_url=api_url,
+                    key=key,
+                    code=code,
+                    name=None,
+                    transport=transport,
+                    human=True,
+                    confirm=True,
+                )
+            except KeyboardInterrupt:
+                stdout.write("\n")
+                return Exit(0)
+            if body.get("status") == "stopped":
+                for line in body.get("_lines") or []:
+                    console.say(str(line))
+                return Goto("machines")
             if body.get("exit_code") == 0:
                 for line in body.get("_lines") or []:
                     console.say(str(line))
@@ -494,11 +549,19 @@ def machines_screen(*, stdin: TextIO, stdout: TextIO, stderr: TextIO, transport:
         console.say(note)
 
 
-def machine_screen(machine_id: int, *, stdin: TextIO, stdout: TextIO, stderr: TextIO, transport: Any = None) -> Any:
+def machine_screen(
+    machine_id: int,
+    *,
+    stdin: TextIO,
+    stdout: TextIO,
+    stderr: TextIO,
+    transport: Any = None,
+    api_url: str | None = None,
+) -> Any:
     from satsgate.navigation import Exit, Goto
 
     console = _Console(stdin, stdout, stderr, human=True, ui=Ui.for_streams(stdout, stderr, human=True))
-    api_url = DEFAULT_API
+    api_url = resolve_core_url(api_url)
     try:
         key, _machine = _session(api_url, transport)
         status, detail = machines.keyed(api_url, "GET", f"/v1/machines/{int(machine_id)}", key=key, transport=transport)
@@ -509,7 +572,8 @@ def machine_screen(machine_id: int, *, stdin: TextIO, stdout: TextIO, stderr: Te
         console.show_error(machines.error_detail(detail, "Could not read that machine."))
         return Exit(3)
     this_id = _this_id()
-    lines = _machine_plain(detail, this_id=this_id)
+    usage_by_project = _usage_by_project(api_url, key, transport)
+    lines = _machine_plain(detail, this_id=this_id, usage_by_project=usage_by_project)
     name = str(detail.get("name") or "machine")
     installs = [item for item in (detail.get("installations") or []) if isinstance(item, dict)]
     if console.ui.rich:

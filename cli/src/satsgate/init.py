@@ -214,6 +214,7 @@ class _Run:
     key_scope: str | None = None
     link_pending: dict[str, Any] | None = None
     link_prompt_done: bool = False
+    sdk_transport: Any = None
 
 
 class _Console:
@@ -3512,7 +3513,26 @@ def _where_service_runs_lines(run: _Run) -> list[str]:
     ]
 
 
+def _store_installation_config(run: _Run) -> None:
+    if not run.api_url or not run.account_key:
+        return
+    root = Path(run.options.cwd) if run.options is not None and run.options.cwd is not None else Path.cwd()
+    from satsgate.machines import store_project_config
+
+    try:
+        store_project_config(
+            run.api_url,
+            run.account_key,
+            root,
+            installation_id=run.installation_id,
+            transport=run.sdk_transport,
+        )
+    except Exception:
+        return
+
+
 def _finish_success(run: _Run, console: _Console) -> None:
+    _store_installation_config(run)
     if run.account_key:
         run.account = {
             "client_id": run.client_id,
@@ -3550,7 +3570,7 @@ def _finish_success(run: _Run, console: _Console) -> None:
         if run.mode in {"protect", "sdk", "gate"}:
             for line in _referral_closing(run):
                 _out(console, "share", line)
-        if console.human:
+        if console.human and console.closing is None:
             for line in _where_service_runs_lines(run):
                 _out(console, "plain", line)
         if _print_proxy_groups(console, run):
@@ -5459,7 +5479,17 @@ def _link_or_create_account(
     copied_other = bool(env_key and env_key.startswith("sgp_"))
     if console.human:
         machine_link.show_account_card(console)
-        answer = machine_link.ask_yn(console, machine_link.ACCOUNT_PROMPT)
+        try:
+            answer = machine_link.ask_yn(console, machine_link.ACCOUNT_PROMPT)
+        except EOFError:
+            console.say("Stopped. No account was created. Run init again and answer y or n.")
+            run.exit_code = 3
+            run.status = "stopped"
+            run.error = {
+                "code": "stopped",
+                "message": "Stopped. No account was created. Run init again and answer y or n.",
+            }
+            return False
         if answer == "y":
             saved = machine_link.start_human_link(console, api_url, transport=transport)
             if saved is None:
@@ -5487,6 +5517,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     supplied_public = options.public_url
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     sdk_transport, proxy_transport = _split_transport(transport)
+    run.sdk_transport = sdk_transport
     raw_url = (options.api_url or os.environ.get("SATSGATE_API_URL") or DEFAULT_API).strip()
     problem = validate_api_url(raw_url)
     run.api_url = raw_url
@@ -6024,7 +6055,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             run.account_key = saved_key_use
             run.client_id = int((body or {}).get("client_id") or 0)
             _apply_referral(run, raw_url, saved_key_use, sdk_transport)
-        if run.key_scope != "installation":
+        if run.key_scope != "installation" and account_store.account_path().exists():
             run.files[account_store.user_dir_display() + "account.env"] = "unchanged"
         ignore = root / ".satsgate" / ".gitignore"
         if ignore.exists():

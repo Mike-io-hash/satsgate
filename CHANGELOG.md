@@ -16,7 +16,7 @@ Core 0.23.1. Two small machine-link and installation-key fixes. No database sche
 - Repeated `POST /v1/installations` with `reissue_key: true` revokes the previous installation keys and leaves exactly one active key.
 
 ### Added
-- `PATCH /v1/projects/{name}` with `{"name": "quotes-api"}` renames an active project. Installation rows keep the same project id.
+- `PATCH /v1/projects/{name}` with `{"name": "quotes-api"}` renames an active project. Installation rows keep the same project id. Account keys and machine keys may rename; project keys and restricted keys get 403. After a remote rename, the owner machine keeps the old name in its local `projects.json` and `.satsgate/project.json`.
 
 ## [Package release] - 2026-12-23
 
@@ -28,6 +28,8 @@ CLI `satsgate` 0.19.0. Global account with machines, one-time link codes, a Dash
 - `satsgate machines` lists, shows, approves, denies, renames, and removes machines.
 - The Dashboard lists machines, then projects. A project on another machine opens a remote Project Menu.
 - On a server without a browser, USDC connect shows the link to copy and polls until the wallet is connected.
+- After `init`, and after an existing `sg_` machine registers itself, the CLI stores that installation's config in Satsgate so a remote Project Menu can read it.
+- Machines screens, the remote Project Menu, and `project list` honor `SATSGATE_API_URL` the same way as the rest of the CLI.
 
 ## [0.23.0] - 2026-12-23
 

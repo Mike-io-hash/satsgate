@@ -13,7 +13,8 @@ from satsgate.closing import emit_menu
 from satsgate.context import ContextError, optional_account_key, require_account_key
 from satsgate.coreapi import ApiError, raise_for_status, request
 from satsgate.envelope import finish
-from satsgate.init import DEFAULT_API, _Console, _tty, validate_api_url
+from satsgate.coreurl import resolve_core_url
+from satsgate.init import _Console, _tty, validate_api_url
 from satsgate.ui import Ui
 
 
@@ -140,7 +141,7 @@ def run_project(
             header = None
         if header:
             console.say(header)
-    api_url = (options.api_url or "").strip() or DEFAULT_API
+    api_url = resolve_core_url(options.api_url)
     problem = validate_api_url(api_url)
     if problem:
         return _emit(console, _fail("bad_api_url", problem, f"{prefix} project list --json", 2), human=human, stdout=stdout)

@@ -64,6 +64,8 @@ _PILL = {
     "red": "97;101;1",
 }
 _USAGE_PHRASE = re.compile(r"\d+ free, \d+ paid this month")
+_EXPIRES_PHRASE = re.compile(r"expires in (?:less than 1 min|\d+ min)")
+_STORED_CONFIG = re.compile(r"stored config")
 
 
 def strip_ansi(text: str) -> str:
@@ -187,7 +189,9 @@ class Ui:
     @staticmethod
     def _protect(text: str) -> str:
         text = _COMMAND.sub(lambda m: m.group(0).replace(" ", "\u00a0"), text)
-        return _USAGE_PHRASE.sub(lambda m: m.group(0).replace(" ", "\u00a0"), text)
+        text = _USAGE_PHRASE.sub(lambda m: m.group(0).replace(" ", "\u00a0"), text)
+        text = _EXPIRES_PHRASE.sub(lambda m: m.group(0).replace(" ", "\u00a0"), text)
+        return _STORED_CONFIG.sub(lambda m: m.group(0).replace(" ", "\u00a0"), text)
 
     def wrap(self, text: str, width: int, hang: str = "  ") -> list[str]:
         rows = textwrap.wrap(
@@ -198,7 +202,21 @@ class Ui:
             break_on_hyphens=False,
             replace_whitespace=False,
         )
-        return [row.replace("\u00a0", " ") for row in rows] or [""]
+        fitted: list[str] = []
+        for row in rows or [""]:
+            plain = row.replace("\u00a0", " ")
+            if len(plain) <= width or ("http://" not in plain and "https://" not in plain):
+                fitted.append(plain)
+                continue
+            start = 0
+            first = True
+            while start < len(plain):
+                limit = width if first else max(width - len(hang), 1)
+                chunk = plain[start : start + limit]
+                fitted.append(chunk if first else hang + chunk)
+                start += limit
+                first = False
+        return fitted or [""]
 
     @staticmethod
     def _hang(line: str, default: str = "  ") -> str:

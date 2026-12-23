@@ -8,6 +8,7 @@ import secrets
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import yaml
 
@@ -264,6 +265,7 @@ def maybe_register_existing(
         machine_ref=ref,
         core_url=api_url if api_url.rstrip("/") != account_store.DEFAULT_CORE else None,
     )
+    store_local_installation_configs(api_url, machine_key, transport=transport)
     return machine_store.read_machine()
 
 
@@ -297,6 +299,90 @@ def register_new_machine(api_url: str, key: str, *, transport: Any = None) -> di
         core_url=api_url if api_url.rstrip("/") != account_store.DEFAULT_CORE else None,
     )
     return machine_store.read_machine()
+
+
+def _installation_id_for(
+    api_url: str,
+    key: str,
+    *,
+    project: str,
+    machine_id: int | None,
+    transport: Any = None,
+) -> int | None:
+    path = "/v1/installations"
+    query = []
+    if project:
+        query.append(f"project={quote(project)}")
+    if machine_id is not None:
+        query.append(f"machine_id={int(machine_id)}")
+    if query:
+        path = path + "?" + "&".join(query)
+    status, listed = keyed(api_url, "GET", path, key=key, transport=transport)
+    if status >= 400:
+        return None
+    for item in listed.get("installations") or []:
+        if isinstance(item, dict) and str(item.get("project") or "") == project:
+            found = item.get("id")
+            if found is not None:
+                return int(found)
+    return None
+
+
+def store_project_config(
+    api_url: str,
+    key: str,
+    root: Path,
+    *,
+    installation_id: int | None = None,
+    transport: Any = None,
+) -> bool:
+    """Write this folder's real config to Satsgate so a remote Project Menu can read it."""
+    document = local_config(root)
+    if document is None:
+        return False
+    recorded = account_store.read_project(root) or {}
+    project = str(recorded.get("name") or "")
+    machine = machine_store.read_machine()
+    machine_id = int(machine["id"]) if machine and machine.get("id") is not None else None
+    found = installation_id
+    if found is None and project:
+        found = _installation_id_for(api_url, key, project=project, machine_id=machine_id, transport=transport)
+    if found is None:
+        return False
+    status, current = keyed(
+        api_url, "GET", f"/v1/installations/{int(found)}/config", key=key, transport=transport
+    )
+    revision = current.get("revision") if status < 400 else None
+    stored = current.get("config") if status < 400 and isinstance(current.get("config"), dict) else None
+    if stored == document:
+        return True
+    put_status, _body = keyed(
+        api_url,
+        "PUT",
+        f"/v1/installations/{int(found)}/config",
+        key=key,
+        transport=transport,
+        json_body={"config": document, "base_revision": revision, "summary": "Saved by init"},
+    )
+    return put_status < 400
+
+
+def store_local_installation_configs(api_url: str, key: str, *, transport: Any = None) -> None:
+    """After an automatic machine registration, store each local project's config."""
+    for name, folder in account_store.read_projects().items():
+        path = Path(folder)
+        if not path.is_dir():
+            continue
+        recorded = account_store.read_project(path) or {}
+        project = str(recorded.get("name") or name)
+        machine = machine_store.read_machine()
+        machine_id = int(machine["id"]) if machine and machine.get("id") is not None else None
+        installation_id = _installation_id_for(
+            api_url, key, project=project, machine_id=machine_id, transport=transport
+        )
+        store_project_config(
+            api_url, key, path, installation_id=installation_id, transport=transport
+        )
 
 
 def new_poll_token() -> tuple[str, str]:

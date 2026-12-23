@@ -769,6 +769,7 @@ def finish(run: Any, options: Any, console: Any, root: Path, peeked: dict, sdk_t
         setup._fail(run, code="payee_flagged", step="gate", message="No site was changed. " + setup._BLOCKED_NEXT_STEP, exit_code=3, status="payee_flagged")
         return
     recorded = read_gate_file(root) or {}
+    run.sdk_transport = sdk_transport
     api = SitesApi(raw_url, run.account_key or run.api_key, sdk_transport)
     try:
         _finish(run, options, console, root, api, recorded, transport, raw_url, peeked, sdk_transport)

@@ -836,7 +836,7 @@ def test_fly_enter_stops_without_writing(tmp_path: Path, monkeypatch: pytest.Mon
     before = set(tmp_path.iterdir())
     stdout = _Stream()
     stderr = _Stream()
-    stdin = _Stream("\n", tty=True)
+    stdin = _Stream("n\n\n", tty=True)
     code = run_init(
         InitOptions(
             api_url="https://api.satsgate.org",
