@@ -363,23 +363,29 @@ def run_usdc(
             )
             return _emit(console, body, human=False, stdout=stdout)
 
-        console.say(
-            "Open this link in your browser and follow the steps to connect your USDC wallet on Base. "
-            "Do not share it with anyone."
-        )
-        console.say(url)
-        if saved:
-            console.say(
-                f"The link is also saved in {_link_display()} (only you can read it) until it expires at {_utc(expires)}."
-            )
-        answer = console.ask("Open it in your browser? [Y/n] ")
-        if answer.strip().lower() not in {"n", "no"}:
-            import webbrowser
+        from satsgate.browser import has_local_browser
+        from satsgate.init import _show_headless_usdc
 
-            try:
-                webbrowser.open(url)
-            except Exception:
-                pass
+        if not has_local_browser():
+            _show_headless_usdc(console, url)
+        else:
+            console.say(
+                "Open this link in your browser and follow the steps to connect your USDC wallet on Base. "
+                "Do not share it with anyone."
+            )
+            console.say(url)
+            if saved:
+                console.say(
+                    f"The link is also saved in {_link_display()} (only you can read it) until it expires at {_utc(expires)}."
+                )
+            answer = console.ask("Open it in your browser? [Y/n] ")
+            if answer.strip().lower() not in {"n", "no"}:
+                import webbrowser
+
+                try:
+                    webbrowser.open(url)
+                except Exception:
+                    pass
         connected = _wait_for_wallet(
             console,
             client,

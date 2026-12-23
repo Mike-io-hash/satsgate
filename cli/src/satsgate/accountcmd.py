@@ -115,6 +115,26 @@ def run_account(
             answer = console.ask("Rotate your Satsgate account key? The old account key will stop working immediately. [y/N] ")
             if answer.strip().lower() not in {"y", "yes"}:
                 return _emit(console, _body(ok=True, exit_code=0, status="stopped", _lines=["Stopped. Nothing was changed."]), human=human, stdout=stdout)
+        from satsgate.machine_store import read_machine, update_machine_key
+
+        machine = read_machine()
+        if key.startswith("sgm_") and machine is not None:
+            try:
+                status, data = request(api_url, "POST", "/v1/machines/self/rotate-key", key=key, transport=transport)
+                rotated = raise_for_status(status, data, fallback="Could not rotate this machine's key.")
+            except ApiError as exc:
+                return _emit(console, _fail(exc.code, exc.message, f"{prefix} account", 1 if exc.status >= 500 or exc.status == 0 else 3), human=human, stdout=stdout)
+            new_key = rotated.get("machine_key")
+            if not isinstance(new_key, str) or not new_key.startswith("sgm_"):
+                return _emit(console, _fail("bad_api_key", "The core did not return a machine key.", f"{prefix} account", 1), human=human, stdout=stdout)
+            update_machine_key(new_key)
+            body = _body(
+                ok=True,
+                exit_code=0,
+                status="rotated",
+                _lines=["Only this machine's key was rotated. Your other machines keep working."],
+            )
+            return _emit(console, body, human=human, stdout=stdout)
         try:
             status, data = request(api_url, "POST", "/v1/client/api-key/rotate", key=key, transport=transport)
             rotated = raise_for_status(status, data, fallback="Could not rotate the account key.")

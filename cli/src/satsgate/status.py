@@ -270,6 +270,9 @@ def run_status(
         body.pop("_config", None)
         body.pop("_human_follow", None)
         body.pop("_panel_rows", None)
+        body.pop("_machines", None)
+        body.pop("_pending_links", None)
+        body.pop("_this_machine_id", None)
         stdout.write(json.dumps(finish(body)) + "\n")
     return int(body["exit_code"])
 
@@ -301,7 +304,53 @@ def _collect_account_scope(
     mapping = account_store.read_projects()
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     built = projects_view.build_rows(info.get("projects") or [], mapping, current=root)
+    from satsgate import machine_store
+    from satsgate.coreapi import request as core_request
+
+    machines_payload: dict[str, Any] = {"machines": [], "pending_links": []}
+    installations: list[dict[str, Any]] = []
+    try:
+        status_code, listed = core_request(api_url, "GET", "/v1/machines", key=key, transport=sdk_transport)
+        if status_code == 200 and isinstance(listed, dict):
+            machines_payload = listed
+        inst_status, inst_body = core_request(api_url, "GET", "/v1/installations", key=key, transport=sdk_transport)
+        if inst_status == 200 and isinstance(inst_body.get("installations"), list):
+            installations = [item for item in inst_body["installations"] if isinstance(item, dict)]
+    except Exception:
+        machines_payload = {"machines": [], "pending_links": []}
+    this_id = None
+    local_machine = machine_store.read_machine()
+    if local_machine and local_machine.get("id") is not None:
+        this_id = int(local_machine["id"])
+    by_project: dict[str, dict[str, Any]] = {}
+    for item in installations:
+        name = str(item.get("project") or "")
+        if not name:
+            continue
+        current = by_project.get(name)
+        if current is None:
+            by_project[name] = item
+        elif this_id is not None and int(item.get("machine_id") or 0) == this_id:
+            by_project[name] = item
+    for row in built:
+        found = by_project.get(str(row.get("name") or ""))
+        if found is None:
+            continue
+        row["installation_id"] = found.get("id")
+        row["machine_id"] = found.get("machine_id")
+        row["machine_name"] = found.get("machine_name")
+        path = row.get("path")
+        local = bool(path and Path(str(path)).is_dir())
+        row["remote"] = (not local) and this_id is not None and int(found.get("machine_id") or 0) != this_id
+        if row["remote"] or not local:
+            if found.get("machine_name") and (row["remote"] or not path):
+                row["on_machine"] = found.get("machine_name")
     body["_panel_rows"] = built
+    body["_machines"] = machines_payload.get("machines") if isinstance(machines_payload.get("machines"), list) else []
+    body["_pending_links"] = (
+        machines_payload.get("pending_links") if isinstance(machines_payload.get("pending_links"), list) else []
+    )
+    body["_this_machine_id"] = this_id
     projects = [
         {
             "name": row["name"],
@@ -326,6 +375,9 @@ def _collect_account_scope(
     body["balance_sats"] = info.get("balance_sats")
     body["balance_msat"] = info.get("balance_msat") if isinstance(info.get("balance_msat"), int) else None
     body["projects"] = projects
+    body["machines"] = body.get("_machines") or []
+    body["pending_links"] = body.get("_pending_links") or []
+    body["this_machine_id"] = body.get("_this_machine_id")
     body["scope"] = "account"
     body.update(ok=True, status="ok", exit_code=0)
     return body
@@ -403,7 +455,12 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
             error={"code": "missing_account", "message": _missing_account_message(root)},
         )
         return body
-    if (options.account_scope or not account_store.is_project(root)) and key.startswith("sg_"):
+    if (options.account_scope or not account_store.is_project(root)) and key.startswith(("sg_", "sgm_")):
+        from satsgate.machines import maybe_register_existing
+
+        registered = maybe_register_existing(api_url, transport=sdk_transport)
+        if registered and registered.get("key"):
+            key = str(registered["key"])
         return _collect_account_scope(options, body, key, api_url, sdk_transport)
     if key.startswith("sgp_"):
         from satsgate.coreapi import request
@@ -720,9 +777,11 @@ def _mode_lines(body: dict[str, Any]) -> list[str]:
 
 
 def _status_account_key(root: Path) -> str | None:
-    """The account key, or None when the file is absent. A symlink is refused, including the folder."""
+    """The session key, or None when no account or machine key is saved. A symlink is refused."""
     del root
-    return account_store.read_account_key()
+    from satsgate import machine_store
+
+    return machine_store.read_session_key()
 
 
 def _account_line(line: str) -> bool:
@@ -832,11 +891,12 @@ _MISSING_ACCOUNT = (
     "and run satsgate init, or run satsgate try to test first."
 )
 _DASHBOARD_ACTIONS = (
+    "  m) machines  Manage linked machines or approve a link code",
     "  t) topup     Add prepaid balance (Lightning or USDC on Base)",
     "  e) email     Set or change alerts email",
     "  r) referral  View your referral link or apply a referral code",
     "  u) update    Update Satsgate global packages",
-    "  a) account   View account details or rotate account key",
+    "  a) account   View account details or rotate this machine's key",
     "  s) site      List or delete hosted gate sites",
     "  c) usdc      Connect a wallet to accept USDC on Base",
 )
@@ -928,6 +988,28 @@ def _add_project_lines() -> list[str]:
     ]
 
 
+def _machine_row_lines(body: dict[str, Any]) -> list[str]:
+    from satsgate import machines as machines_mod
+
+    items = body.get("_machines") if isinstance(body.get("_machines"), list) else body.get("machines")
+    items = items if isinstance(items, list) else []
+    this_id = body.get("_this_machine_id")
+    if this_id is None:
+        this_id = body.get("this_machine_id")
+    lines = [
+        machines_mod.machine_line(item, this_id=int(this_id) if this_id is not None else None)
+        for item in items
+        if isinstance(item, dict)
+    ]
+    pending = body.get("_pending_links") if isinstance(body.get("_pending_links"), list) else body.get("pending_links")
+    pending = pending if isinstance(pending, list) else []
+    if pending:
+        count = len(pending)
+        noun = "machine" if count == 1 else "machines"
+        lines.append(f"! {count} {noun} waiting for approval — press m")
+    return lines or ["  No machines yet."]
+
+
 def _project_row_lines(body: dict[str, Any]) -> list[str]:
     projects = body.get("_panel_rows") if isinstance(body.get("_panel_rows"), list) else body.get("projects")
     projects = projects if isinstance(projects, list) else []
@@ -946,6 +1028,9 @@ def _dashboard_plain(body: dict[str, Any]) -> list[str]:
         "",
         f"Account {preview}",
         *_account_body_lines(body),
+        "",
+        "Machines",
+        *_machine_row_lines(body),
         "",
         "Projects",
         *_project_row_lines(body),
@@ -975,6 +1060,7 @@ def _render_dashboard(ui: Ui, body: dict[str, Any]) -> list[str]:
 
     add(ui.banner("SATSGATE DASHBOARD", tone="orange"))
     add(ui.card(f"Account {preview}", account_lines, tone="orange"))
+    add(ui.card("Machines", [_shown(line) for line in _machine_row_lines(body)], tone="orange"))
     add(ui.card("Projects", [_shown(line) for line in _project_row_lines(body)], tone="orange"))
     add(ui.card("Add a new project", [_shown(line) for line in _add_project_lines()], tone="orange"))
     add(ui.card("Account actions", list(_DASHBOARD_ACTIONS), tone="orange"))
@@ -1020,9 +1106,9 @@ def dashboard_screen(
     projects = body.get("projects") if isinstance(body.get("projects"), list) else []
     while True:
         prompt = (
-            f"Pick a project (1-{len(projects)}), or t/e/r/u/a/s/c (Enter to exit): "
+            f"Pick a project (1-{len(projects)}), or m/t/e/r/u/a/s/c (Enter to exit): "
             if projects
-            else "Choose t/e/r/u/a/s/c, or press Enter to exit: "
+            else "Choose m/t/e/r/u/a/s/c, or press Enter to exit: "
         )
         try:
             answer = console.ask(prompt).strip()
@@ -1031,6 +1117,8 @@ def dashboard_screen(
         picked = answer.lower()
         if picked in {"", "q", "quit"}:
             return Exit(0)
+        if picked in {"m", "machines"}:
+            return Goto("machines")
         if projects and picked.isdigit():
             index = int(picked)
             if 1 <= index <= len(projects):
@@ -1038,6 +1126,9 @@ def dashboard_screen(
                 path = chosen.get("path") if isinstance(chosen, dict) else None
                 if path and Path(str(path)).is_dir():
                     return Goto("project", Path(str(path)))
+                installation_id = chosen.get("installation_id") if isinstance(chosen, dict) else None
+                if installation_id:
+                    return Goto("remote_project", Path(str(installation_id)))
                 name = chosen.get("name") if isinstance(chosen, dict) else ""
                 prefix = invocation.cli()
                 console.show_error(
@@ -1055,7 +1146,7 @@ def dashboard_screen(
             return Exit(0)
         if dispatched is not None:
             return Ran(dispatched, "dashboard")
-        note = "! That is not an option. Pick a project number or one of t, e, r, u, a, s, c."
+        note = "! That is not an option. Pick a project number or one of m, t, e, r, u, a, s, c."
         if console.ui.rich:
             console._write(console.stdout, console.ui.line(note))
         else:
@@ -1063,6 +1154,10 @@ def dashboard_screen(
 
 
 def _dashboard_dispatch(picked: str, *, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int | None:
+    if picked in {"m", "machines"}:
+        from satsgate.machinescmd import MachinesOptions, run_machines
+
+        return run_machines(MachinesOptions(interactive=True), stdin=stdin, stdout=stdout, stderr=stderr)
     if picked in {"t", "topup"}:
         from satsgate.topup import TopupOptions, run_topup
 

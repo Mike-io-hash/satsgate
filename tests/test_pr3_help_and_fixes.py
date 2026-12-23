@@ -82,7 +82,7 @@ def test_help_plain_prefixes_and_a_pipe(style) -> None:
     for name, prefix in expected.items():
         style(name)
         text = plain_text()
-        assert text.startswith("Satsgate CLI 0.18.3: manage and configure your Lightning + USDC paywall.\n")
+        assert text.startswith("Satsgate CLI 0.19.0: manage and configure your Lightning + USDC paywall.\n")
         assert f"  {prefix} status\n" in text
         assert f"  {prefix} init --usdc\n" in text
         assert f"  {prefix} init --target fly\n" in text
@@ -106,7 +106,7 @@ def test_help_rich_cards_and_no_color(style, monkeypatch: pytest.MonkeyPatch) ->
 
     rendered = _pty_text(write)
     visible = strip_ansi(rendered)
-    assert "╭" in visible or "┌" in visible or "Satsgate CLI 0.18.3" in visible
+    assert "╭" in visible or "┌" in visible or "Satsgate CLI 0.19.0" in visible
     assert "Manage your paywall" in visible
     assert "python -m satsgate status" in visible
     assert "\x1b[1;36mpython -m satsgate status" in rendered
@@ -142,7 +142,7 @@ def test_help_json_is_one_line_and_localized(style) -> None:
         "menu_command",
     ]
     assert body["schema_version"] == 1 and body["ok"] is True and body["exit_code"] == 0
-    assert body["version"] == "0.18.3"
+    assert body["version"] == "0.19.0"
     assert body["invocation"] == "uvx satsgate"
     assert list(body["links"]) == ["docs", "terms", "agents_md"]
     names = [item["name"] for item in body["commands"]]
@@ -156,6 +156,7 @@ def test_help_json_is_one_line_and_localized(style) -> None:
         "project",
         "account",
         "usdc",
+        "machines",
         "init",
         "init --usdc",
         "init --target fly",
@@ -418,7 +419,7 @@ def test_init_non_network_error_does_not_blame_the_connection(tmp_path: Path) ->
     root.mkdir()
     out = Buf()
     code = run_init(
-        InitOptions(api_url="http://127.0.0.1:9", lightning_address="merchant@pay.example", json_mode=True, cwd=root, framework="none"),
+        InitOptions(api_url="http://127.0.0.1:9", lightning_address="merchant@pay.example", json_mode=True, cwd=root, framework="none", new_account=True),
         transport=_Boom(PermissionError("denied")),
         stdout=out,
         stderr=Buf(),

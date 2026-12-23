@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-23
+
+Core 0.23.1. Two small machine-link and installation-key fixes. No database schema change and no new environment variables.
+
+### Fixed
+- A link code cancelled after 5 wrong-token polls frees its per-IP pending slot immediately.
+- Repeated `POST /v1/installations` with `reissue_key: true` revokes the previous installation keys and leaves exactly one active key.
+
+### Added
+- `PATCH /v1/projects/{name}` with `{"name": "quotes-api"}` renames an active project. Installation rows keep the same project id.
+
+## [Package release] - 2026-12-23
+
+CLI `satsgate` 0.19.0. Global account with machines, one-time link codes, a Dashboard Machines card, remote Project Menu, and USDC connect on a server without a browser. No proxy, SDK, MCP, or gate changes.
+
+### Added
+- Each machine stores its own `sgm_` key in `~/.satsgate/machine.env`. Existing `sg_` machines register themselves the first time the Dashboard, `status`, `machines`, or `init` runs.
+- `init` on a new machine can link to an existing account with a 15-minute code, approved from `m) machines`. Agents get `status: link_pending` unless they pass `--new-account`.
+- `satsgate machines` lists, shows, approves, denies, renames, and removes machines.
+- The Dashboard lists machines, then projects. A project on another machine opens a remote Project Menu.
+- On a server without a browser, USDC connect shows the link to copy and polls until the wallet is connected.
+
 ## [0.23.0] - 2026-12-23
 
 Core 0.23.0. Machines, per-machine keys, installations, per-installation configuration, and machine link codes. Additive database migration. No CLI, proxy, SDK, MCP, or gate changes.

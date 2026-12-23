@@ -491,6 +491,9 @@ def test_a6_person_continues_in_gate_and_try_folder_stays_proxy(world, tmp_path:
 
         if account_env().exists():
             account_env().unlink()
+        machine_env = account_env().with_name("machine.env")
+        if machine_env.exists():
+            machine_env.unlink()
         _setup(started, proxy, prices=[("/weather", 12)])
         (proxy / "satsgate-proxy.yaml").unlink()
         mode = proxy / ".satsgate" / "mode.json"
@@ -1259,8 +1262,8 @@ def test_first_install_person_plain_has_ready_and_no_color(core: Core, work: Pat
 
 def test_release_version_and_changelog() -> None:
     root = Path(__file__).resolve().parents[1]
-    assert 'version = "0.18.3"' in (root / "cli" / "pyproject.toml").read_text(encoding="utf-8")
-    assert '__version__ = "0.18.3"' in (root / "cli" / "src" / "satsgate" / "__init__.py").read_text(encoding="utf-8")
+    assert 'version = "0.19.0"' in (root / "cli" / "pyproject.toml").read_text(encoding="utf-8")
+    assert '__version__ = "0.19.0"' in (root / "cli" / "src" / "satsgate" / "__init__.py").read_text(encoding="utf-8")
     readme = (root / "README.md").read_text(encoding="utf-8")
     assert "0.17.0" in readme or "0.16.1" in readme
     cli = (root / "cli" / "README.md").read_text(encoding="utf-8")

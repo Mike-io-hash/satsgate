@@ -40,6 +40,7 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("project", "manage", "List, create, configure, rotate keys, or delete projects"),
     Entry("account", "manage", "View your global account or rotate your account key"),
     Entry("usdc", "manage", "Connect a wallet to accept USDC on Base, for your whole account."),
+    Entry("machines", "manage", "List linked machines, or approve a link code."),
     Entry("init", "setup", "Set up a new paywall, or change this one"),
     Entry("init --usdc", "setup", "Turn on USDC on Base for this project (connects a wallet first if needed)."),
     Entry("init --target fly", "setup", "Generate deploy files for Fly.io (or --target cloudflare for Workers)."),
@@ -325,20 +326,33 @@ def _project_identity(cwd: Any) -> tuple[str, str, str]:
     mode = str((recorded or {}).get("mode") or "proxy")
     kind = str((recorded or {}).get("kind") or "api")
     try:
-        key = account_store.read_account_key()
+        from satsgate.machine_store import read_session_key
+
+        key = read_session_key()
     except Exception:
         key = None
     preview = account_store.key_preview(key) if key else "sg_…"
-    return name, account_store.mode_label(mode, kind), preview
+    machine_name = None
+    try:
+        from satsgate.machine_store import read_machine
+
+        found = read_machine()
+        if found and found.get("name"):
+            machine_name = str(found["name"])
+    except Exception:
+        machine_name = None
+    label = account_store.mode_label(mode, kind)
+    return name, label, preview if not machine_name else f"{preview}|{machine_name}"
 
 
-def rich_project_menu(ui: Ui, *, project_name: str, mode_label: str, preview: str) -> list[str]:
+def rich_project_menu(ui: Ui, *, project_name: str, mode_label: str, preview: str, machine_name: str | None = None) -> list[str]:
     """Cyan project menu: the eight project commands, then the orange Dashboard shortcut."""
     from satsgate.closing import DASHBOARD_NAV_TEXT
 
     prefix = invocation.cli()
     rows: list[str] = []
-    rows.extend(ui.banner(f"PROJECT MENU · {project_name}", f"Mode {mode_label} · account {preview}", tone="cyan"))
+    title = f"PROJECT MENU · {project_name} · {machine_name}" if machine_name else f"PROJECT MENU · {project_name}"
+    rows.extend(ui.banner(title, f"Mode {mode_label} · account {preview}", tone="cyan"))
     words = max(ui.width - 8, 20)
     groups = (
         ("Project", PROJECT_MENU_ROWS[:5], 1),
@@ -361,12 +375,13 @@ def rich_project_menu(ui: Ui, *, project_name: str, mode_label: str, preview: st
     return rows
 
 
-def _project_menu_plain(project_name: str, mode_label: str, preview: str) -> list[str]:
+def _project_menu_plain(project_name: str, mode_label: str, preview: str, machine_name: str | None = None) -> list[str]:
     from satsgate.closing import DASHBOARD_NAV_TEXT
 
     prefix = invocation.cli()
+    title = f"PROJECT MENU · {project_name} · {machine_name}" if machine_name else f"PROJECT MENU · {project_name}"
     lines = [
-        f"PROJECT MENU · {project_name}",
+        title,
         f"Mode {mode_label} · account {preview}",
         "",
     ]
@@ -387,15 +402,25 @@ def project_screen(*, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> Any:
 
     cwd = Path.cwd()
     project_name, mode_label, preview = _project_identity(cwd)
+    machine_name = None
+    if "|" in preview:
+        preview, machine_name = preview.split("|", 1)
     rows = PROJECT_MENU_ROWS
     names = {name.lower(): index for index, (name, _summary) in enumerate(rows)}
     ui = Ui.for_streams(stdout, stderr, human=True)
     raw = _raw_stream(stdout)
     while True:
         if ui.rich:
-            raw.write("\n".join(rich_project_menu(ui, project_name=project_name, mode_label=mode_label, preview=preview)) + "\n")
+            raw.write(
+                "\n".join(
+                    rich_project_menu(
+                        ui, project_name=project_name, mode_label=mode_label, preview=preview, machine_name=machine_name
+                    )
+                )
+                + "\n"
+            )
         else:
-            stdout.write("\n".join(_project_menu_plain(project_name, mode_label, preview)) + "\n")
+            stdout.write("\n".join(_project_menu_plain(project_name, mode_label, preview, machine_name=machine_name)) + "\n")
         stderr.write(ui.prompt("Choose an option (1-8, command name, d for Dashboard, Enter to exit): "))
         stderr.flush()
         try:
@@ -450,11 +475,12 @@ def run_menu(
         return run_help(stdout=stdout, stderr=stderr)
     from pathlib import Path
 
-    from satsgate.account_store import is_project, read_account_key
+    from satsgate.account_store import is_project
+    from satsgate.machine_store import read_session_key
 
     cwd = Path.cwd()
     try:
-        account_key = read_account_key()
+        account_key = read_session_key()
     except Exception:
         account_key = None
     ui = Ui.for_streams(stdout, stderr, human=True)

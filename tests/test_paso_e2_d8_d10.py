@@ -183,6 +183,8 @@ def test_person_who_picks_gate_for_an_mcp_server_can_switch_to_protect(tmp_path)
                     answer = "y"
                 elif "Is this exactly your address?" in tail:
                     answer = "y"
+                elif "Do you already have a Satsgate account on another machine?" in tail or "Please answer y or n." in tail:
+                    answer = "n"
                 elif "Lightning Address" in tail:
                     answer = "merchant@pay.example"
                 elif "USDC" in tail or tail.startswith(">") or "Framework" in tail or "Keep these prices" in tail:

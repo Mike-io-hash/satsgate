@@ -549,7 +549,7 @@ def test_numbered_table_sits_in_the_prices_card(tmp_path: Path, monkeypatch: pyt
                     lightning_address=ADDRESS,
                 ),
                 transport=Bound(core.transport),
-                stdin=Scripted(["\n", "\n"], tty=True),
+                stdin=Scripted(["n\n", "\n", "\n"], tty=True),
                 stdout=stdout,
                 stderr=Buf(),
             )
@@ -600,7 +600,7 @@ def test_fly_closing_uses_the_same_cards_and_plain_output_stays_plain(
         code = run_init(
             options(plain_root, **flags),
             transport=Bound(core.transport),
-            stdin=Scripted(["\n", "\n"], tty=True),
+            stdin=Scripted(["n\n", "\n", "\n"], tty=True),
             stdout=plain_out,
             stderr=plain_err,
         )
@@ -619,7 +619,7 @@ def test_fly_closing_uses_the_same_cards_and_plain_output_stays_plain(
             run_init(
                 options(rich_root, **rich_flags),
                 transport=Bound(core.transport),
-                stdin=Scripted(["\n", "\n", "\n", "n\n"], tty=True),
+                stdin=Scripted(["n\n", "\n", "\n", "\n", "n\n"], tty=True),
                 stdout=stdout,
                 stderr=Buf(),
             )
@@ -652,7 +652,7 @@ def test_home_folder_warning_is_soft_and_absent_from_json(tmp_path: Path, monkey
                 lightning_address=ADDRESS,
             ),
             transport=Bound(core.transport),
-            stdin=Scripted(["\n", "\n"], tty=True),
+            stdin=Scripted(["n\n", "\n", "\n"], tty=True),
             stdout=out,
             stderr=err,
         )
@@ -676,7 +676,7 @@ def test_home_folder_warning_is_soft_and_absent_from_json(tmp_path: Path, monkey
                 lightning_address=folder_address(project),
             ),
             transport=Bound(core.transport),
-            stdin=Scripted(["\n", "\n", "\n", "n\n"], tty=True),
+            stdin=Scripted(["n\n", "\n", "\n", "\n", "n\n"], tty=True),
             stdout=out,
             stderr=Buf(),
         )

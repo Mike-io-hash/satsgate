@@ -864,3 +864,67 @@ def test_pending_ip_cap_releases_approved_codes(tmp_path):
         second = http.post("/v1/machine-links", json={"poll_token_hash": digest2})
         assert second.status_code == 201, second.text
         del token, token2
+
+
+def test_cancelled_wrong_token_polls_free_pending_ip_slot(tmp_path):
+    module = _load_app(tmp_path, SATSGATE_MACHINE_LINK_MAX_PENDING_PER_IP="1")
+    routes = sys.modules["app.machine_routes"]
+    routes.reset_limiters()
+    with TestClient(module.app) as http:
+        token, digest = _poll_token()
+        first = http.post("/v1/machine-links", json={"poll_token_hash": digest})
+        assert first.status_code == 201, first.text
+        code = first.json()["code"]
+        blocked = http.post(
+            "/v1/machine-links",
+            json={"poll_token_hash": hashlib.sha256(b"other-token-value-32bytes!!!!").hexdigest()},
+        )
+        assert blocked.status_code == 429
+        for _ in range(5):
+            bad = http.post("/v1/machine-links/poll", json={"code": code, "poll_token": "wrong-token"})
+            assert bad.status_code == 401 and bad.json()["error"] == "link_poll_unauthorized"
+        token2, digest2 = _poll_token()
+        second = http.post("/v1/machine-links", json={"poll_token_hash": digest2})
+        assert second.status_code == 201, second.text
+        del token, token2
+
+
+def test_reissue_key_keeps_exactly_one_active_installation_key(tmp_path):
+    module = _load_app(tmp_path)
+    with TestClient(module.app) as http:
+        key = _account(http)
+        _project(http, key)
+        registered = _register(
+            http,
+            key,
+            installations=[{"project": "freight-api", "config": _config()}],
+        )
+        assert registered.status_code == 201, registered.text
+        machine_id = registered.json()["machine"]["id"]
+        keys = []
+        for _ in range(3):
+            issued = http.post(
+                "/v1/installations",
+                headers=_headers(key),
+                json={"project": "freight-api", "machine_id": machine_id, "reissue_key": True},
+            )
+            assert issued.status_code == 200, issued.text
+            installation_key = issued.json()["installation_key"]
+            assert installation_key.startswith("sgp_")
+            keys.append(installation_key)
+        assert len(set(keys)) == 3
+        live = http.get("/v1/installation", headers=_headers(keys[-1]))
+        assert live.status_code == 200, live.text
+        for stale in keys[:-1]:
+            refused = http.get("/v1/installation", headers=_headers(stale))
+            assert refused.status_code == 401
+        installation_id = live.json()["installation"]["id"]
+        with module.db._connect(module.config.DB_PATH) as conn:
+            active = conn.execute(
+                """
+                SELECT COUNT(*) FROM api_keys
+                WHERE installation_id = ? AND scope = 'project' AND revoked_at IS NULL
+                """,
+                (installation_id,),
+            ).fetchone()[0]
+        assert active == 1

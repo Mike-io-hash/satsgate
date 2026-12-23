@@ -122,7 +122,12 @@ def test_t_c_2_3_stdout_stderr_and_logs_hide_secrets(
     assert human_account not in blob
     assert human_api not in blob
     assert human_origin not in blob
-    assert body["account"]["key_preview"].endswith(account[-4:])
+    preview = body["account"]["key_preview"]
+    machine = __import__("satsgate.machine_store", fromlist=["read_machine"]).read_machine()
+    if machine:
+        assert preview.endswith(str(machine["key"])[-4:])
+    else:
+        assert preview.endswith(account[-4:])
     assert len(body["account"]["fingerprint"]) == 12
 
 

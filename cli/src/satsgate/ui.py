@@ -29,7 +29,7 @@ _VALUE_FLAGS = rf"(?:--(?:{_VALUE_FLAG_NAMES})(?:=| ){_VAL})"
 _COMMAND = re.compile(
     r"(?<![\w./@-])(?:"
     r"(?:(?:uvx |python3? -m )?satsgate(?:-proxy|_proxy)?|uvx satsgate-proxy|python3? -m satsgate_proxy)"
-    r" (?:init|try|topup|status|price|referral|help|update|email|site|menu|project|account|usdc|--version|<command>|--config(?:=| )" + _VAL + r")"
+    r" (?:init|try|topup|status|price|referral|help|update|email|site|menu|project|account|usdc|machines|--version|<command>|--config(?:=| )" + _VAL + r")"
     r"(?: (?:--[\w-]+=[^\s,;)]*[^\s.,;)]|" + _VALUE_FLAGS + r"|--[\w-]+))*"
     r"|(?<=Go to Satsgate Dashboard: )(?:uvx satsgate|python3? -m satsgate|satsgate)(?![\w./-])"
     r"|cd (?:your-project-folder|<your-project-folder>|my-api)(?![\w-])"
@@ -47,7 +47,9 @@ _COMMAND = re.compile(
 _LABEL = re.compile(r"^([A-Z][A-Za-z ]{1,24}:)(?= )")
 _MARKER = re.compile(r"^(\s*)((?:\d+\)|[-*\u2022]) )")
 _HINT = re.compile(r"(\[(?:y/N|Y/n|y/n|\d+|Enter|Press Enter[^\]]*)\])")
-_NUMBER = re.compile(r"^((?:\d+|[pd])\))(?= )")
+_NUMBER = re.compile(r"^((?:\d+|[pdmax])\))(?= )")
+_LINK_CODE = re.compile(r"\b[A-Z2-9]{3}-[A-Z2-9]{3}\b")
+_ACTION = re.compile(r"\b([maxd]\))")
 _BARE_CLI = re.compile(r"^(\s+)((?:uvx satsgate|python3? -m satsgate|satsgate))$")
 # A line that starts with one of these is a result: it gets a check mark (or an amber !) in front.
 GOOD_PREFIXES = ("Checked:", "Account:", "Found ", "Check OK:", "Terms accepted", "Ready.", "Wallet connected.")
@@ -168,6 +170,8 @@ class Ui:
         text = _LABEL.sub(lambda m: self.paint("bold", m.group(1)), text, count=1)
         text = _COMMAND.sub(lambda m: self.paint(accent, m.group(0)), text)
         text = _NUMBER.sub(lambda m: self.paint(accent, m.group(1)), text, count=1)
+        text = _ACTION.sub(lambda m: self.paint(accent, m.group(1)), text)
+        text = _LINK_CODE.sub(lambda m: self.paint(accent, m.group(0)), text)
         parts = re.split(r"(\x1b\[[0-9;]*m)", text)
         out: list[str] = []
         inside = False

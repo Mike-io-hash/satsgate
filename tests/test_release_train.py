@@ -36,7 +36,7 @@ def test_rl_1_1_release_tags_match_the_tree() -> None:
     expected = {
         "proxy-v0.21.5": ("satsgate-proxy", "0.21.5"),
         "mcp-v0.15.1": ("satsgate-mcp", "0.15.1"),
-        "satsgate-v0.18.3": ("satsgate", "0.18.3"),
+        "satsgate-v0.19.0": ("satsgate", "0.19.0"),
         "sdk-v0.11.3": ("satsgate-sdk", "0.11.3"),
     }
     for tag, (dist, version) in expected.items():
@@ -65,10 +65,16 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [0.23.0] - 2026-12-23"
-    core, after = after.split("## [Package release] - 2026-12-22\n", 1)
-    assert "Machines, per-machine keys, installations" in core
+    assert heading == "## [0.23.1] - 2026-12-23"
+    core, after = after.split("## [Package release] - 2026-12-23\n", 1)
+    assert "wrong-token polls" in core
     assert "## [" not in core
+    cli, after = after.split("## [0.23.0] - 2026-12-23\n", 1)
+    assert "0.19.0" in cli
+    assert "## [" not in cli
+    previous_core, after = after.split("## [Package release] - 2026-12-22\n", 1)
+    assert "Machines, per-machine keys, installations" in previous_core
+    assert "## [" not in previous_core
     current, after = after.split("## [Landing page] - 2026-12-21\n", 1)
     assert "0.18.3" in current and "0.21.5" in current
     assert "## [" not in current

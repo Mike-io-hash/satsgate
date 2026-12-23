@@ -731,8 +731,13 @@ def test_usdc_wiring_and_init_usdc_still_works(tmp_path: Path, monkeypatch: pyte
     assert seen == ["usdc"]
     stdout = _TTY()
     stderr = _TTY()
+    monkeypatch.setattr(
+        "satsgate.machinescmd._list_payload",
+        lambda *args, **kwargs: (200, {"ok": True, "machines": [], "pending_links": []}),
+    )
+    monkeypatch.setattr("satsgate.machines.maybe_register_existing", lambda *args, **kwargs: None)
     assert run_status(StatusOptions(), stdout=stdout, stderr=stderr, stdin=_TTY("m\n\n")) == 0
-    assert "t, e, r, u, a, s, c" in stdout.getvalue() + stderr.getvalue()
+    assert "MACHINES" in stdout.getvalue() + stderr.getvalue()
 
 
 # --- 3.5 navigation ---------------------------------------------------------
@@ -1212,7 +1217,7 @@ def _drive_dashboard_usdc(monkeypatch: pytest.MonkeyPatch, stdin: _BlockingStdin
 
     thread = threading.Thread(target=run)
     thread.start()
-    _wait_until(lambda: "Choose t/e/r/u/a/s/c, or press Enter to exit:" in stderr.getvalue())
+    _wait_until(lambda: "Choose m/t/e/r/u/a/s/c, or press Enter to exit:" in stderr.getvalue())
     stdin.push("c\n")
     _wait_until(lambda: "Open it in your browser?" in stderr.getvalue() + stdout.getvalue())
     stdin.push("n\n")
@@ -1233,7 +1238,7 @@ def test_one_d_after_wallet_connect_returns_to_the_dashboard(monkeypatch: pytest
     before = stdout.getvalue().count("SATSGATE DASHBOARD")
     stdin.push("d\n")
     _wait_until(lambda: stdout.getvalue().count("SATSGATE DASHBOARD") > before, timeout=3.0)
-    _wait_until(lambda: stderr.getvalue().count("Choose t/e/r/u/a/s/c, or press Enter to exit:") >= 2)
+    _wait_until(lambda: stderr.getvalue().count("Choose m/t/e/r/u/a/s/c, or press Enter to exit:") >= 2)
     stdin.push("\n")
     thread.join(timeout=5)
     assert not thread.is_alive()

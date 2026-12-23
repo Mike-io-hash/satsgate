@@ -122,6 +122,8 @@ def typed(work, core, addresses, *, upstream=None, lnurl=None, usdc="n", **kw):
             tail = "".join(tape).rsplit("\n", 1)[-1]
             if tail.startswith("Accept the Satsgate terms"):
                 answer = "y"
+            elif "Do you already have a Satsgate account on another machine?" in tail or "Please answer y or n." in tail:
+                answer = "n"
             elif tail.startswith("Lightning Address (") or tail.startswith("Lightning Address: "):
                 answer = queue.pop(0)
             elif "Is this exactly your address?" in tail:

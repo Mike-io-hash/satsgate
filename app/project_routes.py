@@ -23,6 +23,7 @@ from .db_projects import (
     get_project,
     list_projects,
     normalize_project_name,
+    rename_project,
     resolve_project_payee,
     rotate_project_key,
     set_project_lightning,
@@ -43,6 +44,11 @@ class ProjectCreateIn(BaseModel):
     model_config = {"extra": "forbid"}
     name: str
     payee_lightning_address: str | None = None
+
+
+class ProjectRenameIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    name: str
 
 
 class ProjectLightningIn(BaseModel):
@@ -218,6 +224,22 @@ def v1_projects_get(name: str, x_api_key: str | None = Header(default=None, alia
     if project is None:
         return _not_found()
     return _project_status(auth.client, project)
+
+
+@router.patch("/v1/projects/{name}")
+def v1_projects_rename(
+    name: str,
+    body: ProjectRenameIn,
+    x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
+):
+    """Rename an active project. Account key or machine key."""
+    client = _account(x_api_key)
+    if isinstance(client, JSONResponse):
+        return client
+    try:
+        return rename_project(config.DB_PATH, client_id=client.id, name=name, new_name=body.name)
+    except ProjectError as exc:
+        return _error(exc)
 
 
 @router.delete("/v1/projects/{name}")

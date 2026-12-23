@@ -25,7 +25,7 @@ _TERMS = {
     "SATSGATE_TERMS_VERSION": "2026-12-10",
     "SATSGATE_TERMS_GRACE_UNTIL": "2099-01-01",
 }
-_ANSWERS = ["y\n", "\n", "n\n"]
+_ANSWERS = ["n\n", "y\n", "\n", "n\n"]
 _TITLES = {"To start charging:", "Optional:"}
 
 
@@ -151,6 +151,7 @@ def _plain_sentences(text: str) -> list[str]:
 def _volatile(text: str) -> str:
     text = re.sub(r"sgp_…\S+", "sgp_…KEY", text)
     text = re.sub(r"sg_…\S+", "sg_…KEY", text)
+    text = re.sub(r"sgm_…\S+", "sgm_…KEY", text)
     text = re.sub(r"sgr_…\S+", "sgr_…KEY", text)
     text = re.sub(r"fingerprint [0-9a-f]+", "fingerprint FP", text)
     text = re.sub(r"ref-[0-9A-HJKMNP-TV-Z]+", "ref-CODE", text)
@@ -187,6 +188,9 @@ def test_rich_tty_init_has_stages_cards_and_sentence_parity(tmp_path: Path, monk
 
     if account_env().exists():
         account_env().unlink()
+    machine_env = account_env().with_name("machine.env")
+    if machine_env.exists():
+        machine_env.unlink()
     rich_core = _core(tmp_path / "rich-db")
     try:
         def rich(stdout) -> None:
@@ -228,6 +232,9 @@ def test_no_color_on_a_pty_matches_plain(tmp_path: Path, monkeypatch: pytest.Mon
 
     if account_env().exists():
         account_env().unlink()
+    machine_env = account_env().with_name("machine.env")
+    if machine_env.exists():
+        machine_env.unlink()
     pty_core = _core(tmp_path / "pty-db")
     try:
         def on_pty(stdout) -> None:

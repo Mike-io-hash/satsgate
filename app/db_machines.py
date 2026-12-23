@@ -1114,6 +1114,22 @@ def _expire_if_needed(conn, row, now: int):
     return row
 
 
+def link_code_still_pending(db_path: str, code: object) -> bool:
+    """True when this code is still waiting. Unknown or finished codes are not pending."""
+    try:
+        normalized = normalize_link_code(code)
+    except MachineError:
+        return False
+    now = _now()
+    with _connect(db_path) as conn:
+        row = _load_link(conn, normalized)
+        if row is None:
+            return False
+        if str(row["status"]) != "pending":
+            return False
+        return int(row["expires_at"]) > now
+
+
 def poll_link_code(db_path: str, *, code: str, poll_token: str) -> dict:
     try:
         normalized = normalize_link_code(code)
@@ -1475,6 +1491,13 @@ def create_installation(
             ).fetchone()
             if existing is not None:
                 if reissue_key:
+                    conn.execute(
+                        """
+                        UPDATE api_keys SET revoked_at = ?
+                        WHERE installation_id = ? AND scope = 'project' AND revoked_at IS NULL
+                        """,
+                        (now, int(existing["id"])),
+                    )
                     issued = _insert_installation_key(
                         conn,
                         client_id=client_id,

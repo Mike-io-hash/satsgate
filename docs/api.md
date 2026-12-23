@@ -104,6 +104,7 @@ Create a project with the account key (`sg_`). The response includes the project
 - `POST /v1/projects` with `{"name": "freight-api"}` and an optional `payee_lightning_address`
 - `GET /v1/projects` lists active projects
 - `GET /v1/projects/{name}` reads one project. A project key can read only its own name
+- `PATCH /v1/projects/{name}` with `{"name": "quotes-api"}` renames an active project. Installation rows keep the same project id
 - `GET /v1/project` is the project key's own status. An account key uses `GET /v1/projects`
 - `DELETE /v1/projects/{name}` revokes that project's keys, including installation keys, marks its installations deleted, and disables its sites. The name can be used again
 - `POST /v1/projects/{name}/rotate-key` replaces that project's legacy key and leaves installation keys in place. The response includes `kept_installation_keys`

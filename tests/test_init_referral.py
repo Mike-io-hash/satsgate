@@ -503,6 +503,9 @@ def _stable_init(body: dict) -> dict:
     """Drop the referral key and the values a new account generates."""
     copied = json.loads(json.dumps(body))
     copied.pop("referral", None)
+    copied.pop("machine", None)
+    copied.pop("installation_id", None)
+    copied.pop("key_scope", None)
     copied["account"]["key_preview"] = "sg_"
     copied["account"]["fingerprint"] = "fingerprint"
     copied["route"]["key_preview"] = "sgp_"
@@ -512,6 +515,8 @@ def _stable_init(body: dict) -> dict:
     for path, state in copied.get("files", {}).items():
         if str(path).endswith("/.satsgate/account.env") or str(path).endswith("\\.satsgate\\account.env"):
             files["~/.satsgate/account.env"] = state
+        elif str(path).endswith("machine.env"):
+            continue
         else:
             files[path] = state
     copied["files"] = files

@@ -126,6 +126,19 @@ def options(root: Path, **overrides: object) -> InitOptions:
         "cwd": root,
     }
     values.update(overrides)
+    if "new_account" not in values:
+        from satsgate.machine_store import read_session_key
+
+        try:
+            linked = bool(read_session_key())
+        except Exception:
+            linked = False
+        if values.get("adopt_folder_account") or values.get("use_global_account") or linked:
+            values["new_account"] = False
+        elif values.get("json_mode", True) is False:
+            values["new_account"] = False
+        else:
+            values["new_account"] = True
     return InitOptions(**values)  # type: ignore[arg-type]
 
 
@@ -155,6 +168,16 @@ def invoke(root: Path, transport: RecordingSync, **overrides: object):
             return self._tty
 
     stdin = overrides.pop("stdin", Closed())
+    json_mode_flag = overrides.get("json_mode", True)
+    if json_mode_flag is False:
+        from satsgate.machine_store import read_session_key
+
+        try:
+            linked = bool(read_session_key())
+        except Exception:
+            linked = False
+        if not linked and isinstance(stdin, Scripted):
+            stdin.lines.insert(0, "n\n")
     upstream = overrides.pop("upstream", None)
     lnurl = overrides.pop("lnurl", None)
     # `upstream` above is the detection transport. `origin_url` is the --upstream flag.
