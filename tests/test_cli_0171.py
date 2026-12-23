@@ -1,4 +1,4 @@
-"""CLI 0.18.1, proxy 0.21.5, core 0.22.2, connect page 0.18.5.
+"""CLI 0.18.1, proxy 0.21.5, core 0.23.0, connect page 0.18.5.
 
 Color screens, invocation prefixes, human dates, the proxy listen command, and a
 re-run of init in a folder that is already set up.
@@ -122,7 +122,7 @@ def test_dependency_floors_are_not_behind_the_tree() -> None:
     connect = json.loads((ROOT / "web" / "connect" / "package.json").read_text(encoding="utf-8"))
     assert connect["version"] == "0.18.5"
     core = (ROOT / "app" / "config.py").read_text(encoding="utf-8")
-    assert 'APP_VERSION = "0.22.2"' in core
+    assert 'APP_VERSION = "0.23.0"' in core
 
 
 # --- menu ------------------------------------------------------------------

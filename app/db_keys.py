@@ -26,17 +26,20 @@ from dataclasses import dataclass
 from .db import Client, _client_from_row, _connect, hash_api_key
 
 # Account keys are "sg_" + token. Restricted keys are "sgr_" + token.
-# Project keys are "sgp_" + token. "sgp_" starts with "sg", not "sg_",
-# and key_kind tests "sgp_" before "sg_".
+# Project keys are "sgp_" + token. Machine keys are "sgm_" + token.
+# "sgp_" and "sgm_" start with "sg", not "sg_", and key_kind tests those prefixes first.
 ACCOUNT_KEY_PREFIX = "sg_"
 RESTRICTED_KEY_PREFIX = "sgr_"
 PROJECT_KEY_PREFIX = "sgp_"
+MACHINE_KEY_PREFIX = "sgm_"
 SCOPE_ACCOUNT = "account"
 SCOPE_PAYWALL = "paywall"
 SCOPE_SITES_READ = "sites:read"
 SCOPE_SITES_WRITE = "sites:write"
 SCOPE_PROJECT = "project"
+SCOPE_MACHINE = "machine"
 RESTRICTED_SCOPES = frozenset({SCOPE_PAYWALL, SCOPE_SITES_READ, SCOPE_SITES_WRITE})
+ACCOUNT_SCOPES = frozenset({SCOPE_ACCOUNT, SCOPE_MACHINE})
 MAX_ACTIVE_RESTRICTED_KEYS = 50
 _LABEL_MAX = 64
 _PREFIX_MAX = 200
@@ -64,15 +67,20 @@ class Principal:
     label: str | None
     project_id: int | None = None
     project_name: str | None = None
+    machine_id: int | None = None
+    machine_name: str | None = None
+    installation_id: int | None = None
 
 
 def key_kind(api_key: str) -> str | None:
-    """Return ``project``, ``restricted``, ``account``, or None.
+    """Return ``project``, ``machine``, ``restricted``, ``account``, or None.
 
-    ``sgp_`` is tested before ``sg_``. A project key is not an account key.
+    ``sgp_`` and ``sgm_`` are tested before ``sg_``. A project or machine key is not an account key.
     """
     if api_key.startswith(PROJECT_KEY_PREFIX):
         return "project"
+    if api_key.startswith(MACHINE_KEY_PREFIX):
+        return "machine"
     if api_key.startswith(RESTRICTED_KEY_PREFIX):
         return "restricted"
     if api_key.startswith(ACCOUNT_KEY_PREFIX):
@@ -111,6 +119,11 @@ def new_project_api_key() -> str:
     return PROJECT_KEY_PREFIX + secrets.token_urlsafe(32)
 
 
+def new_machine_api_key() -> str:
+    """Random machine key. It is not derived from the account key."""
+    return MACHINE_KEY_PREFIX + secrets.token_urlsafe(32)
+
+
 def _public_key(row) -> dict:
     last_used = row["last_used_at"]
     revoked = row["revoked_at"]
@@ -141,7 +154,7 @@ def _lookup_project(conn, key_hash: str):
         """
         SELECT
           k.id, k.client_id, k.label, k.scope, k.resource_prefix, k.revoked_at, k.last_used_at,
-          k.project_id, p.name AS project_name, p.deleted_at AS project_deleted_at,
+          k.project_id, k.installation_id, p.name AS project_name, p.deleted_at AS project_deleted_at,
           c.credits, c.balance_msat, c.payee_lightning_address, c.suspended_at, c.payee_flagged_at
         FROM api_keys k
         JOIN clients c ON c.id = k.client_id
@@ -153,6 +166,7 @@ def _lookup_project(conn, key_hash: str):
 
 
 def _principal_from_project(row) -> Principal:
+    installation_id = row["installation_id"] if "installation_id" in row.keys() else None
     return Principal(
         client=_client_from_row(row, id_key="client_id"),
         api_key_id=int(row["id"]),
@@ -161,6 +175,35 @@ def _principal_from_project(row) -> Principal:
         label=row["label"],
         project_id=int(row["project_id"]),
         project_name=str(row["project_name"]),
+        installation_id=None if installation_id is None else int(installation_id),
+    )
+
+
+def _lookup_machine(conn, key_hash: str):
+    return conn.execute(
+        """
+        SELECT
+          k.id, k.client_id, k.label, k.scope, k.resource_prefix, k.revoked_at, k.last_used_at,
+          k.machine_id, m.name AS machine_name, m.removed_at AS machine_removed_at, m.last_seen_at AS machine_last_seen_at,
+          c.credits, c.balance_msat, c.payee_lightning_address, c.suspended_at, c.payee_flagged_at
+        FROM api_keys k
+        JOIN clients c ON c.id = k.client_id
+        JOIN machines m ON m.id = k.machine_id AND m.client_id = k.client_id
+        WHERE k.key_hash = ? AND k.scope = 'machine'
+        """,
+        (key_hash,),
+    ).fetchone()
+
+
+def _principal_from_machine(row) -> Principal:
+    return Principal(
+        client=_client_from_row(row, id_key="client_id"),
+        api_key_id=int(row["id"]),
+        scope=SCOPE_MACHINE,
+        resource_prefix=None,
+        label=row["label"],
+        machine_id=int(row["machine_id"]),
+        machine_name=str(row["machine_name"]),
     )
 
 
@@ -186,6 +229,36 @@ def _touch_last_used(conn, row, now: int) -> None:
         "UPDATE api_keys SET last_used_at = ? WHERE id = ? AND revoked_at IS NULL",
         (now, int(row["id"])),
     )
+
+
+def _touch_machine_seen(conn, machine_id: int, previous, now: int) -> None:
+    if previous is not None and int(previous) >= now - _LAST_USED_INTERVAL_SECONDS:
+        return
+    conn.execute(
+        "UPDATE machines SET last_seen_at = ? WHERE id = ? AND removed_at IS NULL",
+        (now, int(machine_id)),
+    )
+
+
+def _touch_installation_seen(conn, installation_id: int, now: int) -> None:
+    row = conn.execute(
+        """
+        SELECT i.last_seen_at, i.machine_id, m.last_seen_at AS machine_last_seen_at, m.removed_at
+        FROM installations i
+        JOIN machines m ON m.id = i.machine_id
+        WHERE i.id = ? AND i.deleted_at IS NULL
+        """,
+        (int(installation_id),),
+    ).fetchone()
+    if row is None:
+        return
+    previous = row["last_seen_at"]
+    if previous is None or int(previous) < now - _LAST_USED_INTERVAL_SECONDS:
+        conn.execute(
+            "UPDATE installations SET last_seen_at = ? WHERE id = ? AND deleted_at IS NULL",
+            (now, int(installation_id)),
+        )
+    _touch_machine_seen(conn, int(row["machine_id"]), row["machine_last_seen_at"], now)
 
 
 def client_for_rate_limit(db_path: str, api_key: str) -> Client | None:
@@ -218,6 +291,11 @@ def client_for_rate_limit(db_path: str, api_key: str) -> Client | None:
             if not row or row["revoked_at"] is not None or row["project_deleted_at"] is not None:
                 return None
             return _principal_from_project(row).client
+        if kind == "machine":
+            row = _lookup_machine(conn, key_hash)
+            if not row or row["revoked_at"] is not None or row["machine_removed_at"] is not None:
+                return None
+            return _principal_from_machine(row).client
     return None
 
 
@@ -251,7 +329,17 @@ def authenticate(db_path: str, api_key: str) -> Principal:
             if not row or row["revoked_at"] is not None or row["project_deleted_at"] is not None:
                 raise AuthError("invalid_api_key")
             _touch_last_used(conn, row, now)
-            return _principal_from_project(row)
+            principal = _principal_from_project(row)
+            if principal.installation_id is not None:
+                _touch_installation_seen(conn, principal.installation_id, now)
+            return principal
+        if kind == "machine":
+            row = _lookup_machine(conn, key_hash)
+            if not row or row["revoked_at"] is not None or row["machine_removed_at"] is not None:
+                raise AuthError("invalid_api_key")
+            _touch_last_used(conn, row, now)
+            _touch_machine_seen(conn, int(row["machine_id"]), row["machine_last_seen_at"], now)
+            return _principal_from_machine(row)
         if kind != "restricted":
             raise AuthError("invalid_api_key")
         row = _lookup_restricted(conn, key_hash)
@@ -289,7 +377,7 @@ def create_restricted_key(
         active = conn.execute(
             """
             SELECT COUNT(*) FROM api_keys
-            WHERE client_id = ? AND revoked_at IS NULL AND scope != 'project'
+            WHERE client_id = ? AND revoked_at IS NULL AND scope NOT IN ('project', 'machine')
             """,
             (int(client_id),),
         ).fetchone()
@@ -322,7 +410,7 @@ def create_restricted_key(
 
 
 def list_restricted_keys(db_path: str, *, client_id: int, include_revoked: bool) -> list[dict]:
-    sql = "SELECT * FROM api_keys WHERE client_id = ? AND scope != 'project'"
+    sql = "SELECT * FROM api_keys WHERE client_id = ? AND scope NOT IN ('project', 'machine')"
     params: list = [int(client_id)]
     if not include_revoked:
         sql += " AND revoked_at IS NULL"
@@ -338,7 +426,7 @@ def revoke_restricted_key(db_path: str, *, client_id: int, key_id: int) -> dict 
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT * FROM api_keys WHERE id = ? AND client_id = ?",
+            "SELECT * FROM api_keys WHERE id = ? AND client_id = ? AND scope != 'machine'",
             (int(key_id), int(client_id)),
         ).fetchone()
         if not row:

@@ -442,6 +442,10 @@ def delete_project(db_path: str, *, client_id: int, name: str) -> dict:
             (now, project_id, int(client_id)),
         )
         conn.execute("UPDATE projects SET deleted_at = ? WHERE id = ?", (now, project_id))
+        conn.execute(
+            "UPDATE installations SET deleted_at = ? WHERE project_id = ? AND deleted_at IS NULL",
+            (now, project_id),
+        )
         conn.execute("COMMIT")
     return {
         "ok": True,
@@ -463,10 +467,19 @@ def rotate_project_key(db_path: str, *, client_id: int, name: str) -> dict:
             if row is None:
                 raise ProjectError("project_not_found", 404, NOT_FOUND_DETAIL, NOT_FOUND_FIX)
             project_id = int(row["id"])
+            kept = conn.execute(
+                """
+                SELECT COUNT(*) FROM api_keys
+                WHERE project_id = ? AND scope = 'project' AND revoked_at IS NULL
+                  AND installation_id IS NOT NULL
+                """,
+                (project_id,),
+            ).fetchone()
             revoked = conn.execute(
                 """
                 UPDATE api_keys SET revoked_at = ?
                 WHERE project_id = ? AND scope = 'project' AND revoked_at IS NULL
+                  AND installation_id IS NULL
                 """,
                 (now, project_id),
             )
@@ -495,6 +508,7 @@ def rotate_project_key(db_path: str, *, client_id: int, name: str) -> dict:
         "api_key": api_key,
         "api_key_prefix": api_key[: db_keys._DISPLAY_PREFIX_LEN],
         "revoked_keys": int(revoked.rowcount),
+        "kept_installation_keys": 0 if kept is None else int(kept[0]),
     }
 
 

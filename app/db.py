@@ -241,6 +241,7 @@ def init_db(db_path: str) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_site_routes_site ON site_routes(site_id, id)")
         _migrate_x402(conn)
         _migrate_projects(conn)
+        _migrate_machines(conn)
 
 
 def _add_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
@@ -993,6 +994,133 @@ def _migrate_referrals(conn: sqlite3.Connection) -> None:
         ON ledger(reason, ref) WHERE reason = 'referral_credit'
         """
     )
+
+
+def _migrate_machines(conn: sqlite3.Connection) -> None:
+    """Machines, installations, per-installation config, and link codes. Additive. Safe to run twice.
+
+    Existing project keys keep ``installation_id`` NULL and behave as before.
+    No new table stores an IP address or an IP hash.
+    """
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS machines (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          client_id INTEGER NOT NULL REFERENCES clients(id),
+          public_id TEXT NOT NULL UNIQUE,
+          machine_ref TEXT,
+          name TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          last_seen_at INTEGER,
+          removed_at INTEGER,
+          linked_via TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_machines_client_ref
+          ON machines(client_id, machine_ref) WHERE machine_ref IS NOT NULL
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_machines_client ON machines(client_id, removed_at)")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS installations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          client_id INTEGER NOT NULL REFERENCES clients(id),
+          project_id INTEGER NOT NULL REFERENCES projects(id),
+          machine_id INTEGER NOT NULL REFERENCES machines(id),
+          created_at INTEGER NOT NULL,
+          last_seen_at INTEGER,
+          last_applied_revision INTEGER,
+          last_applied_at INTEGER,
+          redetect_requested_at INTEGER,
+          redetect_requested_by_machine_id INTEGER,
+          deleted_at INTEGER
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_installations_project_machine_active
+          ON installations(project_id, machine_id) WHERE deleted_at IS NULL
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_installations_machine ON installations(machine_id, deleted_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_installations_client ON installations(client_id, deleted_at)")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS installation_configs (
+          installation_id INTEGER PRIMARY KEY REFERENCES installations(id),
+          revision INTEGER NOT NULL,
+          config_json TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          updated_by_machine_id INTEGER,
+          updated_by_machine_name TEXT,
+          updated_by_kind TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS installation_config_changes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          installation_id INTEGER NOT NULL,
+          revision INTEGER NOT NULL,
+          changed_at INTEGER NOT NULL,
+          changed_by_machine_id INTEGER,
+          changed_by_machine_name TEXT,
+          summary TEXT
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_installation_changes ON installation_config_changes(installation_id, revision)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS machine_link_codes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          code_hash TEXT NOT NULL UNIQUE,
+          poll_token_hash TEXT NOT NULL UNIQUE,
+          suggested_name TEXT,
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL,
+          bad_poll_attempts INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL,
+          approved_at INTEGER,
+          client_id INTEGER,
+          machine_id INTEGER,
+          approved_by_machine_id INTEGER,
+          machine_name TEXT,
+          pending_key_ciphertext TEXT,
+          delivered_at INTEGER
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_link_codes_status_expires ON machine_link_codes(status, expires_at)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS machine_link_reviews (
+          link_id INTEGER NOT NULL REFERENCES machine_link_codes(id),
+          client_id INTEGER NOT NULL,
+          reviewed_at INTEGER NOT NULL,
+          PRIMARY KEY (link_id, client_id)
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_link_reviews_client ON machine_link_reviews(client_id, reviewed_at)"
+    )
+    # Display form of a still-pending code, so GET /v1/machines can list codes this account previewed.
+    _add_column(conn, "machine_link_codes", "code_display", "ALTER TABLE machine_link_codes ADD COLUMN code_display TEXT")
+    _add_column(conn, "api_keys", "machine_id", "ALTER TABLE api_keys ADD COLUMN machine_id INTEGER")
+    _add_column(conn, "api_keys", "installation_id", "ALTER TABLE api_keys ADD COLUMN installation_id INTEGER")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_machine ON api_keys(machine_id, revoked_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_installation ON api_keys(installation_id, revoked_at)")
 
 
 def hash_api_key(api_key: str) -> str:

@@ -65,7 +65,10 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [Package release] - 2026-12-22"
+    assert heading == "## [0.23.0] - 2026-12-23"
+    core, after = after.split("## [Package release] - 2026-12-22\n", 1)
+    assert "Machines, per-machine keys, installations" in core
+    assert "## [" not in core
     current, after = after.split("## [Landing page] - 2026-12-21\n", 1)
     assert "0.18.3" in current and "0.21.5" in current
     assert "## [" not in current

@@ -36,6 +36,7 @@ from . import wallet_lnaddr
 from .admin import router as admin_router
 from .internal_gate import _lock_lightning_offer, router as internal_gate_router
 from .project_routes import router as project_router
+from .machine_routes import router as machine_router
 from .client_ip import buyer_ip_from_trusted_proxy, hash_buyer_ip, resolve_client_ip
 from .invoices import InvoiceValidationError, bolt11_expiry_unix
 from .l402 import (
@@ -138,6 +139,7 @@ app = FastAPI(title="satsgate", version=config.APP_VERSION, lifespan=_lifespan)
 app.include_router(admin_router)
 app.include_router(internal_gate_router)
 app.include_router(project_router)
+app.include_router(machine_router)
 
 
 def _get_wallet() -> Any:
@@ -208,6 +210,7 @@ _SECURITY_LIMIT_PATHS = frozenset(
         ("PUT", "/v1/client/webhook"),
         ("DELETE", "/v1/client/webhook"),
         ("POST", "/v1/client/webhook/test"),
+        ("POST", "/v1/machines/self/rotate-key"),
     }
 )
 _MAX_WEBHOOK_BODY = 2048
@@ -234,6 +237,8 @@ def _insufficient_scope(scope: str) -> JSONResponse:
             "This project API key can only run paywall calls, manage this project's sites, "
             "read this project's status, check its payout address, and request a top-up invoice."
         )
+    elif scope == db_keys.SCOPE_MACHINE:
+        detail = "This machine API key can manage this account from this machine."
     else:
         detail = "This API key does not allow that call."
     return JSONResponse(
@@ -243,21 +248,27 @@ def _insufficient_scope(scope: str) -> JSONResponse:
 
 
 def _account_client(x_api_key: str | None) -> db.Client | JSONResponse:
-    """Account key only. Restricted keys get insufficient_scope."""
+    """Account key or machine key. Restricted and project keys get insufficient_scope."""
     auth = _authenticate(x_api_key)
     if isinstance(auth, JSONResponse):
         return auth
-    if auth.scope != db_keys.SCOPE_ACCOUNT:
+    if auth.scope not in db_keys.ACCOUNT_SCOPES:
         return _insufficient_scope(auth.scope)
     return auth.client
 
 
 def _reader_client(x_api_key: str | None) -> db.Client | JSONResponse:
-    """Account key or restricted key. Reads only: balance, quota, forecast, advice."""
+    """Account key, machine key, or restricted key. Reads only: balance, quota, forecast, advice."""
     auth = _authenticate(x_api_key)
     if isinstance(auth, JSONResponse):
         return auth
-    if auth.scope not in {db_keys.SCOPE_ACCOUNT, db_keys.SCOPE_PAYWALL, db_keys.SCOPE_SITES_READ, db_keys.SCOPE_SITES_WRITE}:
+    if auth.scope not in {
+        db_keys.SCOPE_ACCOUNT,
+        db_keys.SCOPE_MACHINE,
+        db_keys.SCOPE_PAYWALL,
+        db_keys.SCOPE_SITES_READ,
+        db_keys.SCOPE_SITES_WRITE,
+    }:
         return _insufficient_scope(auth.scope)
     return auth.client
 
@@ -277,7 +288,7 @@ def _paywall_principal(x_api_key: str | None, resource: str) -> db_keys.Principa
     auth = _authenticate(x_api_key)
     if isinstance(auth, JSONResponse):
         return auth
-    if auth.scope not in {db_keys.SCOPE_ACCOUNT, db_keys.SCOPE_PAYWALL, db_keys.SCOPE_PROJECT}:
+    if auth.scope not in {db_keys.SCOPE_ACCOUNT, db_keys.SCOPE_MACHINE, db_keys.SCOPE_PAYWALL, db_keys.SCOPE_PROJECT}:
         return _insufficient_scope(auth.scope)
     prefix = auth.resource_prefix
     if prefix and not resource.startswith(prefix):
@@ -310,6 +321,12 @@ def _topup_client(x_api_key: str | None) -> db.Client | JSONResponse | None:
             return JSONResponse(status_code=401, content={"ok": False, "error": exc.code})
         return _insufficient_scope(auth.scope)
     if kind == "project":
+        try:
+            auth = db_keys.authenticate(config.DB_PATH, x_api_key)
+        except db_keys.AuthError as exc:
+            return JSONResponse(status_code=401, content={"ok": False, "error": exc.code})
+        return auth.client
+    if kind == "machine":
         try:
             auth = db_keys.authenticate(config.DB_PATH, x_api_key)
         except db_keys.AuthError as exc:
@@ -375,8 +392,15 @@ async def rate_limit_mw(request: Request, call_next):
     if (
         client is not None
         and raw_key is not None
-        and db_keys.key_kind(raw_key) == db_keys.SCOPE_ACCOUNT
-        and (request.method, path) in _SECURITY_LIMIT_PATHS
+        and db_keys.key_kind(raw_key) in {"account", "machine"}
+        and (
+            (request.method, path) in _SECURITY_LIMIT_PATHS
+            or (
+                request.method == "POST"
+                and path.startswith("/v1/machines/")
+                and path.endswith("/rotate-key")
+            )
+        )
     ):
         blocked = _reject_if_limited(RL_SECURITY, "s:" + str(client.id))
         if blocked:
@@ -1355,9 +1379,24 @@ def v1_client_api_key_rotate(x_api_key: str | None = Header(default=None, alias=
     Shares the account security limit (``SATSGATE_RL_MAX_SECURITY`` per
     ``SATSGATE_RL_WINDOW_SECONDS``, keyed by client id) with webhook writes.
     """
-    client = _account_client(x_api_key)
-    if isinstance(client, JSONResponse):
-        return client
+    auth = _authenticate(x_api_key)
+    if isinstance(auth, JSONResponse):
+        return auth
+    if auth.scope == db_keys.SCOPE_MACHINE:
+        from .db_machines import MACHINE_ROTATE_ACCOUNT_DETAIL
+
+        return JSONResponse(
+            status_code=403,
+            content={
+                "ok": False,
+                "error": "insufficient_scope",
+                "scope": auth.scope,
+                "detail": MACHINE_ROTATE_ACCOUNT_DETAIL,
+                "fix": "Call POST /v1/machines/self/rotate-key to rotate only this machine's key.",
+            },
+        )
+    if auth.scope != db_keys.SCOPE_ACCOUNT:
+        return _insufficient_scope(auth.scope)
     try:
         rotated = db_account_key.rotate_account_key(config.DB_PATH, x_api_key or "")
     except db_keys.AuthError as exc:
@@ -1608,7 +1647,7 @@ def _sites_caller(x_api_key: str | None, *, write: bool) -> db_keys.Principal | 
     auth = _authenticate(x_api_key)
     if isinstance(auth, JSONResponse):
         return auth
-    allowed = {db_keys.SCOPE_ACCOUNT, db_keys.SCOPE_SITES_WRITE, db_keys.SCOPE_PROJECT}
+    allowed = {db_keys.SCOPE_ACCOUNT, db_keys.SCOPE_MACHINE, db_keys.SCOPE_SITES_WRITE, db_keys.SCOPE_PROJECT}
     if not write:
         allowed.add(db_keys.SCOPE_SITES_READ)
     if auth.scope not in allowed:
@@ -1861,7 +1900,7 @@ def v1_sites_create(
     if auth.scope == db_keys.SCOPE_PROJECT:
         attached_project = auth.project_id
     elif body.project:
-        if auth.scope != db_keys.SCOPE_ACCOUNT:
+        if auth.scope not in db_keys.ACCOUNT_SCOPES:
             return _insufficient_scope(auth.scope)
         try:
             found = get_project(config.DB_PATH, client_id=auth.client.id, name=body.project)
@@ -1960,7 +1999,7 @@ def v1_sites_update(
             return paused
     fields = body.model_fields_set
     if "rail_lightning" in fields or "rail_x402" in fields or "x402_mode" in fields:
-        if auth.scope != db_keys.SCOPE_ACCOUNT:
+        if auth.scope not in db_keys.ACCOUNT_SCOPES:
             return _insufficient_scope(auth.scope)
     try:
         updated = db_sites.update_site(
@@ -2514,6 +2553,15 @@ def v1_accounts(
             except db_keys.AuthError as exc:
                 return JSONResponse(status_code=401, content={"ok": False, "error": exc.code})
             return _insufficient_scope(auth.scope)
+        if db_keys.key_kind(x_api_key) == "machine":
+            try:
+                auth = db_keys.authenticate(config.DB_PATH, x_api_key)
+            except db_keys.AuthError as exc:
+                return JSONResponse(status_code=401, content={"ok": False, "error": exc.code})
+            return JSONResponse(
+                status_code=409,
+                content={"ok": False, "error": "account_exists", "client_id": auth.client.id},
+            )
         existing = db.get_client_by_api_key(config.DB_PATH, x_api_key)
         if existing is not None:
             return JSONResponse(
@@ -3396,7 +3444,7 @@ def _issue_paywall_challenge(
     else:
         # Fast onboarding: if no payee is set yet, the account key may set it on the first challenge.
         if requested_payee:
-            if auth.scope != db_keys.SCOPE_ACCOUNT or bound_project is not None:
+            if auth.scope not in db_keys.ACCOUNT_SCOPES or bound_project is not None:
                 return _insufficient_scope(auth.scope)
             if not _looks_like_lightning_address(requested_payee):
                 return JSONResponse(status_code=400, content={"ok": False, "error": "invalid_lightning_address"})
