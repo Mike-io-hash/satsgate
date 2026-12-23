@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import importlib
 import io
@@ -14,7 +13,6 @@ import signal
 import socket
 import subprocess
 import sys
-import termios
 import threading
 import time
 from pathlib import Path
@@ -699,6 +697,26 @@ def _free_port() -> int:
     return port
 
 
+def _wait_until_stdin_read(pid: int, timeout: float = 8.0) -> None:
+    """Wait until the child is blocked in read() on stdin.
+
+    The approval prompt can appear on the pty before the child enters that read.
+    Ctrl-C sent in that window can be echoed and still leave the child blocked.
+    """
+    deadline = time.time() + timeout
+    last = ""
+    while time.time() < deadline:
+        try:
+            last = Path(f"/proc/{pid}/syscall").read_text(encoding="utf-8").strip()
+        except OSError:
+            return
+        # Linux syscall 0 is read. The first argument 0 is stdin.
+        if last.startswith("0 0x0 ") or last.startswith("0 0 "):
+            return
+        time.sleep(0.01)
+    raise AssertionError(f"child did not block reading stdin: {last}")
+
+
 def test_ctrl_c_on_approval_exits_cleanly(tmp_path: Path) -> None:
     module, http, transport = _core(tmp_path)
     server = None
@@ -725,19 +743,21 @@ def test_ctrl_c_on_approval_exits_cleanly(tmp_path: Path) -> None:
             [str(ROOT / "cli" / "src"), str(ROOT / "sdk" / "python" / "src"), str(ROOT / "proxy" / "src"), env.get("PYTHONPATH", "")]
         )
         master, slave = pty.openpty()
-
-        def _attach_controlling_terminal() -> None:
-            os.setsid()
-            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-
+        # The parent already has the uvicorn thread, so do not use preexec_fn.
+        # This fresh interpreter owns the pty, then execs the real CLI entry point.
+        launcher = (
+            "import fcntl, os, sys, termios\n"
+            "os.setsid()\n"
+            "fcntl.ioctl(0, termios.TIOCSCTTY, 0)\n"
+            "os.execv(sys.executable, [sys.executable, '-m', 'satsgate', 'machines'])\n"
+        )
         proc = subprocess.Popen(
-            [sys.executable, "-m", "satsgate", "machines"],
+            [sys.executable, "-c", launcher],
             stdin=slave,
             stdout=slave,
             stderr=slave,
             env=env,
             cwd=str(tmp_path),
-            preexec_fn=_attach_controlling_terminal,
         )
         os.close(slave)
         output = b""
@@ -757,7 +777,7 @@ def test_ctrl_c_on_approval_exits_cleanly(tmp_path: Path) -> None:
                     output += chunk
                     if needle in output:
                         return output
-            return output
+            raise AssertionError(output.decode("utf-8", "replace"))
 
         _read_until(b"approve")
         os.write(master, b"a\n")
@@ -766,11 +786,22 @@ def test_ctrl_c_on_approval_exits_cleanly(tmp_path: Path) -> None:
         _read_until(b"Machine name")
         os.write(master, b"\n")
         _read_until(b"[y/n]")
+        _wait_until_stdin_read(proc.pid)
         # The child owns this pty as its controlling terminal, so ETX is a real Ctrl-C.
         os.write(master, b"\x03")
-        try:
-            proc.wait(timeout=8)
-        except subprocess.TimeoutExpired:
+        deadline = time.time() + 8
+        while proc.poll() is None and time.time() < deadline:
+            ready, _, _ = select.select([master], [], [], 0.2)
+            if master not in ready:
+                continue
+            try:
+                chunk = os.read(master, 4096)
+            except OSError:
+                # The slave can close while the child is still exiting. Keep waiting.
+                continue
+            if chunk:
+                output += chunk
+        if proc.poll() is None:
             proc.send_signal(signal.SIGKILL)
             proc.wait(timeout=3)
             try:
@@ -778,6 +809,7 @@ def test_ctrl_c_on_approval_exits_cleanly(tmp_path: Path) -> None:
             except OSError:
                 pass
             raise AssertionError(output.decode("utf-8", "replace"))
+        proc.wait(timeout=3)
         try:
             output += os.read(master, 8192)
         except OSError:
