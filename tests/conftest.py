@@ -25,6 +25,40 @@ os.environ.setdefault("SATSGATE_X402_CDP_KEY_ID", "")
 os.environ.setdefault("SATSGATE_X402_CDP_KEY_SECRET", "")
 
 
+def _simulate_linux_browser(monkeypatch, *, display: str | None, ssh: bool) -> None:
+    """Force has_local_browser() independently of the runner's display or SSH session."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("WSL_DISTRO_NAME", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.delenv("SSH_TTY", raising=False)
+    monkeypatch.delenv("SSH_CLIENT", raising=False)
+    if display is None:
+        monkeypatch.delenv("DISPLAY", raising=False)
+    else:
+        monkeypatch.setenv("DISPLAY", display)
+    if ssh:
+        monkeypatch.setenv("SSH_CONNECTION", "1 2 3 4")
+    else:
+        monkeypatch.delenv("SSH_CONNECTION", raising=False)
+
+
+@pytest.fixture
+def local_browser(monkeypatch):
+    """Pretend this Linux machine has a local browser, even when the runner has no display."""
+    _simulate_linux_browser(monkeypatch, display=":0", ssh=False)
+    return True
+
+
+@pytest.fixture(params=["no-display", "ssh"])
+def no_local_browser(request, monkeypatch):
+    """Pretend this machine has no local browser: Linux without a display, or an SSH session."""
+    if request.param == "ssh":
+        _simulate_linux_browser(monkeypatch, display=":0", ssh=True)
+    else:
+        _simulate_linux_browser(monkeypatch, display=None, ssh=False)
+    return request.param
+
+
 @pytest.fixture(autouse=True)
 def _isolate_satsgate_home(tmp_path, monkeypatch):
     """Keep the global account folder out of the real user home."""

@@ -656,7 +656,10 @@ def _usdc_handler(*, verified_now: bool = False, verified_later: bool = False, f
     return handler
 
 
-def test_focused_usdc_does_not_say_ready_when_the_wallet_is_not_connected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_focused_usdc_does_not_say_ready_when_the_wallet_is_not_connected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, local_browser: bool
+) -> None:
+    assert local_browser is True
     from satsgate import init as init_mod
     from satsgate.init import _BLOCKED_NEXT_STEP, _payload
 

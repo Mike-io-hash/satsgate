@@ -452,7 +452,8 @@ def test_home_folder_dashboard_command_is_orange(monkeypatch: pytest.MonkeyPatch
 # --- 3.4 usdc ---------------------------------------------------------------
 
 
-def test_usdc_human_creates_a_link_and_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_usdc_human_creates_a_link_and_waits(monkeypatch: pytest.MonkeyPatch, local_browser: bool) -> None:
+    assert local_browser is True
     save_account(KEY)
     monkeypatch.setattr("satsgate.init._CONNECT_POLL_SECONDS", 0.01)
     monkeypatch.setattr("webbrowser.open", lambda *_a, **_k: None)
@@ -475,7 +476,8 @@ def test_usdc_human_creates_a_link_and_waits(monkeypatch: pytest.MonkeyPatch) ->
     assert "press u" in text
 
 
-def test_usdc_enter_during_wait_exits_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_usdc_enter_during_wait_exits_zero(monkeypatch: pytest.MonkeyPatch, local_browser: bool) -> None:
+    assert local_browser is True
     save_account(KEY)
     monkeypatch.setattr("satsgate.init._CONNECT_POLL_SECONDS", 0.05)
     stdout = _TTY()
@@ -518,7 +520,8 @@ def test_usdc_already_connected_does_not_create_a_link() -> None:
     assert not link.exists()
 
 
-def test_usdc_replace_asks_and_can_stop_or_continue() -> None:
+def test_usdc_replace_asks_and_can_stop_or_continue(local_browser: bool) -> None:
+    assert local_browser is True
     save_account(KEY)
     calls: list[str] = []
     stdout = _TTY()
@@ -1157,6 +1160,9 @@ class _BlockingStdin:
     def push(self, line: str) -> None:
         self._queue.put(line)
 
+    def close(self) -> None:
+        self._queue.put(None)
+
     def fileno(self) -> int:
         raise OSError("no fileno")
 
@@ -1215,49 +1221,69 @@ def _drive_dashboard_usdc(monkeypatch: pytest.MonkeyPatch, stdin: _BlockingStdin
             stderr=stderr,
         )
 
-    thread = threading.Thread(target=run)
+    thread = threading.Thread(target=run, daemon=True)
     thread.start()
-    _wait_until(lambda: "Choose m/t/e/r/u/a/s/c, or press Enter to exit:" in stderr.getvalue())
-    stdin.push("c\n")
-    _wait_until(lambda: "Open it in your browser?" in stderr.getvalue() + stdout.getvalue())
-    stdin.push("n\n")
-    _wait_until(lambda: "Waiting for the wallet." in stdout.getvalue())
-    state["verified"] = True
-    _wait_until(lambda: "Choose d (Dashboard), or Enter to exit:" in stderr.getvalue())
-    _wait_until(lambda: "Ready. USDC on Base: on" in stdout.getvalue())
-    return thread, result
+    try:
+        _wait_until(lambda: "Choose m/t/e/r/u/a/s/c, or press Enter to exit:" in stderr.getvalue())
+        stdin.push("c\n")
+        _wait_until(lambda: "Open it in your browser?" in stderr.getvalue() + stdout.getvalue())
+        stdin.push("n\n")
+        _wait_until(lambda: "Waiting for the wallet." in stdout.getvalue())
+        state["verified"] = True
+        _wait_until(lambda: "Choose d (Dashboard), or Enter to exit:" in stderr.getvalue())
+        _wait_until(lambda: "Ready. USDC on Base: on" in stdout.getvalue())
+        return thread, result
+    except Exception:
+        stdin.close()
+        thread.join(timeout=5)
+        raise
 
 
-def test_one_d_after_wallet_connect_returns_to_the_dashboard(monkeypatch: pytest.MonkeyPatch) -> None:
+def _stop_interactive(thread: threading.Thread, stdin: _BlockingStdin) -> None:
+    stdin.close()
+    thread.join(timeout=5)
+
+
+def test_one_d_after_wallet_connect_returns_to_the_dashboard(
+    monkeypatch: pytest.MonkeyPatch, local_browser: bool
+) -> None:
+    assert local_browser is True
     save_account(KEY)
     stdin = _BlockingStdin()
     stdout = _TTY()
     stderr = _TTY()
     state: dict = {"verified": False}
     thread, result = _drive_dashboard_usdc(monkeypatch, stdin, stdout, stderr, state)
-    before = stdout.getvalue().count("SATSGATE DASHBOARD")
-    stdin.push("d\n")
-    _wait_until(lambda: stdout.getvalue().count("SATSGATE DASHBOARD") > before, timeout=3.0)
-    _wait_until(lambda: stderr.getvalue().count("Choose m/t/e/r/u/a/s/c, or press Enter to exit:") >= 2)
-    stdin.push("\n")
-    thread.join(timeout=5)
-    assert not thread.is_alive()
-    assert result.get("code") == 0
-    assert stdout.getvalue().count("SATSGATE DASHBOARD") >= 2
+    try:
+        before = stdout.getvalue().count("SATSGATE DASHBOARD")
+        stdin.push("d\n")
+        _wait_until(lambda: stdout.getvalue().count("SATSGATE DASHBOARD") > before, timeout=3.0)
+        _wait_until(lambda: stderr.getvalue().count("Choose m/t/e/r/u/a/s/c, or press Enter to exit:") >= 2)
+        stdin.push("\n")
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+        assert result.get("code") == 0
+        assert stdout.getvalue().count("SATSGATE DASHBOARD") >= 2
+    finally:
+        _stop_interactive(thread, stdin)
 
 
-def test_one_enter_after_wallet_connect_exits(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_one_enter_after_wallet_connect_exits(monkeypatch: pytest.MonkeyPatch, local_browser: bool) -> None:
+    assert local_browser is True
     save_account(KEY)
     stdin = _BlockingStdin()
     stdout = _TTY()
     stderr = _TTY()
     state: dict = {"verified": False}
     thread, result = _drive_dashboard_usdc(monkeypatch, stdin, stdout, stderr, state)
-    stdin.push("\n")
-    thread.join(timeout=5)
-    assert not thread.is_alive()
-    assert result.get("code") == 0
-    assert "Choose d (Dashboard), or Enter to exit:" in stderr.getvalue()
+    try:
+        stdin.push("\n")
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+        assert result.get("code") == 0
+        assert "Choose d (Dashboard), or Enter to exit:" in stderr.getvalue()
+    finally:
+        _stop_interactive(thread, stdin)
 
 
 def test_one_p_after_init_wallet_wait_returns_to_the_project_menu(
@@ -1286,17 +1312,20 @@ def test_one_p_after_init_wallet_wait_returns_to_the_project_menu(
     def run() -> None:
         result["code"] = run_menu(stdin=stdin, stdout=stdout, stderr=stderr)
 
-    thread = threading.Thread(target=run)
+    thread = threading.Thread(target=run, daemon=True)
     thread.start()
-    _wait_until(lambda: "Choose an option (1-8, command name, d for Dashboard, Enter to exit): " in stderr.getvalue())
-    stdin.push("3\n")
-    _wait_until(lambda: "Choose p (Project Menu), d (Dashboard), or Enter to exit: " in stderr.getvalue())
-    stdin.push("p\n")
-    _wait_until(lambda: stdout.getvalue().count("PROJECT MENU · my-api") >= 2, timeout=3.0)
-    stdin.push("\n")
-    thread.join(timeout=5)
-    assert not thread.is_alive()
-    assert result.get("code") == 0
+    try:
+        _wait_until(lambda: "Choose an option (1-8, command name, d for Dashboard, Enter to exit): " in stderr.getvalue())
+        stdin.push("3\n")
+        _wait_until(lambda: "Choose p (Project Menu), d (Dashboard), or Enter to exit: " in stderr.getvalue())
+        stdin.push("p\n")
+        _wait_until(lambda: stdout.getvalue().count("PROJECT MENU · my-api") >= 2, timeout=3.0)
+        stdin.push("\n")
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+        assert result.get("code") == 0
+    finally:
+        _stop_interactive(thread, stdin)
 
 
 def test_pending_reader_is_shared_with_stringio_and_eof() -> None:

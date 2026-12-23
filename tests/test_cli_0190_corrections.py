@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import importlib
 import io
@@ -13,6 +14,7 @@ import signal
 import socket
 import subprocess
 import sys
+import termios
 import threading
 import time
 from pathlib import Path
@@ -723,6 +725,11 @@ def test_ctrl_c_on_approval_exits_cleanly(tmp_path: Path) -> None:
             [str(ROOT / "cli" / "src"), str(ROOT / "sdk" / "python" / "src"), str(ROOT / "proxy" / "src"), env.get("PYTHONPATH", "")]
         )
         master, slave = pty.openpty()
+
+        def _attach_controlling_terminal() -> None:
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
         proc = subprocess.Popen(
             [sys.executable, "-m", "satsgate", "machines"],
             stdin=slave,
@@ -730,6 +737,7 @@ def test_ctrl_c_on_approval_exits_cleanly(tmp_path: Path) -> None:
             stderr=slave,
             env=env,
             cwd=str(tmp_path),
+            preexec_fn=_attach_controlling_terminal,
         )
         os.close(slave)
         output = b""
@@ -758,8 +766,8 @@ def test_ctrl_c_on_approval_exits_cleanly(tmp_path: Path) -> None:
         _read_until(b"Machine name")
         os.write(master, b"\n")
         _read_until(b"[y/n]")
+        # The child owns this pty as its controlling terminal, so ETX is a real Ctrl-C.
         os.write(master, b"\x03")
-        proc.send_signal(signal.SIGINT)
         try:
             proc.wait(timeout=8)
         except subprocess.TimeoutExpired:

@@ -1040,7 +1040,8 @@ def test_stale_prices_file_takes_prices_from_the_mode_being_left(tmp_path: Path)
         _close(http)
 
 
-def test_openapi_prices_intro_and_usdc_warning(tmp_path: Path) -> None:
+def test_openapi_prices_intro_and_usdc_warning(tmp_path: Path, local_browser: bool) -> None:
+    assert local_browser is True
     work = tmp_path / "open-api"
     work.mkdir()
     _module, http, transport = _core(tmp_path)
