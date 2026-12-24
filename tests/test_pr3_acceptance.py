@@ -235,11 +235,13 @@ def test_yellow_cards_cover_the_four_pending_cases(tmp_path: Path) -> None:
         _close(http)
 
 
-def test_lightning_address_change_asks_before_replacing(tmp_path: Path) -> None:
+def test_lightning_address_change_asks_before_replacing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     work = tmp_path / "payee-api"
     work.mkdir()
     _module, http, transport = _core(tmp_path)
     origin, _seen = _openapi(SPEC)
+    monkeypatch.delenv("SATSGATE_API_KEY", raising=False)
+    monkeypatch.delenv("SATSGATE_API_URL", raising=False)
     try:
         code, body, out, err = invoke(work, transport, accept_terms=True, usdc="off", upstream=origin)
         assert code == 0, body
@@ -318,7 +320,11 @@ def test_live_sync_applies_a_remote_price_without_restart(tmp_path: Path, monkey
         code, body, out, err = invoke(work, transport, accept_terms=True, usdc="off", upstream=origin)
         assert code == 0, body
         monkeypatch.chdir(work)
+        monkeypatch.delenv("SATSGATE_API_KEY", raising=False)
+        monkeypatch.delenv("SATSGATE_API_URL", raising=False)
         key = _project_key(work)
+        monkeypatch.setenv("SATSGATE_API_KEY", key)
+        monkeypatch.setenv("SATSGATE_API_URL", "http://127.0.0.1:9")
         settings = load_settings(work / "satsgate-proxy.yaml", env_file=str(work / ".env"))
         applied: list[int] = []
 
@@ -375,7 +381,11 @@ def test_manual_yaml_edit_uploads_and_wins(tmp_path: Path, monkeypatch: pytest.M
         code, body, _out, _err = invoke(work, transport, accept_terms=True, usdc="off", upstream=origin)
         assert code == 0, body
         monkeypatch.chdir(work)
+        monkeypatch.delenv("SATSGATE_API_KEY", raising=False)
+        monkeypatch.delenv("SATSGATE_API_URL", raising=False)
         key = _project_key(work)
+        monkeypatch.setenv("SATSGATE_API_KEY", key)
+        monkeypatch.setenv("SATSGATE_API_URL", "http://127.0.0.1:9")
         settings = load_settings(work / "satsgate-proxy.yaml", env_file=str(work / ".env"))
         sync = ProxySync(
             settings,
@@ -440,7 +450,11 @@ def test_redetect_done_clears_only_after_the_new_revision(tmp_path: Path, monkey
         code, body, _out, _err = invoke(work, transport, accept_terms=True, usdc="off", upstream=origin)
         assert code == 0, body
         monkeypatch.chdir(work)
+        monkeypatch.delenv("SATSGATE_API_KEY", raising=False)
+        monkeypatch.delenv("SATSGATE_API_URL", raising=False)
         key = _project_key(work)
+        monkeypatch.setenv("SATSGATE_API_KEY", key)
+        monkeypatch.setenv("SATSGATE_API_URL", "http://127.0.0.1:9")
         installation = http.get("/v1/installation", headers={"X-Api-Key": key}).json()["installation"]["id"]
         from account_home import account_key
 
