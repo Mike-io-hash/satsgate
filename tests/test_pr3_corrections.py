@@ -280,6 +280,43 @@ def test_stored_digest_uploads_edits_and_applies_remote_changes(tmp_path: Path, 
         _close(http)
 
 
+def test_protect_and_sdk_apply_a_remote_change_after_the_file_is_older(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _module, http, transport = _core(tmp_path)
+    try:
+        for mode in ("protect", "sdk"):
+            work = tmp_path / f"{mode}-remote"
+            work.mkdir()
+            key, installation = _prepare_prices(work, transport, http, monkeypatch, mode)
+            _drop_state(work)
+            current = _stored(http, key, installation)["config"]
+            current["routes"] = [
+                {"path": item["path"], "price_sats": 33 if item["path"] == "/weather" else item["price_sats"]}
+                for item in current["routes"]
+            ]
+            saved = http.put(
+                f"/v1/installations/{installation}/config",
+                headers={"X-Api-Key": key},
+                json={"config": current, "summary": "remote 33"},
+            )
+            assert saved.status_code == 200, saved.text
+            path = work / "satsgate-prices.json"
+            earlier = int(time.time()) - 30
+            os.utime(path, (earlier, earlier))
+            if mode == "protect":
+                sync = ProtectSync(_Holder(PriceList.load(path, sync=False)), prices_path=path, transport=transport, root=work)
+                assert sync.poll_once() is True
+                sync.close()
+            else:
+                sync = PriceSync(PriceList.load(path, sync=False), path, key=key, transport=transport)
+                assert sync.poll_once() is True
+                sync.close()
+            assert json.loads(path.read_text(encoding="utf-8"))["prices"]["/weather"] == 33
+    finally:
+        _close(http)
+
+
 def test_protect_upload_keeps_service_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     work = tmp_path / "protect-url"
     work.mkdir()
