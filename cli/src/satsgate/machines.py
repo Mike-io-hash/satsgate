@@ -93,6 +93,14 @@ def local_config(root: Path) -> dict[str, Any] | None:
     routes: list[dict[str, Any]] = []
     default_price: int | None = 10
     detection = "ok"
+    detection_path = root / ".satsgate" / "detection.json"
+    if detection_path.is_file() and not detection_path.is_symlink():
+        try:
+            saved = json.loads(files.read_text(detection_path))
+        except (OSError, ValueError, files.FileRefusal):
+            saved = None
+        if isinstance(saved, dict) and saved.get("detection") in {"ok", "pending_unreachable", "pending_no_listing"}:
+            detection = str(saved["detection"])
     yaml_path = root / "satsgate-proxy.yaml"
     prices_name = (recorded or {}).get("prices_file") or modes.PRICES_FILE
     prices_path = root / str(prices_name)
@@ -533,13 +541,26 @@ def last_change_line(changes: list[Any]) -> str | None:
     return f"Last change: {summary} · {when} · from {machine}"
 
 
+SAVED_REMOTE_ONLINE = "Saved in Satsgate. {machine} will apply this change automatically (no restart needed)."
+ONLINE_SECONDS = 120
+
+
 def applied_on_machine(mode: str) -> bool:
-    return mode == "gate"
+    return mode in {"proxy", "protect", "sdk", "gate"}
 
 
-def remote_saved_notice(machine: str, mode: str) -> str | None:
-    if applied_on_machine(mode):
-        return None
+def machine_is_online(last_seen_at: Any, *, now: int | None = None) -> bool:
+    try:
+        seen = int(last_seen_at)
+    except (TypeError, ValueError):
+        return False
+    current = int(time.time() if now is None else now)
+    return current - seen <= ONLINE_SECONDS
+
+
+def remote_saved_notice(machine: str, mode: str, *, online: bool = False) -> str | None:
+    if applied_on_machine(mode) and online:
+        return SAVED_REMOTE_ONLINE.format(machine=machine)
     return SAVED_REMOTE.format(machine=machine)
 
 

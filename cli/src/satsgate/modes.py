@@ -154,11 +154,39 @@ def record_mode(
         payload["target"] = target
     if pending:
         payload["pending"] = True
+    previous_detection = None
+    if previous_path.is_file() and not previous_path.is_symlink():
+        try:
+            previous_doc = json.loads(previous_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous_doc = None
+        if isinstance(previous_doc, dict) and previous_doc.get("detection") in {
+            "ok",
+            "pending_unreachable",
+            "pending_no_listing",
+        }:
+            previous_detection = previous_doc.get("detection")
+    if previous_detection:
+        payload["detection"] = previous_detection
     text = json.dumps(payload, sort_keys=True) + "\n"
     path.write_text(text, encoding="utf-8")
     legacy = root / ".satsgate" / MODE_FILE
     if not legacy.is_symlink():
         legacy.write_text(text, encoding="utf-8")
+
+
+def save_detection(root: Path, state: str) -> None:
+    """Remember whether route or tool detection succeeded, for config upload."""
+    if state not in {"ok", "pending_unreachable", "pending_no_listing"}:
+        return
+    directory = root / ".satsgate"
+    if directory.is_symlink():
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "detection.json"
+    if path.is_symlink():
+        return
+    path.write_text(json.dumps({"detection": state}, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _read_mode_file(path: Path, root: Path, config: str) -> dict[str, Any] | None:

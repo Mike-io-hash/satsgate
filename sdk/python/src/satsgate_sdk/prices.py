@@ -138,7 +138,7 @@ class PriceList:
             self._tools = {tool: Price(sats, tool, True) for tool, sats in self.prices}
 
     @classmethod
-    def load(cls, path: str | os.PathLike[str] = DEFAULT_FILE) -> PriceList:
+    def load(cls, path: str | os.PathLike[str] = DEFAULT_FILE, *, sync: bool = True) -> PriceList:
         try:
             with open(path, encoding="utf-8") as handle:
                 text = handle.read()
@@ -153,7 +153,42 @@ class PriceList:
             data = json.loads(text)
         except ValueError as exc:
             raise PricesError(f"{os.fspath(path)} is not valid JSON (line {getattr(exc, 'lineno', '?')})") from None
-        return cls.from_dict(data)
+        table = cls.from_dict(data)
+        table._source_path = os.fspath(path)
+        table._sync = None
+        if sync:
+            try:
+                from .config_sync import attach_price_list
+
+                attach_price_list(table, path)
+            except Exception:
+                table._sync = None
+        return table
+
+    def close(self) -> None:
+        """Stop live config sync. Safe to call more than once."""
+        sync = getattr(self, "_sync", None)
+        if sync is not None:
+            sync.close()
+            self._sync = None
+
+    def replace_from(self, other: "PriceList") -> None:
+        """Atomically swap this table with another checked price list."""
+        rebuilt = PriceList(
+            kind=other.kind,
+            default_sats=other.default_sats,
+            free=other.free,
+            prices=other.prices,
+            usdc=other.usdc,
+        )
+        self.kind = rebuilt.kind
+        self.default_sats = rebuilt.default_sats
+        self.free = rebuilt.free
+        self.usdc = rebuilt.usdc
+        self.prices = rebuilt.prices
+        self._free = rebuilt._free
+        self._routes = rebuilt._routes
+        self._tools = rebuilt._tools
 
     @classmethod
     def from_dict(cls, data: Any) -> PriceList:

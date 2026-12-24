@@ -380,6 +380,7 @@ def test_project_menu_is_eight_cyan_options(monkeypatch: pytest.MonkeyPatch, tmp
             "init",
             "init --target fly",
             "site",
+            "redetect",
             "update",
             "try",
             "--version",
@@ -390,7 +391,7 @@ def test_project_menu_is_eight_cyan_options(monkeypatch: pytest.MonkeyPatch, tmp
             assert f") python -m satsgate {banned}" not in text
         assert "d) Go to Satsgate Dashboard" in text
         assert "--help" in text
-        assert "Choose an option (1-8, command name, d for Dashboard, Enter to exit): " in stderr.getvalue()
+        assert "Choose an option (1-9, command name, d for Dashboard, Enter to exit): " in stderr.getvalue()
         _color(monkeypatch)
         colored = _TTY()
         assert run_menu(stdin=_TTY("\n"), stdout=colored, stderr=_TTY()) == 0
@@ -398,7 +399,7 @@ def test_project_menu_is_eight_cyan_options(monkeypatch: pytest.MonkeyPatch, tmp
         assert "1;36" in rendered
         assert "1;38;5;208" in rendered  # the Dashboard shortcut
         visible = strip_ansi("\n".join(rich_project_menu(Ui(color=True, width=80), project_name="freight-api", mode_label="proxy (API)", preview="sg_…test")))
-        assert visible.count(") python -m satsgate") == 8
+        assert visible.count(") python -m satsgate") == 9
     finally:
         invocation.set_style(None)
 

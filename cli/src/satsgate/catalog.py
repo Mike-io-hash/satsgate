@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-DEFAULT_SATS = 10
+DEFAULT_SATS = 20
 MAX_SATS = 10_000_000
 CATCH_ALL = "/**"
 MCP_DEFAULT = "*"
@@ -324,7 +324,7 @@ def validate(catalog: Catalog) -> None:
     if not priced:
         raise CatalogError(
             "Nothing has a price, so nothing would be charged. Give at least one row a price, for example "
-            + ("/** 10." if catalog.kind == "api" else "* 10.")
+            + ("/** 20." if catalog.kind == "api" else "* 20.")
         )
     if catalog.kind != "api":
         return
@@ -968,7 +968,12 @@ def review(
             continue
         if lowered in {"u", "usdc", "usdc on", "usdc off"}:
             if not can_toggle_usdc:
-                say("USDC needs a connected wallet. Run satsgate init --usdc to get the connect link.")
+                from satsgate.invocation import cli as _cli
+
+                say(
+                    "USDC needs a connected wallet. Connect one from the Satsgate Dashboard with c) usdc "
+                    f"(or run {_cli()} usdc)."
+                )
                 continue
             if lowered == "usdc on":
                 catalog.usdc = usdc_on_mode

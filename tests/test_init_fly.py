@@ -157,7 +157,7 @@ def test_json_target_block_and_commands(core: Core, folder: Path, monkeypatch: p
     assert body["action_required"] == [
         {
             "reason": "catalog_not_detected",
-            "detail": "No routes list was found at https://api.example.com/openapi.json, so every path costs 10 sats except the free ones. "
+            "detail": "No routes list was found at https://api.example.com/openapi.json, so every path costs 20 sats except the free ones. "
             "Start your API (or pass --upstream URL), then run init again to read its routes. "
             "If it listens on another port, add --upstream, for example --upstream http://127.0.0.1:8000.",
             "command": "satsgate init --json --target fly --api-url http://127.0.0.1:9 "

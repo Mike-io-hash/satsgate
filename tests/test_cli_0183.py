@@ -696,9 +696,9 @@ def test_usdc_wiring_and_init_usdc_still_works(tmp_path: Path, monkeypatch: pyte
     args = parser.parse_args(["init", "--usdc"])
     assert args.usdc == "live"
     names = [name for name, _summary in PROJECT_MENU_ROWS]
-    assert names == ["status", "price", "init", "init --target fly", "site", "update", "try", "--version"]
+    assert names == ["status", "price", "init", "init --target fly", "site", "redetect", "update", "try", "--version"]
     assert names[-1] == "--version"
-    assert len(PROJECT_MENU_ROWS) == 8
+    assert len(PROJECT_MENU_ROWS) == 9
 
     folder = tmp_path / "my-api"
     folder.mkdir()
@@ -1315,7 +1315,7 @@ def test_one_p_after_init_wallet_wait_returns_to_the_project_menu(
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
     try:
-        _wait_until(lambda: "Choose an option (1-8, command name, d for Dashboard, Enter to exit): " in stderr.getvalue())
+        _wait_until(lambda: "Choose an option (1-9, command name, d for Dashboard, Enter to exit): " in stderr.getvalue())
         stdin.push("3\n")
         _wait_until(lambda: "Choose p (Project Menu), d (Dashboard), or Enter to exit: " in stderr.getvalue())
         stdin.push("p\n")

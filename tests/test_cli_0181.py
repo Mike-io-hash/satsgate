@@ -1062,7 +1062,7 @@ def test_openapi_prices_intro_and_usdc_warning(tmp_path: Path, local_browser: bo
         )
         text = out + err
         assert code == 0, text
-        assert "OpenAPI does not include prices, so detected routes start at 10 sats" in text
+        assert "OpenAPI does not include prices, so detected routes start at 20 sats" in text
 
         usdc_dir = tmp_path / "usdc-api"
         usdc_dir.mkdir()

@@ -350,11 +350,42 @@ def _paint_price_table(console: _Console, table: list[str]) -> list[str]:
     return painted
 
 
+def _account_wallet_connected(*, transport: Any = None) -> bool:
+    """True when the account already has a verified USDC wallet."""
+    try:
+        from satsgate.coreurl import resolve_core_url
+        from satsgate.init import _lookup_client
+        from satsgate.machine_store import read_session_key
+
+        key = read_session_key() or account_store.read_account_key()
+        if not key:
+            return False
+        info = _lookup_client(resolve_core_url(), key, transport)
+        return bool(info and info.get("payee_evm_verified"))
+    except Exception:
+        return False
+
+
+def _upload_local_config(root: Path, *, transport: Any = None) -> None:
+    """Upload this folder's config so a remote Project Menu and live sync see the change."""
+    try:
+        from satsgate.coreurl import resolve_core_url
+        from satsgate.machine_store import read_session_key
+        from satsgate.machines import store_project_config
+
+        key = read_session_key() or account_store.read_account_key()
+        if not key:
+            return
+        store_project_config(resolve_core_url(), key, root, transport=transport)
+    except Exception:
+        return
+
+
 def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name: str) -> int:
     """Bare `satsgate price` on a terminal: the same editor as init, then save on Enter."""
     header = f"Prices in {file_name} ({target.mode}, {'MCP tools' if target.kind == 'mcp' else 'HTTP routes'}):"
     before = copy.deepcopy(target.table)
-    can_toggle = target.table.usdc in {"live", "test"}
+    can_toggle = target.table.usdc in {"live", "test"} or _account_wallet_connected(transport=None)
     console.say(header)
 
     def ask(prompt: str) -> str:
@@ -392,6 +423,7 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
         for line in changed_lines:
             console.say(line)
     console.say(f"Saved in {file_name}.")
+    _upload_local_config(target.path.parent)
     _warn_running(target, console, transport=None)
     command = target.restart
     console.say(
@@ -459,6 +491,7 @@ def run_price(
             changed = any(item["before"] != item["after"] or item.get("removed") for item in body["changes"])
             if changed and not options.dry_run:
                 files.atomic_write(target.path, text, mode=0o644)
+                _upload_local_config(root, transport=transport)
             body["status"] = "unchanged" if not changed else ("dry_run" if options.dry_run else "updated")
             body["restart_required"] = changed and not options.dry_run
             if body["restart_required"]:

@@ -286,7 +286,22 @@ def main(argv: list[str] | None = None) -> None:
     log.info("%s", CLIENT_IP_LINES[settings.client_ip_source])
     sock = _bind_listen_socket(settings.host, settings.port, tokens)
     threading.Thread(target=lambda: log_self_check(log, self_check(settings)), daemon=True).start()
-    config = uvicorn.Config(build_app(settings), host=settings.host, port=settings.port, log_level="info")
+    app = build_app(settings)
+    sync = None
+    if settings.api_key.startswith("sgp_"):
+        from satsgate_proxy.config_sync import ProxySync
+
+        config_path = None if platform_mode else Path(
+            args.config if args.config is not None else os.environ.get("SATSGATE_PROXY_CONFIG", "satsgate-proxy.yaml")
+        )
+        sync = ProxySync(
+            settings,
+            config_path=config_path,
+            apply=lambda updated: setattr(app.state, "settings", updated),
+        )
+        app.state.satsgate_config_sync = sync
+        sync.start()
+    config = uvicorn.Config(app, host=settings.host, port=settings.port, log_level="info")
     try:
         if sock is None:
             uvicorn.Server(config).run()
@@ -296,6 +311,8 @@ def main(argv: list[str] | None = None) -> None:
         print("satsgate-proxy: stopped.", file=sys.stderr)
         raise SystemExit(0) from None
     finally:
+        if sync is not None:
+            sync.close()
         if sock is not None:
             sock.close()
 

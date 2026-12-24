@@ -196,7 +196,7 @@ def test_mcp_tool_named_default_wins_over_the_catch_all() -> None:
     named = table.find("default")
     star = table.find("*")
     assert named is not None and named.price == 40
-    assert star is not None and star.price == 10
+    assert star is not None and star.price == 20
 
 
 def test_column_grows_up_to_64_and_a_longer_route_is_not_cut() -> None:
@@ -294,7 +294,7 @@ def test_usdc_off_in_the_price_editor_does_not_turn_it_on() -> None:
     table = _api_table(["/v1/ports"])
     said = _drive(table, ["u\n", "\n"], can_toggle=False)
     assert table.usdc == "off"
-    assert "USDC needs a connected wallet. Run satsgate init --usdc to get the connect link." in _joined(said)
+    assert "USDC needs a connected wallet. Connect one from the Satsgate Dashboard with c) usdc" in _joined(said)
 
 
 # ---------------------------------------------------------------- bare price
@@ -306,7 +306,7 @@ def test_bare_price_on_a_terminal_saves_and_a_blank_confirm_writes_nothing(tmp_p
     code, out, err = _price(tmp_path, stdin=_TTY(["/v1/ports=15\n", "\n"]), stdout_tty=True)
     assert code == 0, out + err
     assert "Prices in satsgate-proxy.yaml (proxy, HTTP routes):" in out
-    assert "/v1/ports: 10 sats -> 15 sats" in out
+    assert "/v1/ports: 20 sats -> 15 sats" in out
     assert "Saved in satsgate-proxy.yaml." in out
     assert "Stop the proxy and start it again to apply it:" in out
     assert path.read_text(encoding="utf-8") != before
@@ -350,7 +350,7 @@ def test_price_json_arguments_and_a_pipe_stay_as_they_were(tmp_path: Path) -> No
         changes=[("/v1/ports", 15)],
     )
     assert code == 0
-    assert "/v1/ports: 10 sats -> 15 sats" in out
+    assert "/v1/ports: 20 sats -> 15 sats" in out
     assert "Type a change" not in out
 
 

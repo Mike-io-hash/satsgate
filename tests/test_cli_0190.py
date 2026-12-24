@@ -191,7 +191,7 @@ def test_human_init_strict_yn_and_link_card(tmp_path: Path, monkeypatch: pytest.
                 mode="proxy",
             ),
             transport=Bound(transport),
-            stdin=Scripted(["\n", "maybe\n", "n\n", "\n", "\n"], tty=True),
+            stdin=Scripted(["\n", "maybe\n", "n\n", "\n", "\n", "\n"], tty=True),
             stdout=stdout,
             stderr=stderr,
         )
@@ -329,11 +329,11 @@ def test_account_rotate_machine_key(tmp_path: Path) -> None:
         del module
 
 
-def test_help_lists_machines_and_project_menu_has_no_redetect() -> None:
+def test_help_lists_machines_and_project_menu_has_redetect() -> None:
     names = [entry["name"] for entry in payload()["commands"]]
     assert "machines" in names
     joined = " ".join(name for name, _summary in PROJECT_MENU_ROWS)
-    assert "redetect" not in joined
+    assert "redetect" in joined
     stdout = io.StringIO()
     run_help(stdout=stdout, stderr=io.StringIO())
     assert "machines" in stdout.getvalue()
@@ -374,7 +374,7 @@ def test_init_closing_card_where_service_runs(tmp_path: Path) -> None:
             kind="api",
             mode="proxy",
             stdout_tty=True,
-            stdin=Scripted(["\n", "\n"], tty=True),
+            stdin=Scripted(["\n", "\n", "\n"], tty=True),
         )
         text = out + err
         assert code == 0, text

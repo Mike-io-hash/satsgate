@@ -73,7 +73,7 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     assert "0.19.1" in cli
     assert "## [" not in cli
     landing_now, after = after.split("## [0.23.1] - 2026-12-23\n", 1)
-    assert "Run init in your project folder" in landing_now
+    assert "run `init` on the machine where the project runs" in landing_now
     assert "## [" not in landing_now
     previous_core_0231, after = after.split("## [Package release] - 2026-12-23\n", 1)
     assert "wrong-token polls" in previous_core_0231

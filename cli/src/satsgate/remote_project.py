@@ -18,7 +18,18 @@ REMOTE_ROWS = (
     ("price", "See routes and change their prices (saved in Satsgate)."),
     ("service-url", "Change service address"),
     ("rename", "Rename this project"),
+    ("redetect", "Detect routes again"),
 )
+
+
+def _remote_redetect_summary(info: dict[str, Any]) -> str:
+    kind = str(info.get("kind") or "api")
+    config = info.get("config") if isinstance(info.get("config"), dict) else {}
+    url = str((config or {}).get("service_url") or "")
+    if kind == "mcp" and url and not url.rstrip("/").endswith("/mcp"):
+        url = url.rstrip("/") + "/mcp"
+    verb = "Detect tools again" if kind == "mcp" else "Detect routes again"
+    return f"{verb} [{url}]" if url else verb
 
 
 def _config_mode(config: dict[str, Any] | None) -> tuple[str, str]:
@@ -141,6 +152,8 @@ def render_remote(ui: Ui, info: dict[str, Any]) -> list[str]:
         f"    Change service address{service}",
         "4) rename",
         "    Rename this project",
+        "5) redetect",
+        f"    {_remote_redetect_summary(info)}",
     ]
     rows.extend(ui.card("Project", lines, tone="cyan"))
     rows.append("")
@@ -179,6 +192,8 @@ def plain_remote(info: dict[str, Any]) -> list[str]:
             f"      Change service address{service}",
             "  4) rename",
             "      Rename this project",
+            "  5) redetect",
+            f"      {_remote_redetect_summary(info)}",
             "",
             f"Run on {info['machine_name']}",
             "  Start proxy:   uvx satsgate-proxy --config satsgate-proxy.yaml",
@@ -267,7 +282,11 @@ def _print_saved(console: _Console, info: dict[str, Any], saved_message: str, *,
         stdout.write(json.dumps(change_result(info)) + "\n")
         return
     console.say(saved_message)
-    notice = machines.remote_saved_notice(str(info["machine_name"]), str(info["mode"]))
+    notice = machines.remote_saved_notice(
+        str(info["machine_name"]),
+        str(info["mode"]),
+        online=machines.machine_is_online(info.get("last_seen_at")),
+    )
     if notice:
         console.say(notice)
 
@@ -300,7 +319,7 @@ def remote_project_screen(
                 raw.write("\n".join(render_remote(ui, info)) + "\n")
             else:
                 stdout.write("\n".join(plain_remote(info)) + "\n")
-            stderr.write(ui.prompt("Choose an option (1-4, d for Dashboard, Enter to exit): "))
+            stderr.write(ui.prompt("Choose an option (1-5, d for Dashboard, Enter to exit): "))
             stderr.flush()
         try:
             answer = stdin.readline()
@@ -383,7 +402,37 @@ def remote_project_screen(
             info["project"] = typed
             _print_saved(console, info, "Saved.", json_mode=json_mode, stdout=stdout)
             continue
-        note = "! That is not an option. Type 1-4, or d for the Satsgate Dashboard."
+        if picked in {"5", "redetect"}:
+            from satsgate.redetect import request_remote_redetect
+
+            try:
+                kind, message = request_remote_redetect(info, transport=transport)
+            except Exception as exc:
+                console.show_error(str(getattr(exc, "message", exc)))
+                continue
+            if json_mode:
+                stdout.write(
+                    json.dumps(
+                        {
+                            "schema_version": 1,
+                            "ok": True,
+                            "exit_code": 0,
+                            "status": "redetect_requested" if kind == "online" else "machine_offline",
+                            "machine": info.get("machine_name"),
+                            "message": message,
+                        }
+                    )
+                    + "\n"
+                )
+                continue
+            title = "Redetection requested" if kind == "online" else "! Machine offline"
+            tone = "cyan" if kind == "online" else "yellow"
+            if ui.rich:
+                raw.write("\n".join(ui.card(title, [message], tone=tone)) + "\n")
+            else:
+                console.say(message)
+            continue
+        note = "! That is not an option. Type 1-5, or d for the Satsgate Dashboard."
         if ui.rich:
             raw.write("\n".join(ui.line(note)) + "\n")
         else:

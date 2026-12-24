@@ -40,7 +40,7 @@ The proxy works with a current Satsgate core and hosted gate. Default `mode: pay
 
 ## Install
 
-Most people do not install the proxy by hand: `satsgate init` writes the config for you (see [Run it](#run-it)).
+Most people do not install the proxy by hand: `satsgate init` writes the config for you (see [Run it](#run-it)). When `SATSGATE_API_KEY` is an installation key (`sgp_`), the proxy polls Satsgate outbound and applies price, USDC, and upstream changes without a restart. Without that key it keeps the YAML-only behavior. The key can come from the environment or `./.env` even when `~/.satsgate` is absent, which is the usual case in Docker, Fly.io, and Cloudflare.
 
 Option 1 (`uv`). No install, run the proxy with a config that `satsgate init` wrote:
 

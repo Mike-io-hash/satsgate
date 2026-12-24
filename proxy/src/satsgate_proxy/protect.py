@@ -642,6 +642,8 @@ def protect(
             tool_prices=flat_tools,
         )
     )
+    if enabled and prices_source:
+        app.state.satsgate_prices_path = prices_source
     return app
 
 
@@ -666,7 +668,7 @@ def _price_list(prices: object, sats: object, *, mcp_only: bool) -> PriceList | 
         if isinstance(prices, dict):
             return PriceList.from_dict(prices)
         if isinstance(prices, (str, os.PathLike)):
-            return PriceList.load(prices)
+            return PriceList.load(prices, sync=False)
     except PricesError as exc:
         text = str(exc)
         if "was not found" in text:
@@ -928,7 +930,20 @@ class _Paywall:
         self._owners: dict[str, tuple[Any, ...]] = {}
         self._bound: dict[str, PaidSpec] = {}
         self._watch = False
+        self._sync = None
         self._bind_tools(mcp_server)
+        try:
+            from satsgate_proxy.config_sync import ProtectSync, installation_key
+
+            if installation_key() and (prices is not None or tool_prices is not None):
+                path = None
+                source = getattr(getattr(app, "state", None), "satsgate_prices_path", None)
+                if source:
+                    path = Path(source)
+                self._sync = ProtectSync(self, prices_path=path)
+                self._sync.start()
+        except Exception:
+            self._sync = None
 
     def _engine(self) -> _Engine:
         # Serverless runtimes may skip lifespan or use a new loop: one client per loop, made on first use.
