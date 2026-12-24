@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import threading
-import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
