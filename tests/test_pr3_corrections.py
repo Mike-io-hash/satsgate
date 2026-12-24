@@ -21,12 +21,11 @@ from test_init_account import _close, _core
 from test_init_catalog import SPEC, _openapi
 from try_harness import Buf
 
-LIVE_LINE = "Saved. The change applies automatically (no restart needed)."
-
-
 @pytest.fixture(autouse=True)
 def _quota(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SATSGATE_FREE_QUOTA", "500")
+    monkeypatch.delenv("SATSGATE_INSTALLATIONS_MAX_PER_MACHINE", raising=False)
+    monkeypatch.delenv("SATSGATE_MACHINES_MAX_PER_ACCOUNT", raising=False)
 
 
 def _project_key(root: Path) -> str:
