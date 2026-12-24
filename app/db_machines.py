@@ -1787,7 +1787,14 @@ def read_config(
                 )
             row = _installation_for_account(conn, client_id, installation_id)
         if since_revision is not None and int(since_revision) == revision:
-            return {"ok": True, "changed": False, "revision": revision}
+            return {
+                "ok": True,
+                "changed": False,
+                "revision": revision,
+                "redetect_requested_at": None
+                if row["redetect_requested_at"] is None
+                else int(row["redetect_requested_at"]),
+            }
         if stored is None:
             return {
                 "ok": True,

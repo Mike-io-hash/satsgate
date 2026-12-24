@@ -90,7 +90,7 @@ def test_6c_3_a_table_with_no_listed_routes_is_read_again(core, work: Path) -> N
     again, again_body, _out, _err = invoke(work, core, upstream=_openapi(SPEC))
     assert again == 0, again_body
     assert again_body["config"] == "redetected"
-    assert _targets(again_body)["/weather"] == 10
+    assert _targets(again_body)["/weather"] == 20
     assert "/weather" in (work / "satsgate-proxy.yaml").read_text(encoding="utf-8")
 
 
@@ -104,7 +104,7 @@ def test_6c_4_redetect_adds_new_routes_and_keeps_owner_prices(core, work: Path) 
     assert again == 0, again_body
     assert again_body["config"] == "redetected"
     targets = _targets(again_body)
-    assert targets["/weather"] == 15 and targets["/forecast"] == 10
+    assert targets["/weather"] == 15 and targets["/forecast"] == 20
     document = yaml.safe_load((work / "satsgate-proxy.yaml").read_text(encoding="utf-8"))
     assert "/stats" in document["free_paths"]
 
@@ -139,7 +139,7 @@ def test_6c_5_a_failing_address_provider_names_the_cause_and_the_fix(core, work:
     assert words in message and "merchant@pay.example" in message
     assert "satsgate init --lightning-address YOUR_NEW_LIGHTNING_ADDRESS --replace-lightning-address" in message
     assert "Run satsgate status to check the account" not in message
-    assert body["catalog"] and _targets(body)["/weather"] == 10
+    assert body["catalog"] and _targets(body)["/weather"] == 20
     assert body["detection"] is not None
     assert body["next_steps"] == [message]
 
@@ -322,4 +322,4 @@ def test_6c_15_price_summary_counts_free_routes_the_owner_chose(core, work: Path
     code, body, _out, _err = invoke(work, core, upstream=_openapi(SPEC), prices=[("/stats", "free")])
     assert code == 0, body
     line = next(step for step in body["next_steps"] if step.startswith("Prices:"))
-    assert line.startswith("Prices: 1 priced route, 6 free paths, every other path 10 sats.")
+    assert line.startswith("Prices: 1 priced route, 6 free paths, every other path 20 sats.")

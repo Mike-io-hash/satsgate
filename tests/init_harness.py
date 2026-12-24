@@ -182,6 +182,24 @@ def invoke(root: Path, transport: RecordingSync, **overrides: object):
     lnurl = overrides.pop("lnurl", None)
     # `upstream` above is the detection transport. `origin_url` is the --upstream flag.
     origin_url = overrides.pop("origin_url", None)
+    already = (
+        (root / "satsgate-proxy.yaml").exists()
+        or (root / "satsgate-prices.json").exists()
+        or (root / ".satsgate" / "mode.json").exists()
+        or (root / ".env").exists()
+    )
+    if (
+        json_mode_flag is False
+        and origin_url is None
+        and overrides.get("upstream") is None
+        and overrides.get("target") not in {"fly", "cloudflare"}
+        and overrides.get("mode") != "gate"
+        and not already
+    ):
+        # Existing first-run human tests predate the discovery prompt. Supply the default
+        # address so --upstream skips the new question. Dedicated PR 3 tests cover the prompt.
+        # A configured folder must not receive --upstream: that would skip the focused re-run.
+        origin_url = "http://127.0.0.1:8000" if overrides.get("kind") == "mcp" else "http://127.0.0.1:3000"
     if origin_url is not None:
         overrides["upstream"] = origin_url
     stdout = _Buf(stdout_lines, tty=stdout_tty)

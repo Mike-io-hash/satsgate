@@ -129,7 +129,7 @@ def test_t_d_7_2c_a_402_for_a_different_amount_is_not_accepted(tmp_path: Path, m
     finally:
         http.__exit__(None, None, None)
     assert code == 1
-    assert body["error"]["message"] == "The test challenge was not 10 sats."
+    assert body["error"]["message"] == "The test challenge was not 20 sats."
 
 
 def test_t_d_7_2d_refuse_symlink_does_not_open_the_target(tmp_path: Path) -> None:

@@ -490,7 +490,7 @@ def test_prices_document_lists_detected_rows_at_the_effective_price() -> None:
     price_table.apply_change(table, "/stats", "free", source="edited")
     before = {row.target: price_table.effective(table, row) for row in table.rows}
     document = modes.prices_document(table)
-    assert document["prices"]["/weather"] == 10
+    assert document["prices"]["/weather"] == 20
     assert "/stats" in document["free"] and "/stats" not in document["prices"]
     assert "/health" in document["free"] and "/health" not in document["prices"]
     again = price_table.from_prices(document)
@@ -610,7 +610,7 @@ def test_price_remove_deletes_the_row_and_unknown_routes_exit_2(tmp_path: Path) 
     _prices(tmp_path)
     code, body, text = _price(tmp_path, "/weather=remove")
     assert code == 0 and body["changes"][0]["removed"] is True
-    assert body["changes"][0]["after"] == 10
+    assert body["changes"][0]["after"] == 20
     document = json.loads(text)
     assert "/weather" not in document["prices"]
     loaded = price_table.from_prices(document)
@@ -642,7 +642,7 @@ def test_price_default_pins_inherited_rows_and_dry_run_writes_nothing(tmp_path: 
     assert "price_sats: 12" in written
     loaded = price_table.from_yaml(__import__("yaml").safe_load(written))
     weather = loaded.find("/weather")
-    assert weather is not None and weather.price == 10
+    assert weather is not None and weather.price == 20
     fresh = tmp_path / "dry"
     fresh.mkdir()
     (fresh / "satsgate-proxy.yaml").write_text(text, encoding="utf-8")
@@ -814,7 +814,7 @@ def test_price_default_unchanged_reports_no_pinned_routes(tmp_path: Path) -> Non
     )
     (root / "satsgate-proxy.yaml").write_text(text, encoding="utf-8")
     out = Buf()
-    assert run_price(PriceOptions(default=10, json_mode=True, cwd=root), stdout=out, stderr=Buf()) == 0
+    assert run_price(PriceOptions(default=20, json_mode=True, cwd=root), stdout=out, stderr=Buf()) == 0
     body = json.loads(out.text())
     assert body["status"] == "unchanged"
     assert body["pinned"] == []

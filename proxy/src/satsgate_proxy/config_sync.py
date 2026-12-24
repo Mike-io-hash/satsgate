@@ -135,11 +135,14 @@ def document_from_prices(data: dict[str, Any], *, mode: str, service_url: str | 
             routes.append({"path": str(path), "price_sats": int(sats)})
         except (TypeError, ValueError):
             continue
-    default = data.get("default_sats", 10)
+    default = data.get("default_sats", 20)
     try:
         default_price = int(default)
     except (TypeError, ValueError):
-        default_price = 10
+        default_price = 20
+    for item in data.get("free") or []:
+        if isinstance(item, str) and item and item not in prices:
+            routes.append({"path": item, "price_sats": 0})
     return {
         "schema": 1,
         "mode": mode,
@@ -155,6 +158,7 @@ def document_from_prices(data: dict[str, Any], *, mode: str, service_url: str | 
 def prices_from_document(document: dict[str, Any]) -> dict[str, Any]:
     kind = "mcp" if document.get("kind") == "mcp" else "api"
     prices: dict[str, int] = {}
+    free: list[str] = []
     for item in document.get("routes") or []:
         if not isinstance(item, dict) or not item.get("path"):
             continue
@@ -162,14 +166,19 @@ def prices_from_document(document: dict[str, Any]) -> dict[str, Any]:
         if path in {"/**", "*"}:
             continue
         try:
-            prices[path] = int(item.get("price_sats") or 0)
+            sats = int(item.get("price_sats") or 0)
         except (TypeError, ValueError):
             continue
+        if sats <= 0:
+            if path not in free:
+                free.append(path)
+            continue
+        prices[path] = sats
     default = document.get("default_price_sats")
     try:
         default_sats = 0 if default is None else int(default)
     except (TypeError, ValueError):
-        default_sats = 10
+        default_sats = 20
     payload: dict[str, Any] = {
         "version": 1,
         "kind": kind,
@@ -178,10 +187,26 @@ def prices_from_document(document: dict[str, Any]) -> dict[str, Any]:
         "usdc": usdc_mode(document.get("usdc")),
     }
     if kind == "api":
-        payload["free"] = ["/health", "/docs", "/openapi.json", "/robots.txt", "/favicon.ico"]
+        for path in ("/health", "/docs", "/openapi.json", "/robots.txt", "/favicon.ico"):
+            if path not in free and path not in prices:
+                free.append(path)
+        payload["free"] = free
     else:
-        payload["free"] = []
+        payload["free"] = free
     return payload
+
+
+def _route_name(path: str, used: set[str]) -> str:
+    raw = "".join(ch if ch.isalnum() else "-" for ch in path).strip("-") or "route"
+    if not raw[0].isalnum():
+        raw = "r" + raw
+    name = raw[:56]
+    counter = 2
+    while name in used:
+        name = f"{raw[:50]}-{counter}"
+        counter += 1
+    used.add(name)
+    return name
 
 
 def patch_yaml(data: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]:
@@ -200,6 +225,12 @@ def patch_yaml(data: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]
     }
     default = document.get("default_price_sats")
     kind = document.get("kind")
+    free_paths = [str(item) for item in (updated.get("free_paths") or []) if isinstance(item, str)]
+    kept: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    used_names = {str(route.get("name")) for route in routes if isinstance(route, dict) and route.get("name")}
+    catch_all: dict[str, Any] | None = None
+    methods = ["GET", "POST", "PUT", "PATCH", "DELETE"]
     for route in routes:
         if not isinstance(route, dict):
             continue
@@ -214,19 +245,83 @@ def patch_yaml(data: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]
             if not isinstance(mcp, dict):
                 mcp = {"signal": "in_band"}
                 route["mcp"] = mcp
-            tools = mcp.get("tools") if isinstance(mcp.get("tools"), dict) else {}
+            tools: dict[str, Any] = {}
             for name, item in by_path.items():
-                tools[name] = {"price_sats": int(item.get("price_sats") or 0) or 1, "access": "per_request"}
+                if name in {"*", "/**"}:
+                    continue
+                try:
+                    sats = int(item.get("price_sats") or 0)
+                except (TypeError, ValueError):
+                    continue
+                tools[name] = "free" if sats <= 0 else {"price_sats": sats, "access": "per_request"}
             mcp["tools"] = tools
             if default is not None:
-                mcp["default"] = {"price_sats": int(default), "access": "per_request"}
+                mcp["default"] = (
+                    "free" if int(default) <= 0 else {"price_sats": int(default), "access": "per_request"}
+                )
+            kept.append(route)
             continue
         path = str(route.get("path") or "")
+        if path in {"/**", "*"}:
+            catch_all = route
+            if default is not None:
+                route["price_sats"] = int(default)
+            continue
         if path in by_path:
-            route["price_sats"] = int(by_path[path].get("price_sats") or route.get("price_sats") or 1)
-        elif path in {"/**", "*"} and default is not None:
-            route["price_sats"] = int(default)
-    updated["routes"] = routes
+            try:
+                sats = int(by_path[path].get("price_sats") or 0)
+            except (TypeError, ValueError):
+                sats = int(route.get("price_sats") or 1)
+            if sats <= 0:
+                if path not in free_paths:
+                    free_paths.append(path)
+                continue
+            route["price_sats"] = sats
+            seen.add(path)
+            kept.append(route)
+            continue
+        kept.append(route)
+        seen.add(path)
+    if kind != "mcp":
+        insert_at = len(kept)
+        for path, item in by_path.items():
+            if path in seen or path in {"/**", "*"}:
+                continue
+            try:
+                sats = int(item.get("price_sats") or 0)
+            except (TypeError, ValueError):
+                continue
+            if sats <= 0:
+                if path not in free_paths:
+                    free_paths.append(path)
+                continue
+            kept.insert(
+                insert_at,
+                {
+                    "name": _route_name(path, used_names),
+                    "methods": methods,
+                    "path": path,
+                    "price_sats": sats,
+                    "access": "per_request",
+                    "scope": "route",
+                    **({"x402": True, "x402_mode": "test" if usdc == "test" else "live"} if usdc != "off" else {}),
+                },
+            )
+            insert_at += 1
+        if catch_all is None and default is not None:
+            catch_all = {
+                "name": "default",
+                "methods": methods,
+                "path": "/**",
+                "price_sats": int(default),
+                "access": "per_request",
+                "scope": "route",
+            }
+        if catch_all is not None:
+            kept.append(catch_all)
+        if free_paths:
+            updated["free_paths"] = free_paths
+    updated["routes"] = kept
     return updated
 
 
@@ -359,10 +454,18 @@ class ProxySync:
         changed = bool(body.get("changed")) and isinstance(body.get("config"), dict)
         if changed and not local_changed:
             self._apply_document(body["config"], revision)
+        elif not changed:
+            self.revision = revision
+        redetect_ok = False
         if redetect:
-            self._run_redetect(body.get("config") if isinstance(body.get("config"), dict) else None)
+            current = body.get("config") if isinstance(body.get("config"), dict) else None
+            if current is None:
+                full_status, full = self.client.request("GET", f"/v1/installations/{self.installation_id}/config")
+                if full_status == 200 and isinstance(full.get("config"), dict):
+                    current = full["config"]
+            redetect_ok = self._run_redetect(current)
         ack = f"/v1/installations/{self.installation_id}/config?applied_revision={self.revision}"
-        if redetect:
+        if redetect and redetect_ok:
             ack += "&redetect_done=1"
         self.client.request("GET", ack)
         return True
@@ -436,9 +539,9 @@ class ProxySync:
             if self.config_path is not None:
                 write_state(self.root, {"digest": file_digest(self.config_path), "revision": revision})
 
-    def _run_redetect(self, current: dict[str, Any] | None) -> None:
+    def _run_redetect(self, current: dict[str, Any] | None) -> bool:
         if self.client is None or self.installation_id is None:
-            return
+            return False
         document = dict(current or {})
         kind = "mcp" if document.get("kind") == "mcp" else "api"
         service = str(document.get("service_url") or self.settings.upstream_base_url)
@@ -460,9 +563,11 @@ class ProxySync:
             f"/v1/installations/{self.installation_id}/config",
             json_body={"config": document, "summary": "Redetected routes"},
         )
-        if status < 400:
-            revision = int(body.get("revision") or self.revision)
-            self._apply_document(document, revision)
+        if status >= 400:
+            return False
+        revision = int(body.get("revision") or self.revision)
+        self._apply_document(document, revision)
+        return True
 
 
 def _document_from_yaml(data: dict[str, Any]) -> dict[str, Any]:
@@ -582,10 +687,18 @@ class ProtectSync:
         revision = int(body.get("revision") or 0)
         if body.get("changed") and isinstance(body.get("config"), dict) and not self._local_file_changed():
             self._apply_document(body["config"], revision)
+        elif not body.get("changed"):
+            self.revision = revision
+        redetect_ok = False
         if body.get("redetect_requested_at"):
-            self._run_redetect(body.get("config") if isinstance(body.get("config"), dict) else None)
+            current = body.get("config") if isinstance(body.get("config"), dict) else None
+            if current is None:
+                full_status, full = self.client.request("GET", f"/v1/installations/{self.installation_id}/config")
+                if full_status == 200 and isinstance(full.get("config"), dict):
+                    current = full["config"]
+            redetect_ok = self._run_redetect(current)
         ack = f"/v1/installations/{self.installation_id}/config?applied_revision={self.revision}"
-        if body.get("redetect_requested_at"):
+        if body.get("redetect_requested_at") and redetect_ok:
             ack += "&redetect_done=1"
         self.client.request("GET", ack)
         return True
@@ -635,9 +748,9 @@ class ProtectSync:
             write_state(self.root, {"digest": file_digest(self.prices_path), "revision": revision})
         self.revision = revision
 
-    def _run_redetect(self, current: dict[str, Any] | None) -> None:
+    def _run_redetect(self, current: dict[str, Any] | None) -> bool:
         if self.client is None or self.installation_id is None:
-            return
+            return False
         document = dict(current or {})
         kind = "mcp" if document.get("kind") == "mcp" else "api"
         service = str(document.get("service_url") or "")
@@ -659,8 +772,10 @@ class ProtectSync:
             f"/v1/installations/{self.installation_id}/config",
             json_body={"config": document, "summary": "Redetected routes"},
         )
-        if status < 400:
-            self._apply_document(document, int(body.get("revision") or self.revision))
+        if status >= 400:
+            return False
+        self._apply_document(document, int(body.get("revision") or self.revision))
+        return True
 
 
 def attach_price_list(table: PriceList, path: str | os.PathLike[str], *, key: str | None = None) -> None:

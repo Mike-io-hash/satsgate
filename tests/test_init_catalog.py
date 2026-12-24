@@ -146,7 +146,7 @@ def test_6b_2_openapi_routes_prefill_the_table_and_order_exact_first(core, work:
     code, body, _out, _err = _run(work, transport, upstream, prices=[("/weather/today", 25)])
     assert code == 0, body
     # Without --upstream init first looks at both default ports (the first answer wins), then reads the spec to build the table.
-    assert seen == ["/openapi.json", "/openapi.json"]
+    assert seen == ["/openapi.json"]
     assert body["detection"] == {
         "source": "openapi", "url": "http://127.0.0.1:3000/openapi.json", "count": 5, "detail": None, "spec_path": "/openapi.json"
     }
@@ -155,12 +155,12 @@ def test_6b_2_openapi_routes_prefill_the_table_and_order_exact_first(core, work:
     names = [route["name"] for route in _yaml(work)["routes"]]
     assert names == ["stats", "weather", "weather-today", "weather-any", "default"]
     prices = {item["target"]: item["price_sats"] for item in body["catalog"]}
-    assert prices["/weather/today"] == 25 and prices["/weather/{city}"] == 10 and prices["/health"] is None
+    assert prices["/weather/today"] == 25 and prices["/weather/{city}"] == 20 and prices["/health"] is None
     settings = _settings(work, monkeypatch)
     from satsgate_proxy.match import match_request
 
     assert match_request(settings.routes, settings.free_patterns, "GET", "/weather/today").route.price_sats == 25
-    assert match_request(settings.routes, settings.free_patterns, "POST", "/weather/paris").route.price_sats == 10
+    assert match_request(settings.routes, settings.free_patterns, "POST", "/weather/paris").route.price_sats == 20
     assert match_request(settings.routes, settings.free_patterns, "GET", "/health").kind == "free"
 
 
@@ -268,7 +268,7 @@ def test_6b_6_mcp_tools_list_prefills_and_price_marks_free(core, work: Path, sse
     assert code == 0, body
     # Without --upstream init looks at the default ports first (one MCP handshake), then reads the tools to build the table.
     handshake = ["initialize", "notifications/initialized", "tools/list", "DELETE"]
-    assert calls[-4:] == handshake and calls == handshake * 2
+    assert calls[-4:] == handshake and calls == handshake
     assert "tools/call" not in calls
     policy = _yaml(work)["routes"][0]["mcp"]
     assert policy["default"] == {"price_sats": 20, "access": "per_request"}
@@ -412,13 +412,13 @@ def test_6b_8b_a_0_4_config_is_kept_on_a_plain_rerun(core, work: Path) -> None:
     assert again_body["config"] == "kept_legacy" and (work / "satsgate-proxy.yaml").read_text(encoding="utf-8") == before
     assert any("was written by an earlier satsgate and is kept" in step for step in again_body["next_steps"])
     clash, clash_body, _o, _e = invoke(work, transport, kind="mcp")
-    assert clash == 2 and clash_body["error"]["code"] == "kind_conflict"
+    assert clash == 2 and clash_body["error"]["code"] == "kind_conflict", clash_body
 
 
 def test_6b_9_human_edits_the_table_and_confirms_with_enter(core, work: Path) -> None:
     _module, _http, transport = core
     stdin = Scripted(
-        ["\n", "\n", "\n", "merchant@pay.example\n", "y\n", "n\n", "weather 5\n", "/** free\n", "/weather 15\n", "/stats free\n", "\n", "n\n"],
+        ["\n", "\n", "merchant@pay.example\n", "y\n", "n\n", "weather 5\n", "/** free\n", "/weather 15\n", "/stats free\n", "\n", "n\n"],
         tty=True,
     )
     code, _body, out, _err = invoke(
@@ -511,7 +511,7 @@ def test_6b_12b_listed_routes_use_singular_and_plural(core, work: Path) -> None:
     assert code == 0, body
     detected = [item for item in body["catalog"] if item["kind"] == "route" and item["price_sats"] is not None and item["target"] != "/**"]
     assert len(detected) == 4
-    assert _price_line(body).startswith("Prices: 4 priced routes, 5 free paths, every other path 10 sats.")
+    assert _price_line(body).startswith("Prices: 4 priced routes, 5 free paths, every other path 20 sats.")
 
 
 def test_6b_13_rerun_v04_mcp_without_tools(core, work: Path) -> None:

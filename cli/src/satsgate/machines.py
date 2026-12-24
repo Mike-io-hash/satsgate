@@ -101,6 +101,8 @@ def local_config(root: Path) -> dict[str, Any] | None:
             saved = None
         if isinstance(saved, dict) and saved.get("detection") in {"ok", "pending_unreachable", "pending_no_listing"}:
             detection = str(saved["detection"])
+        if isinstance(saved, dict) and not service_url and isinstance(saved.get("service_url"), str) and saved["service_url"].strip():
+            service_url = saved["service_url"].strip()
     yaml_path = root / "satsgate-proxy.yaml"
     prices_name = (recorded or {}).get("prices_file") or modes.PRICES_FILE
     prices_path = root / str(prices_name)

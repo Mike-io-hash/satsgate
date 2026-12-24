@@ -1770,6 +1770,27 @@ def test_t_m1_2_openapi_delta_is_exact(tmp_path: Path) -> None:
     _apply_referral_schema(expected)
     _apply_projects_schema(expected)
     _apply_machines_schema(expected)
+    expected["paths"]["/"] = {
+        "get": {
+            "summary": "Api Root",
+            "description": "Short English JSON guide for humans and agents that open the API origin.",
+            "operationId": "api_root_get",
+            "responses": {
+                "200": {
+                    "description": "Successful Response",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "additionalProperties": True,
+                                "type": "object",
+                                "title": "Response Api Root Get",
+                            }
+                        }
+                    },
+                }
+            },
+        }
+    }
     live = _load_production_openapi(tmp_path / "openapi.sqlite3")
     assert _canonical(live) == _canonical(expected)
 

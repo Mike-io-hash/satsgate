@@ -158,6 +158,7 @@ def test_help_json_is_one_line_and_localized(style) -> None:
         "usdc",
         "machines",
         "init",
+        "redetect",
         "init --usdc",
         "init --target fly",
         "try",
@@ -230,7 +231,7 @@ def test_help_command_and_manage_in_every_mode(tmp_path: Path) -> None:
 
         out_buf, err_buf = Buf(), Buf()
         code = run_init(
-            options(person, json_mode=False, mode="proxy", kind="api", framework="none", accept_terms=False, usdc="off"),
+            options(person, json_mode=False, mode="proxy", kind="api", framework="none", accept_terms=False, usdc="off", upstream="http://127.0.0.1:3000"),
             transport=Bound(core.transport),
             stdin=Scripted(["n\n", "n\n", "\n", "n\n"], tty=True),
             stdout=out_buf,

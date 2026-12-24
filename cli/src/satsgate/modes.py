@@ -175,7 +175,7 @@ def record_mode(
         legacy.write_text(text, encoding="utf-8")
 
 
-def save_detection(root: Path, state: str) -> None:
+def save_detection(root: Path, state: str, service_url: str | None = None) -> None:
     """Remember whether route or tool detection succeeded, for config upload."""
     if state not in {"ok", "pending_unreachable", "pending_no_listing"}:
         return
@@ -186,7 +186,19 @@ def save_detection(root: Path, state: str) -> None:
     path = directory / "detection.json"
     if path.is_symlink():
         return
-    path.write_text(json.dumps({"detection": state}, sort_keys=True) + "\n", encoding="utf-8")
+    payload: dict[str, str] = {"detection": state}
+    previous_url = None
+    if path.is_file():
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous = None
+        if isinstance(previous, dict) and isinstance(previous.get("service_url"), str):
+            previous_url = previous["service_url"]
+    url = (service_url or previous_url or "").strip()
+    if url:
+        payload["service_url"] = url
+    path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _read_mode_file(path: Path, root: Path, config: str) -> dict[str, Any] | None:

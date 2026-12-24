@@ -1265,7 +1265,7 @@ def test_release_version_and_changelog() -> None:
     assert 'version = "0.19.1"' in (root / "cli" / "pyproject.toml").read_text(encoding="utf-8")
     assert '__version__ = "0.19.1"' in (root / "cli" / "src" / "satsgate" / "__init__.py").read_text(encoding="utf-8")
     readme = (root / "README.md").read_text(encoding="utf-8")
-    assert "0.17.0" in readme or "0.16.1" in readme
+    assert "pypi.org/project/satsgate/" in readme
     cli = (root / "cli" / "README.md").read_text(encoding="utf-8")
     assert "satsgate email" in cli
     assert "init --redetect" in cli and "lightning_address_not_found" in cli

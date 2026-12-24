@@ -155,7 +155,7 @@ def test_agent_creates_site_saves_secret_first_and_sells_detected_routes(world):
     gate = body["gate"]
     assert gate["site"] == "shop-api" and gate["created"] and gate["secret"] == "saved"
     assert gate["gate_url"] == "https://gate.satsgate.org/shop-api/"
-    assert {r["path"]: r["price_sats"] for r in gate["routes"]} == {"/weather": 10, "/forecast/*": 10}
+    assert {r["path"]: r["price_sats"] for r in gate["routes"]} == {"/weather": 20, "/forecast/*": 20}
     assert gate["live"] is False and gate["origin_check"]["result"] == "not_installed"
     assert body["status"] == "origin_check_needed"
     assert body["snippet"] == gate_flow.SNIPPET
@@ -169,7 +169,7 @@ def test_agent_creates_site_saves_secret_first_and_sells_detected_routes(world):
     assert "SATSGATE_API_KEY=sgp_" in (work / ".env").read_text()
     assert "sg_" not in (work / ".env").read_text()
     doc = json.loads((work / gate_flow.GATE_FILE).read_text())
-    assert doc["site"] == "shop-api" and doc["routes"] == {"/forecast/*": 10, "/weather": 10}
+    assert doc["site"] == "shop-api" and doc["routes"] == {"/forecast/*": 20, "/weather": 20}
     assert secret not in (work / gate_flow.GATE_FILE).read_text()
     assert json.loads((work / ".satsgate" / "mode.json").read_text())["mode"] == "gate"
 
@@ -319,7 +319,7 @@ def test_price_changes_apply_on_the_gate_with_no_restart(world):
     _gate(work, core, origin, public_url=ORIGIN, accept_terms=True)
     code, body = _price(work, core, ("/weather", 25))
     assert code == 0 and body["status"] == "updated" and body["mode"] == "gate"
-    assert body["changes"] == [{"target": "/weather", "before": 10, "after": 25}]
+    assert body["changes"] == [{"target": "/weather", "before": 20, "after": 25}]
     assert body["restart_required"] is False
     assert body["next_steps"][0] in {
         "Live on the hosted gate now. Nothing to restart.",
@@ -344,7 +344,7 @@ def test_price_add_and_remove_rewrite_the_gate_file(world):
     code, body = _price(work, core, ("/weather", None))
     assert code == 0 and body["changes"][0]["after"] is None
     doc = json.loads((work / gate_flow.GATE_FILE).read_text())
-    assert doc["routes"] == {"/forecast/*": 10, "/reports/*": 20}
+    assert doc["routes"] == {"/forecast/*": 20, "/reports/*": 20}
 
 
 def test_price_dry_run_and_unchanged(world):
@@ -352,8 +352,8 @@ def test_price_dry_run_and_unchanged(world):
     _gate(work, core, origin, public_url=ORIGIN, accept_terms=True)
     code, body = _price(work, core, ("/weather", 30), dry_run=True)
     assert code == 0 and body["status"] == "dry_run"
-    assert {r["path"]: r["price_sats"] for r in _sites(core, work)[0]["routes"]}["/weather"] == 10
-    code, body = _price(work, core, ("/weather", 10))
+    assert {r["path"]: r["price_sats"] for r in _sites(core, work)[0]["routes"]}["/weather"] == 20
+    code, body = _price(work, core, ("/weather", 20))
     assert body["status"] == "unchanged"
 
 
@@ -399,10 +399,10 @@ def test_plan_maps_globs_and_skips_free_and_default():
     price_table.add_detected(table, ["/weather", "/items/{id}", "/items/{id}/reviews", "/reports/a"])
     price_table.apply_flags(table, [("/reports/**", 20)])
     plan = gate_flow.plan_routes(table)
-    assert plan.routes == {"/weather": 10, "/items/*": 10, "/reports/*": 20}
+    assert plan.routes == {"/weather": 20, "/items/*": 20, "/reports/*": 20}
     assert [n["target"] for n in plan.not_sold] == ["/items/{id}/reviews"]
-    assert "--price /items/**=10" in plan.not_sold[0]["detail"]
-    assert "/health" in plan.free and plan.default_sats == 10
+    assert "--price /items/**=20" in plan.not_sold[0]["detail"]
+    assert "/health" in plan.free and plan.default_sats == 20
 
 
 # ---- status

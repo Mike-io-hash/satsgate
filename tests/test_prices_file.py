@@ -51,7 +51,7 @@ def test_prices_match_the_proxy_matcher_and_init_names() -> None:
 def test_load_reads_the_file_and_defaults(tmp_path: Path) -> None:
     path = tmp_path / "satsgate-prices.json"
     path.write_text(json.dumps({"version": 1, "kind": "api", "prices": {"/weather": 15}}), encoding="utf-8")
-    loaded = sdk_prices.PriceList.load(path)
+    loaded = sdk_prices.PriceList.load(path, sync=False)
     assert loaded.default_sats == 10
     assert loaded.free == sdk_prices.FREE_DEFAULTS
     assert loaded.usdc == "off"
@@ -88,11 +88,11 @@ def test_bad_files_say_what_to_fix(data, message: str) -> None:
 
 def test_missing_and_broken_files(tmp_path: Path) -> None:
     with pytest.raises(sdk_prices.PricesError, match="was not found in the folder where the app starts. Check the file name"):
-        sdk_prices.PriceList.load(tmp_path / "nope.json")
+        sdk_prices.PriceList.load(tmp_path / "nope.json", sync=False)
     broken = tmp_path / "broken.json"
     broken.write_text("{\n  'x': 1\n}", encoding="utf-8")
     with pytest.raises(sdk_prices.PricesError, match=r"is not valid JSON \(line 2\)"):
-        sdk_prices.PriceList.load(broken)
+        sdk_prices.PriceList.load(broken, sync=False)
 
 
 def test_wrong_lookup_kind_is_explicit() -> None:

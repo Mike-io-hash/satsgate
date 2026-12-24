@@ -241,7 +241,7 @@ def test_the_rerun_command_of_protect_and_sdk_keeps_the_mode_and_prices_file(pla
     code, body, out, err = invoke(work, core.transport, mode="sdk", prices=PRICES, prices_out="mine.json")
     assert "--mode sdk --prices-out mine.json" in body["fix"]
     code, again, out, err = invoke(work, core.transport, mode="sdk", prices=PRICES, prices_out="mine.json", accept_terms=True)
-    assert again["status"] == "ready" and PriceList.load(work / "mine.json").default_sats == 10
+    assert again["status"] == "ready" and PriceList.load(work / "mine.json", sync=False).default_sats == 20
 
 
 def test_mcp_ok_wording_is_the_same_in_proxy_and_protect(plain) -> None:

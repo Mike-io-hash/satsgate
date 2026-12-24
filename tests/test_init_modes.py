@@ -123,7 +123,7 @@ def test_human_picks_protect_or_sdk_and_an_invalid_answer_is_asked_again(core: C
     assert code == 0, out + err
     assert protect_in.lines == []
     assert err.count(MODE_PROMPT) == 2
-    loaded = PriceList.load(protect_dir / "satsgate-prices.json")
+    loaded = PriceList.load(protect_dir / "satsgate-prices.json", sync=False)
     summary = modes.prices_summary(loaded, "satsgate-prices.json", "off")
     _closing(out, modes.closing_lines("protect", "api", summary))
     assert not (protect_dir / "satsgate-proxy.yaml").exists()
@@ -139,7 +139,7 @@ def test_human_picks_protect_or_sdk_and_an_invalid_answer_is_asked_again(core: C
         prices=PRICES,
     )
     assert code == 0, out + err
-    summary = modes.prices_summary(PriceList.load(sdk_dir / "satsgate-prices.json"), "satsgate-prices.json", "off")
+    summary = modes.prices_summary(PriceList.load(sdk_dir / "satsgate-prices.json", sync=False), "satsgate-prices.json", "off")
     _closing(out, modes.closing_lines("sdk", "api", summary))
 
 
@@ -219,8 +219,8 @@ def test_json_protect_and_sdk_write_the_prices_file_and_not_a_proxy(core: Core, 
     assert "SATSGATE_ORIGIN_SECRET" not in env
     assert "SATSGATE_PUBLIC_URL" not in env
     assert "SATSGATE_API_URL=http://127.0.0.1:9" in env
-    loaded = PriceList.load(work / "satsgate-prices.json")
-    assert loaded.kind == "api" and loaded.default_sats == 10 and loaded.usdc == "off"
+    loaded = PriceList.load(work / "satsgate-prices.json", sync=False)
+    assert loaded.kind == "api" and loaded.default_sats == 20 and loaded.usdc == "off"
     assert dict(loaded.prices) == {"/weather": 15, "/forecast/*": 12}
     assert list(loaded.free) == ["/health", "/docs", "/openapi.json", "/robots.txt", "/favicon.ico"]
     saved = json.loads((work / ".satsgate" / "mode.json").read_text(encoding="utf-8"))
@@ -262,7 +262,7 @@ def test_human_closing_blocks_match_the_mode_text(core: Core, work: Path) -> Non
             framework=None,
         )
         assert code == 0, out + err
-        loaded = PriceList.load(folder / name)
+        loaded = PriceList.load(folder / name, sync=False)
         summary = modes.prices_summary(loaded, name, "off")
         _closing(out, modes.closing_lines(mode, kind, summary, prices_file=name))
         assert ("\n" + out).count("\nReady.\n") == 1 and out.rstrip().endswith("Ready.")  # Ready. is last, once
@@ -272,7 +272,7 @@ def test_prices_out_and_an_existing_prices_file(core: Core, work: Path) -> None:
     code, body, _out, _err = invoke(work, core.transport, mode="sdk", prices=PRICES, usdc="off", prices_out="other.json")
     assert code == 0, body
     assert body["prices_file"] == "other.json"
-    assert PriceList.load(work / "other.json").default_sats == 10
+    assert PriceList.load(work / "other.json", sync=False).default_sats == 20
     taken = work / "taken"
     taken.mkdir()
     # A prices file of the other kind is not this run's table, so init still never overwrites it. (A file of the same kind is
@@ -308,7 +308,7 @@ def test_prices_out_and_an_existing_prices_file(core: Core, work: Path) -> None:
     )
     assert code == 0, out + err
     assert PRICES_EXISTS_PROMPT.format(name="satsgate-prices.json") in err
-    assert PriceList.load(human / "alt.json").default_sats == 10
+    assert PriceList.load(human / "alt.json", sync=False).default_sats == 20
     assert '"mcp"' in (human / "satsgate-prices.json").read_text(encoding="utf-8")
     stopped = work / "stop"
     stopped.mkdir()
@@ -407,7 +407,7 @@ def test_an_mcp_server_is_priced_per_tool_when_kind_was_not_chosen(core: Core, w
     assert "kind_detected_mcp" in body["warnings"]
     url = "http://127.0.0.1:3000/mcp"
     assert KIND_DETECTED_WARNING.format(url=url) in body["next_steps"]
-    loaded = PriceList.load(work / "satsgate-prices.json")
+    loaded = PriceList.load(work / "satsgate-prices.json", sync=False)
     assert loaded.kind == "mcp"
     forced = work / "forced"
     forced.mkdir()

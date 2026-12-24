@@ -264,7 +264,7 @@ def test_rerun_keeps_a_valid_prices_file_and_flags_go_on_top(core: Core, work: P
     code, body, _o, _e = invoke(work, core.transport, mode="protect", usdc="off", prices=[("/weather", 20)])
     assert code == 0 and body["files"]["satsgate-prices.json"] == "updated"
     assert json.loads(path.read_text(encoding="utf-8"))["prices"]["/weather"] == 20
-    assert PriceList.load(path).lookup("GET", "/weather").sats == 20
+    assert PriceList.load(path, sync=False).lookup("GET", "/weather").sats == 20
 
 
 def test_rerun_with_a_file_of_another_kind_still_stops_with_file_exists(core: Core, work: Path) -> None:
@@ -374,7 +374,7 @@ def test_price_sets_frees_removes_and_resets_default(tmp_path: Path) -> None:
     assert body["restart_command"] == "Restart your app to apply it, for example: python -m uvicorn main:app"
     document = json.loads(path.read_text(encoding="utf-8"))
     assert document["prices"] == {"/weather": 15} and "/stats" in document["free"]
-    assert PriceList.load(path).lookup("GET", "/weather").sats == 15
+    assert PriceList.load(path, sync=False).lookup("GET", "/weather").sats == 15
     code, body = _run(tmp_path, "/weather=15")
     assert body["status"] == "unchanged" and body["restart_required"] is False
     code, body = _run(tmp_path, "/weather=remove")

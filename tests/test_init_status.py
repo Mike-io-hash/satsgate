@@ -131,7 +131,7 @@ def test_st_1_6_mcp_routes_and_usdc_are_listed(core: Core, work: Path) -> None:
             "kind": "mcp",
             "tools": {"deep_search": 21},
             "usdc_mode": "test",
-            "default": 10,
+            "default": 20,
             "free_tools": [],
         }
     ]
@@ -186,7 +186,7 @@ def test_6b_10_status_reads_the_price_table(core: Core, work: Path) -> None:
     assert code == 0
     code, body, _out, _err = status(work, core, health=Health(True))
     assert body["free_paths"] == ["/health", "/docs", "/openapi.json", "/robots.txt", "/favicon.ico"]
-    assert [(route["path"], route["price_sats"]) for route in body["routes"]] == [("/weather", 15), ("/**", 10)]
+    assert [(route["path"], route["price_sats"]) for route in body["routes"]] == [("/weather", 15), ("/**", 20)]
     assert "Free paths: /health, /docs, /openapi.json, /robots.txt, /favicon.ico" in _human_lines(body)
     mcp = work.parent / "mcp"
     mcp.mkdir()
@@ -194,5 +194,5 @@ def test_6b_10_status_reads_the_price_table(core: Core, work: Path) -> None:
     assert code == 0
     code, body, _out, _err = status(mcp, core, health=Health(True))
     route = body["routes"][0]
-    assert route["default"] == 10 and route["free_tools"] == ["ping"] and route["tools"] == {"deep_search": 21}
-    assert any("deep_search 21 sats, other tools 10 sats, free: ping" in line for line in _human_lines(body))
+    assert route["default"] == 20 and route["free_tools"] == ["ping"] and route["tools"] == {"deep_search": 21}
+    assert any("deep_search 21 sats, other tools 20 sats, free: ping" in line for line in _human_lines(body))

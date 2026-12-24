@@ -368,6 +368,7 @@ def test_init_closing_card_prints_where_service_runs_once(
                     new_account=True,
                     accept_terms=True,
                     usdc="off",
+                    upstream=None if mode == "gate" else "http://127.0.0.1:3000",
                     **extra,
                 ),
                 transport=Bound(transport),
@@ -560,7 +561,7 @@ def test_remote_change_json_includes_applied_on_machine(tmp_path: Path) -> None:
             json_mode=True,
         )
         payload = json.loads(stdout.getvalue().strip().splitlines()[-1])
-        assert payload["applied_on_machine"] is False
+        assert payload["applied_on_machine"] is True
         account = account_store.read_account_key()
         gate_project = http.post("/v1/projects", headers={"X-Api-Key": account}, json={"name": "gate-api"})
         assert gate_project.status_code == 201

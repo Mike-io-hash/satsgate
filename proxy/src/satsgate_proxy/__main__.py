@@ -288,7 +288,7 @@ def main(argv: list[str] | None = None) -> None:
     threading.Thread(target=lambda: log_self_check(log, self_check(settings)), daemon=True).start()
     app = build_app(settings)
     sync = None
-    if settings.api_key.startswith("sgp_"):
+    if app is not None and str(getattr(settings, "api_key", "")).startswith("sgp_"):
         from satsgate_proxy.config_sync import ProxySync
 
         config_path = None if platform_mode else Path(

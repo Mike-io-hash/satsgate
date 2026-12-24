@@ -3603,7 +3603,12 @@ def _ask_service_url(console: _Console, options: InitOptions) -> None:
             f"Where does your service run? [{default}] (this machine; Enter to use it, or type its address, "
             "for example http://127.0.0.1:8001 or https://api.example.com): "
         )
-    typed = console.ask(prompt).strip() or default
+    typed = ""
+    while True:
+        typed = console.ask(prompt).strip() or default
+        if typed.startswith("http://") or typed.startswith("https://"):
+            break
+        console.say("Type an http:// or https:// address, or press Enter to use the default.")
     if kind == "mcp" and typed.rstrip("/").endswith(options.mcp_path or "/mcp"):
         options.upstream = typed.rstrip("/")[: -(len(options.mcp_path or "/mcp"))] or typed
     else:
@@ -3666,7 +3671,10 @@ def _store_installation_config(run: _Run) -> None:
             elif not state and run.detection.get("source") not in {None, "none"}:
                 state = "ok"
         if state:
-            modes.save_detection(root, state)
+            saved_url = None
+            if run.options is not None:
+                saved_url = run.options.upstream
+            modes.save_detection(root, state, saved_url)
         store_project_config(
             run.api_url,
             run.account_key,
@@ -3961,7 +3969,7 @@ def _build_table(
     run.detection_state = state
     try:
         root = Path(options.cwd) if options.cwd is not None else Path.cwd()
-        modes.save_detection(root, state)
+        modes.save_detection(root, state, options.upstream)
     except Exception:
         pass
     return table
@@ -4064,7 +4072,7 @@ def _carry_line(kind: str, kept: int, new: int, file_name: str) -> str | None:
     else:
         noun = "route" if new == 1 else "routes"
         verb = "starts" if new == 1 else "start"
-    return line + f" {new} new {noun} {verb} at 10 sats; change them below."
+    return line + f" {new} new {noun} {verb} at {price_table.DEFAULT_SATS} sats; change them below."
 
 
 def _apply_mode_carry(
@@ -4625,7 +4633,7 @@ def _finish_in_app(
             _fail(run, code="bad_price", step="validate", message=str(exc), exit_code=2, status="usage")
             return
         run.catalog = price_table.to_json(table)
-        run.detection = dict(table.detection)
+        run.detection = {key: value for key, value in dict(table.detection).items() if key != "state"}
     else:
         probe_existing = existing
         if (
@@ -4747,7 +4755,7 @@ def _finish_in_app(
         run.address_options = guide.address_options()
     run.route = _app_route(options, table, price_list, target, run.api_key)
     run.catalog = price_table.to_json(table)
-    run.detection = dict(table.detection)
+    run.detection = {key: value for key, value in dict(table.detection).items() if key != "state"}
     _fill_app_steps(run, options, price_list, prices_name)
     if options.target == "fly":
         if not _write_dockerignore(run, root):
@@ -5985,11 +5993,36 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     kind = options.kind
     _ask_cloudflare_upstream(console, options, root)
     sniffed_upstream: str | None = None
+    saved_service = existing.upstream
+    if not saved_service:
+        yaml_path = _yaml_path(root, options)
+        if yaml_path.is_file() and not yaml_path.is_symlink():
+            try:
+                data = yaml.safe_load(files.read_text(yaml_path))
+            except (OSError, yaml.YAMLError, files.FileRefusal):
+                data = None
+            if isinstance(data, dict):
+                upstream = data.get("upstream")
+                if isinstance(upstream, dict) and isinstance(upstream.get("base_url"), str):
+                    saved_service = upstream.get("base_url")
+                elif isinstance(upstream, str) and upstream.strip():
+                    saved_service = upstream.strip()
+    if not saved_service:
+        detection_path = root / ".satsgate" / "detection.json"
+        if detection_path.is_file() and not detection_path.is_symlink():
+            try:
+                saved = json.loads(files.read_text(detection_path))
+            except (OSError, ValueError, files.FileRefusal):
+                saved = None
+            if isinstance(saved, dict) and isinstance(saved.get("service_url"), str) and saved["service_url"].strip():
+                saved_service = saved["service_url"].strip()
+    if options.upstream is None and saved_service:
+        options.upstream = saved_service
     if (
         console.human
         and options.upstream is None
         and options.mode != "gate"
-        and options.target != "fly"
+        and options.target not in {"fly", "cloudflare"}
         and not options.redetect
     ):
         _ask_service_url(console, options)
@@ -6025,6 +6058,11 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         return
     options.kind = kind
     run.kind = kind
+    if kind == "mcp" and options.upstream:
+        mcp_path = options.mcp_path or "/mcp"
+        trimmed = options.upstream.rstrip("/")
+        if trimmed.endswith(mcp_path):
+            options.upstream = trimmed[: -len(mcp_path)] or trimmed
     if kind == "mcp" and options.mode == "gate":
         if not _offer_gate_mcp(run, options, console):
             return
@@ -6522,7 +6560,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.route = _route_summary(options, settings, table, target, api_key)
         if table is not None:
             run.catalog = price_table.to_json(table)
-            run.detection = dict(table.detection)
+            run.detection = {key: value for key, value in dict(table.detection).items() if key != "state"}
         if not _attach_fly_proxy(run, options, root, table):
             return
         _fill_next_steps(run, options, table, existing)
