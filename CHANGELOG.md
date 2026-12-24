@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.2] - 2026-12-24
+
+Core 0.23.2. `GET /` returns a short JSON guide, and the 402 `powered_by` block adds `run_in`, `referral_bonus`, and `agent_docs`. No database schema change and no new environment variables.
+
+### Added
+- `GET /` returns 200 with a short English JSON guide linking `/docs`, `/openapi.json`, `/health`, and `/.well-known/satsgate.json`. Existing endpoints and `base_url` behavior are unchanged.
+- The 402 `powered_by` block keeps `name`, `url`, `install`, and `install_pip`, and adds `run_in`, `referral_bonus`, and `agent_docs`. Older proxies and gates that ignore unknown fields keep working.
+
+## [Package release] - 2026-12-24
+
+CLI `satsgate` 0.19.1, `satsgate-proxy` 0.22.0, `satsgate-sdk` 0.12.0, and hosted gate 0.15.9. Live config sync, remote redetect, service-address discovery, a 20-sat default, and the 0.18.3 retest fixes. `satsgate-mcp` stays at 0.15.1.
+
+### Added
+- The proxy, `protect`, and the SDK poll `GET /v1/installations/{id}/config` outbound with the installation key and apply a newer revision without a restart. Without an `sgp_` key they keep the previous file-only or code-only behavior.
+- `satsgate price` uploads local price, route, and USDC changes. A manual edit of `satsgate-proxy.yaml` or `satsgate-prices.json` is uploaded so a stale server revision does not overwrite it. Last saved change wins.
+- Local and remote Project Menus show `Last change:` and a `redetect` option. `satsgate redetect` is listed in `help --json`.
+- Human `init` asks where the service runs when `--upstream` is omitted. Agents never see that prompt.
+- Pending detection is shown as a yellow card that distinguishes an unreachable service from a service that answered without a route or tool list.
+
+### Changed
+- Detected routes and tools start at 20 sats. `satsgate try` stays at 10 sats.
+- Inside a project folder, the Dashboard mini card explains that `satsgate` opens the Project Menu, and that `d` opens the Dashboard.
+- `satsgate price` can turn USDC on with `u` when the account wallet is already connected. Without a wallet it points to the Dashboard `c) usdc` command.
+- Changing the Lightning Address from `init` asks for confirmation first and never probes an empty address.
+- The landing page tells the seller to run `init` in the project folder on the machine where the project runs.
+
+## [Landing page] - 2026-12-24
+
+Public landing page (`satsgate.org`) update. No package, API, or database changes.
+
+### Changed
+- Both the default page and referral (`?ref=`) pages replace `Run in your project folder.` with the longer instruction to run `init` on the machine where the project runs, and to link this machine when an account already exists.
+
 ## [0.23.1] - 2026-12-23
 
 Core 0.23.1. Two small machine-link and installation-key fixes. No database schema change and no new environment variables.

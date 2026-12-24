@@ -145,7 +145,7 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
         metavar="TARGET=SATS",
         help="Price of a route (starts with /) or an MCP tool, in sats or free. Repeat for more. "
         "Examples: --price /weather=15 --price /stats=free --price deep_search=25. "
-        "Everything else costs 10 sats; /health, /docs, /openapi.json, /robots.txt, and /favicon.ico are free.",
+        "Everything else costs 20 sats; /health, /docs, /openapi.json, /robots.txt, and /favicon.ico are free.",
     )
     init.add_argument(
         "--path",
@@ -360,7 +360,10 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     usdc.add_argument("--replace", action="store_true", help="Connect a different wallet even if one is already connected.")
     usdc.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
     usdc.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
-    for item in (init, trial, price, status, referral, topup, update, help_cmd, email, site, menu, project, account, machines_cmd, usdc):
+    redetect = sub.add_parser("redetect", help="Detect routes or tools again from the saved service address.")
+    redetect.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    redetect.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    for item in (init, trial, price, status, referral, topup, update, help_cmd, email, site, menu, project, account, machines_cmd, usdc, redetect):
         if item is init:
             continue
         item.add_argument("--project", default=None, help="Run this command in the named project's folder.")
@@ -616,6 +619,12 @@ def run(argv: list[str] | None = None) -> int:
                 api_url=args.api_url,
                 interactive=interactive,
             )
+        )
+    if args.command == "redetect":
+        from satsgate.redetect import RedetectOptions, run_redetect
+
+        return run_redetect(
+            RedetectOptions(json_mode=bool(args.json), api_url=args.api_url),
         )
     if args.command == "usdc":
         return run_usdc(

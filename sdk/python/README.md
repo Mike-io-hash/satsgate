@@ -14,6 +14,8 @@ pip install -U satsgate-sdk
 
 To set up an account and a prices file for your own code, run `init` in your project folder (`uvx satsgate init --mode sdk` with Option 1, or `pip install -U satsgate` and then `python -m satsgate init --mode sdk` with Option 2). The CLI guide is in [cli/README.md](https://github.com/Mike-io-hash/satsgate/blob/main/cli/README.md).
 
+`PriceList.load("satsgate-prices.json")` starts a background sync when an installation key (`sgp_`) is available from the argument, the environment, or `./.env`. Without that key, or when Satsgate is unreachable, it keeps serving the local file. Call `close()` to stop the sync. The key works even when `~/.satsgate` is absent.
+
 ## USDC payments: Base network only
 
 USDC payments use Base only. Ethereum mainnet, Polygon, Solana, Arbitrum, and any other chain are not accepted.

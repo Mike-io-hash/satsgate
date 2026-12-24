@@ -481,7 +481,7 @@ def test_docker_and_fly_write_the_installed_proxy_image(tmp_path: Path) -> None:
         status, _body, out, err = invoke(work, core.transport, docker=True, path="/paid/**", accept_terms=True)
         assert status == 0, out + err
         compose = (work / "docker-compose.satsgate.yml").read_text(encoding="utf-8")
-        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.5" in compose
+        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.22.0" in compose
         fly = _work(tmp_path, "fly")
         status, body, out, err = invoke(
             fly,
@@ -493,8 +493,8 @@ def test_docker_and_fly_write_the_installed_proxy_image(tmp_path: Path) -> None:
             path="/paid/**", accept_terms=True,
         )
         assert status == 0, out + err
-        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.21.5" in (fly / "fly.toml").read_text(encoding="utf-8")
-        assert body["target"]["image"].endswith(":0.21.5")
+        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.22.0" in (fly / "fly.toml").read_text(encoding="utf-8")
+        assert body["target"]["image"].endswith(":0.22.0")
     finally:
         core.close()
 

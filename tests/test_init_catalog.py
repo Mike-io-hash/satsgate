@@ -124,7 +124,7 @@ def test_6b_1_defaults_charge_every_path_10_sats_with_five_free(core, work: Path
     assert [route["path"] for route in document["routes"]] == ["/**"]
     route = document["routes"][0]
     assert route["methods"] == ["GET", "POST", "PUT", "PATCH", "DELETE"]
-    assert route["price_sats"] == 10 and route["access"] == "per_request" and route["scope"] == "route"
+    assert route["price_sats"] == 20 and route["access"] == "per_request" and route["scope"] == "route"
     assert "x402" not in route
     text = (work / "satsgate-proxy.yaml").read_text(encoding="utf-8")
     assert price_table.owned(text)
@@ -132,7 +132,7 @@ def test_6b_1_defaults_charge_every_path_10_sats_with_five_free(core, work: Path
     assert body["detection"]["source"] == "none"
     assert body["usdc"]["status"] == "off" and body["usdc"]["mode"] is None
     assert body["catalog"][-1] == {
-        "target": "/**", "kind": "default", "price_sats": 10, "free": False, "source": "default", "usdc": False, "path": "/**"
+        "target": "/**", "kind": "default", "price_sats": 20, "free": False, "source": "default", "usdc": False, "path": "/**"
     }
     assert sum(1 for item in body["catalog"] if item["free"]) == 5
     assert body["route"]["path"] == "/**" and body["route"]["resource"] == "route:default"
@@ -155,12 +155,12 @@ def test_6b_2_openapi_routes_prefill_the_table_and_order_exact_first(core, work:
     names = [route["name"] for route in _yaml(work)["routes"]]
     assert names == ["stats", "weather", "weather-today", "weather-any", "default"]
     prices = {item["target"]: item["price_sats"] for item in body["catalog"]}
-    assert prices["/weather/today"] == 25 and prices["/weather/{city}"] == 10 and prices["/health"] is None
+    assert prices["/weather/today"] == 25 and prices["/weather/{city}"] == 20 and prices["/health"] is None
     settings = _settings(work, monkeypatch)
     from satsgate_proxy.match import match_request
 
     assert match_request(settings.routes, settings.free_patterns, "GET", "/weather/today").route.price_sats == 25
-    assert match_request(settings.routes, settings.free_patterns, "POST", "/weather/paris").route.price_sats == 10
+    assert match_request(settings.routes, settings.free_patterns, "POST", "/weather/paris").route.price_sats == 20
     assert match_request(settings.routes, settings.free_patterns, "GET", "/health").kind == "free"
 
 
@@ -195,7 +195,7 @@ def test_6b_4_price_flags_set_free_and_priced_rows(core, work: Path) -> None:
     assert code == 0, body
     document = _yaml(work)
     assert "/stats" in document["free_paths"] and "/docs" not in document["free_paths"]
-    assert {route["path"]: route["price_sats"] for route in document["routes"]} == {"/docs": 5, "/weather": 15, "/**": 10}
+    assert {route["path"]: route["price_sats"] for route in document["routes"]} == {"/docs": 5, "/weather": 15, "/**": 20}
 
 
 @pytest.mark.parametrize(
@@ -244,15 +244,15 @@ def test_6b_5_more_than_30_routes_are_grouped_and_json_lists_all() -> None:
     price_table.add_detected(table, [f"/weather/r{i}" for i in range(12)] + [f"/geo/g{i}" for i in range(25)] + ["/one"])
     price_table.apply_change(table, "/geo/g3", 40, source="edited")
     lines = price_table.table_lines(table)
-    assert any("/weather/**" in line and "12 routes" in line and "10 sats" in line for line in lines)
-    assert any("/geo/**" in line and "25 routes" in line and "10-40 sats" in line for line in lines)
+    assert any("/weather/**" in line and "12 routes" in line and "20 sats" in line for line in lines)
+    assert any("/geo/**" in line and "25 routes" in line and "20-40 sats" in line for line in lines)
     assert not any("/weather/r1 " in line for line in lines)
     opened = price_table.table_lines(table, {"all"})
     assert any(line.strip().startswith("/weather/r1 ") for line in opened)
     assert len(price_table.to_json(table)) == 5 + 38 + 1
     price_table.apply_change(table, "/weather/**", 20, source="edited")
     values = {item["target"]: item["price_sats"] for item in price_table.to_json(table)}
-    assert values["/weather/r5"] == 20 and values["/geo/g1"] == 10 and values["/geo/g3"] == 40
+    assert values["/weather/r5"] == 20 and values["/geo/g1"] == 20 and values["/geo/g3"] == 40
 
 
 # ---------------------------------------------------------------- MCP
@@ -271,13 +271,13 @@ def test_6b_6_mcp_tools_list_prefills_and_price_marks_free(core, work: Path, sse
     assert calls[-4:] == handshake and calls == handshake * 2
     assert "tools/call" not in calls
     policy = _yaml(work)["routes"][0]["mcp"]
-    assert policy["default"] == {"price_sats": 10, "access": "per_request"}
+    assert policy["default"] == {"price_sats": 20, "access": "per_request"}
     assert policy["tools"] == {
         "deep_search": {"price_sats": 21, "access": "per_request"},
-        "summarize": {"price_sats": 10, "access": "per_request"},
+        "summarize": {"price_sats": 20, "access": "per_request"},
         "ping": "free",
     }
-    assert body["route"]["tools"] == {"deep_search": 21, "summarize": 10, "ping": "free"}
+    assert body["route"]["tools"] == {"deep_search": 21, "summarize": 20, "ping": "free"}
     assert body["route"]["resource"] == "route:mcp:deep_search"
     assert body["detection"]["count"] == 3 and "1 tool name(s) skipped" in body["detection"]["detail"]
 
@@ -412,7 +412,7 @@ def test_6b_8b_a_0_4_config_is_kept_on_a_plain_rerun(core, work: Path) -> None:
     assert again_body["config"] == "kept_legacy" and (work / "satsgate-proxy.yaml").read_text(encoding="utf-8") == before
     assert any("was written by an earlier satsgate and is kept" in step for step in again_body["next_steps"])
     clash, clash_body, _o, _e = invoke(work, transport, kind="mcp")
-    assert clash == 2 and clash_body["error"]["code"] == "kind_conflict"
+    assert clash == 2 and clash_body["error"]["code"] == "kind_conflict", clash_body
 
 
 def test_6b_9_human_edits_the_table_and_confirms_with_enter(core, work: Path) -> None:
@@ -430,7 +430,7 @@ def test_6b_9_human_edits_the_table_and_confirms_with_enter(core, work: Path) ->
     assert "/** cannot be free" in out
     document = _yaml(work)
     assert "/stats" in document["free_paths"]
-    assert {route["path"]: route["price_sats"] for route in document["routes"]} == {"/weather": 15, "/**": 10}
+    assert {route["path"]: route["price_sats"] for route in document["routes"]} == {"/weather": 15, "/**": 20}
 
 
 def test_6b_11_detection_never_leaves_an_injected_transport() -> None:
@@ -486,7 +486,7 @@ def test_6b_12_no_listed_routes_says_what_happens_and_how_to_add_a_price(core, w
     line = _price_line(body)
     assert "route(s)" not in line
     assert line.startswith("Prices: no routes were found in an OpenAPI document at http://127.0.0.1:3000/openapi.json, ")
-    assert "so every path costs 10 sats unless it is free. Free: /health, /docs, /openapi.json, /robots.txt, /favicon.ico." in line
+    assert "so every path costs 20 sats unless it is free. Free: /health, /docs, /openapi.json, /robots.txt, /favicon.ico." in line
     assert "type /route SATS on the price table" in line and "run satsgate init --price /route=SATS" in line
 
     again = work.parent / "again"
@@ -494,7 +494,7 @@ def test_6b_12_no_listed_routes_says_what_happens_and_how_to_add_a_price(core, w
     (again / "satsgate-proxy.yaml").write_text((work / "satsgate-proxy.yaml").read_text(encoding="utf-8"), encoding="utf-8")
     code, body, _out, _err = _run(again, transport, upstream, lightning_address=folder_address(work))
     assert code == 0 and body["config"] == "kept", body
-    assert _price_line(body).startswith("Prices: no routes are listed in the table, so every path costs 10 sats unless it is free.")
+    assert _price_line(body).startswith("Prices: no routes are listed in the table, so every path costs 20 sats unless it is free.")
 
 
 def test_6b_12b_listed_routes_use_singular_and_plural(core, work: Path) -> None:
@@ -503,7 +503,7 @@ def test_6b_12b_listed_routes_use_singular_and_plural(core, work: Path) -> None:
     upstream, _seen = _openapi(one)
     code, body, _out, _err = _run(work, transport, upstream)
     assert code == 0, body
-    assert _price_line(body).startswith("Prices: 1 priced route, 5 free paths, every other path 10 sats.")
+    assert _price_line(body).startswith("Prices: 1 priced route, 5 free paths, every other path 20 sats.")
     upstream, _seen = _openapi(SPEC)
     two = work.parent / "two"
     (two / ".satsgate").mkdir(parents=True)
@@ -511,7 +511,7 @@ def test_6b_12b_listed_routes_use_singular_and_plural(core, work: Path) -> None:
     assert code == 0, body
     detected = [item for item in body["catalog"] if item["kind"] == "route" and item["price_sats"] is not None and item["target"] != "/**"]
     assert len(detected) == 4
-    assert _price_line(body).startswith("Prices: 4 priced routes, 5 free paths, every other path 10 sats.")
+    assert _price_line(body).startswith("Prices: 4 priced routes, 5 free paths, every other path 20 sats.")
 
 
 def test_6b_13_rerun_v04_mcp_without_tools(core, work: Path) -> None:

@@ -29,9 +29,10 @@ _VALUE_FLAGS = rf"(?:--(?:{_VALUE_FLAG_NAMES})(?:=| ){_VAL})"
 _COMMAND = re.compile(
     r"(?<![\w./@-])(?:"
     r"(?:(?:uvx |python3? -m )?satsgate(?:-proxy|_proxy)?|uvx satsgate-proxy|python3? -m satsgate_proxy)"
-    r" (?:init|try|topup|status|price|referral|help|update|email|site|menu|project|account|usdc|machines|--version|<command>|--config(?:=| )" + _VAL + r")"
+    r" (?:init|try|topup|status|price|referral|help|update|email|site|menu|project|account|usdc|machines|redetect|--version|<command>|--config(?:=| )" + _VAL + r")"
     r"(?: (?:--[\w-]+=[^\s,;)]*[^\s.,;)]|" + _VALUE_FLAGS + r"|--[\w-]+))*"
     r"|(?<=Go to Satsgate Dashboard: )(?:uvx satsgate|python3? -m satsgate|satsgate)(?![\w./-])"
+    r"|(?<=Go to Satsgate Dashboard: run )(?:uvx satsgate|python3? -m satsgate|satsgate)(?![\w./-])"
     r"|cd (?:your-project-folder|<your-project-folder>|my-api)(?![\w-])"
     r"|mkdir my-api(?![\w-])"
     r"|(?:python3? -m )?pip install (?:-U )?satsgate(?:-sdk)?(?![\w-])"
@@ -256,6 +257,19 @@ class Ui:
 
         def paint(piece: str) -> str:
             return self.paint(tone, piece)
+
+        if "\n" in text:
+            lines = text.splitlines()
+            longest = max((len(strip_ansi(line)) for line in lines), default=0)
+            width = min(max(longest + 4, 24), self.width)
+            inner = width - 4
+            rows = [paint(self.tl + self.h * (width - 2) + self.tr)]
+            for line in lines:
+                body = self.inline(line, accent=accent)
+                pad = max(inner - len(strip_ansi(body)), 0)
+                rows.append(paint(self.v) + " " + body + (" " * pad) + " " + paint(self.v))
+            rows.append(paint(self.bl + self.h * (width - 2) + self.br))
+            return rows
 
         if len(strip_ansi(text)) > self.width - 4:
             width = self.width

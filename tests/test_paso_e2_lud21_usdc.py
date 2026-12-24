@@ -134,6 +134,8 @@ def typed(work, core, addresses, *, upstream=None, lnurl=None, usdc="n", **kw):
                 answer = usdc
             elif "[api/mcp]" in tail:
                 answer = "api"
+            elif tail.startswith("Where does your service run?"):
+                answer = ""
             elif "Charge per tool" in tail or "Choose 1, 2, 3 or 4" in tail:
                 answer = ""
             elif tail.startswith(">") or "Site name" in tail:

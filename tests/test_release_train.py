@@ -34,10 +34,10 @@ def _check_tag():
 def test_rl_1_1_release_tags_match_the_tree() -> None:
     check_tag = _check_tag()
     expected = {
-        "proxy-v0.21.5": ("satsgate-proxy", "0.21.5"),
+        "proxy-v0.22.0": ("satsgate-proxy", "0.22.0"),
         "mcp-v0.15.1": ("satsgate-mcp", "0.15.1"),
-        "satsgate-v0.19.0": ("satsgate", "0.19.0"),
-        "sdk-v0.11.3": ("satsgate-sdk", "0.11.3"),
+        "satsgate-v0.19.1": ("satsgate", "0.19.1"),
+        "sdk-v0.12.0": ("satsgate-sdk", "0.12.0"),
     }
     for tag, (dist, version) in expected.items():
         fields = check_tag.evaluate(tag, ROOT)
@@ -49,7 +49,7 @@ def test_rl_1_2_satsgate_pins_the_new_minors() -> None:
     import tomllib
 
     project = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["dependencies"] == ["satsgate-sdk>=0.11.3,<0.12", "satsgate-proxy>=0.21.5,<0.22", "segno>=1.6.0"]
+    assert project["dependencies"] == ["satsgate-sdk>=0.12.0,<0.13", "satsgate-proxy>=0.22.0,<0.23", "segno>=1.6.0"]
     assert project["optional-dependencies"]["mcp"] == ["satsgate-mcp>=0.15.1,<0.16"]
 
 
@@ -65,13 +65,22 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [0.23.1] - 2026-12-23"
-    core, after = after.split("## [Package release] - 2026-12-23\n", 1)
-    assert "wrong-token polls" in core
+    assert heading == "## [0.23.2] - 2026-12-24"
+    core, after = after.split("## [Package release] - 2026-12-24\n", 1)
+    assert "GET /" in core
     assert "## [" not in core
-    cli, after = after.split("## [0.23.0] - 2026-12-23\n", 1)
-    assert "0.19.0" in cli
+    cli, after = after.split("## [Landing page] - 2026-12-24\n", 1)
+    assert "0.19.1" in cli
     assert "## [" not in cli
+    landing_now, after = after.split("## [0.23.1] - 2026-12-23\n", 1)
+    assert "run `init` on the machine where the project runs" in landing_now
+    assert "## [" not in landing_now
+    previous_core_0231, after = after.split("## [Package release] - 2026-12-23\n", 1)
+    assert "wrong-token polls" in previous_core_0231
+    assert "## [" not in previous_core_0231
+    previous_cli_0190, after = after.split("## [0.23.0] - 2026-12-23\n", 1)
+    assert "0.19.0" in previous_cli_0190
+    assert "## [" not in previous_cli_0190
     previous_core, after = after.split("## [Package release] - 2026-12-22\n", 1)
     assert "Machines, per-machine keys, installations" in previous_core
     assert "## [" not in previous_core

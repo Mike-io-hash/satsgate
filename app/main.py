@@ -475,6 +475,31 @@ def v1_rates():
     }
 
 
+def _public_api_base(request: Request) -> str:
+    """Public API origin for the JSON guide on GET /. Prefer the request host so local and staging work."""
+    base = str(request.base_url).rstrip("/")
+    if base:
+        return base
+    return "https://api.satsgate.org"
+
+
+@app.get("/", operation_id="api_root_get")
+def api_root(request: Request) -> dict:
+    """Short English JSON guide for humans and agents that open the API origin."""
+    base = _public_api_base(request)
+    return {
+        "ok": True,
+        "service": "Satsgate API",
+        "version": config.APP_VERSION,
+        "docs": f"{base}/docs",
+        "openapi": f"{base}/openapi.json",
+        "health": f"{base}/health",
+        "well_known": f"{base}/.well-known/satsgate.json",
+        "website": "https://satsgate.org",
+        "agent_docs": "https://satsgate.org/llms.txt",
+    }
+
+
 @app.get("/health", operation_id="health_get")
 def health() -> dict:
     return {"ok": True, "version": config.APP_VERSION}

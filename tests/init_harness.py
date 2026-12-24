@@ -100,6 +100,53 @@ class Closed:
         raise AssertionError("stdin read")
 
 
+class _PromptWatch:
+    """Remember the latest prompt so older human tests can skip the new discovery question."""
+
+    def __init__(self, inner: object) -> None:
+        self.inner = inner
+        self.last = ""
+
+    def write(self, text: str) -> int:
+        self.last = (self.last + text)[-400:]
+        return self.inner.write(text)  # type: ignore[union-attr]
+
+    def flush(self) -> None:
+        flush = getattr(self.inner, "flush", None)
+        if flush is not None:
+            flush()
+
+    def isatty(self) -> bool:
+        check = getattr(self.inner, "isatty", None)
+        return bool(check()) if check is not None else False
+
+
+class _AnswerDiscovery:
+    def __init__(self, inner: object, watchers: list[_PromptWatch]) -> None:
+        self.inner = inner
+        self.watchers = watchers
+
+    def isatty(self) -> bool:
+        check = getattr(self.inner, "isatty", None)
+        return bool(check()) if check is not None else False
+
+    def readline(self) -> str:
+        blob = "".join(item.last for item in self.watchers)
+        if "Where does your service run?" in blob.splitlines()[-1] if blob else False:
+            for item in self.watchers:
+                item.last = ""
+            return "\n"
+        tail = blob[-240:]
+        if "Where does your service run?" in tail and tail.rstrip().endswith(":"):
+            for item in self.watchers:
+                item.last = ""
+            return "\n"
+        return self.inner.readline()  # type: ignore[union-attr]
+
+    def read(self, n: int = -1) -> str:
+        return self.inner.read(n)  # type: ignore[union-attr]
+
+
 def folder_address(root: Path) -> str:
     """Lightning Address for the account opened in this folder.
 
@@ -186,6 +233,12 @@ def invoke(root: Path, transport: RecordingSync, **overrides: object):
         overrides["upstream"] = origin_url
     stdout = _Buf(stdout_lines, tty=stdout_tty)
     stderr = _Buf(stderr_lines, tty=False)
+    ask_service = bool(overrides.pop("ask_service", False))
+    if json_mode_flag is False and not ask_service and origin_url is None and overrides.get("upstream") is None:
+        out_watch = _PromptWatch(stdout)
+        err_watch = _PromptWatch(stderr)
+        stdout, stderr = out_watch, err_watch
+        stdin = _AnswerDiscovery(stdin, [out_watch, err_watch])
     code = run_init(options(root, **overrides), transport=Bound(transport, upstream, lnurl), stdin=stdin, stdout=stdout, stderr=stderr)
     out = "".join(stdout_lines)
     err = "".join(stderr_lines)

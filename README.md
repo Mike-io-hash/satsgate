@@ -49,7 +49,7 @@ No Lightning Address yet? `satsgate try` and `satsgate init` list providers that
 
 Published packages only. Option 2 (`pip`) is an alternative to Option 1 (`uv`), not a second step. Run `init` in your project folder, with Option 1 (`uv`) or Option 2 (`pip`) as shown at the top.
 
-`init` reads the route list your API publishes (`/openapi.json` and the other usual places) or the `tools/list` of your MCP server, and shows one price table: every path or tool costs 10 sats, and `/health`, `/docs`, `/openapi.json`, `/robots.txt`, and `/favicon.ico` are free. Type `/weather 15` or `/stats free` to change a row, and press Enter to confirm. Nothing in your code changes. Without a published list, the table starts with every path at 10 sats. An agent passes `--json` and `--lightning-address merchant@pay.example`, and sets prices with `--price /weather=15` or `--price /stats=free` (repeatable). For a remote MCP server, add `--kind mcp`; `--price deep_search=25` prices one tool and `--price ping=free` makes one free. `--paid-tool NAME=SATS` still works.
+`init` reads the route list your API publishes (`/openapi.json` and the other usual places) or the `tools/list` of your MCP server, and shows one price table: every path or tool costs 20 sats, and `/health`, `/docs`, `/openapi.json`, `/robots.txt`, and `/favicon.ico` are free. Type `/weather 15` or `/stats free` to change a row, and press Enter to confirm. Nothing in your code changes. Without a published list, the table starts with every path at 20 sats. An agent passes `--json` and `--lightning-address merchant@pay.example`, and sets prices with `--price /weather=15` or `--price /stats=free` (repeatable). For a remote MCP server, add `--kind mcp`; `--price deep_search=25` prices one tool and `--price ping=free` makes one free. `--paid-tool NAME=SATS` still works.
 
 `satsgate status` shows the account, the Lightning Address check, the free unlocks left, and whether the local proxy answers. Terms: `init` asks once after the account is created, and once more before the first charge or site if you said no; use `--accept-terms` in scripts and agents. `satsgate status --accept-terms` also works.
 
@@ -210,10 +210,10 @@ Paying also needs `SATSGATE_MCP_NWC_URI` or the USD caps in that env block. Wall
 
 | Package | Where |
 | --- | --- |
-| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) 0.16.1 |
-| `satsgate-sdk` | [PyPI](https://pypi.org/project/satsgate-sdk/) 0.11.3 |
-| `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) 0.21.2 and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
-| `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) 0.15.1 |
+| `satsgate` | [PyPI](https://pypi.org/project/satsgate/) |
+| `satsgate-sdk` | [PyPI](https://pypi.org/project/satsgate-sdk/) |
+| `satsgate-proxy` | [PyPI](https://pypi.org/project/satsgate-proxy/) and [GHCR](https://github.com/Mike-io-hash/satsgate/pkgs/container/satsgate-proxy) |
+| `satsgate-mcp` | [PyPI](https://pypi.org/project/satsgate-mcp/) |
 
 OpenAPI: [https://api.satsgate.org/openapi.json](https://api.satsgate.org/openapi.json). Works with core 0.20.3 or later.
 

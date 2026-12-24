@@ -42,6 +42,7 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("usdc", "manage", "Connect a wallet to accept USDC on Base, for your whole account."),
     Entry("machines", "manage", "List linked machines, or approve a link code."),
     Entry("init", "setup", "Set up a new paywall, or change this one"),
+    Entry("redetect", "setup", "Detect routes or tools again from the saved service address."),
     Entry("init --usdc", "setup", "Turn on USDC on Base for this project (connects a wallet first if needed)."),
     Entry("init --target fly", "setup", "Generate deploy files for Fly.io (or --target cloudflare for Workers)."),
     Entry("try", "setup", "Pay a demo paywall once, to your own Lightning Address. No API needed."),
@@ -58,6 +59,7 @@ PROJECT_MENU_ROWS: tuple[tuple[str, str], ...] = (
     ("init", "Edit this project's paywall (Lightning, routes, USDC, mode)"),
     ("init --target fly", "Generate deploy files for Fly.io (or --target cloudflare for Workers)."),
     ("site", "List or delete your hosted gate sites"),
+    ("redetect", "Detect routes again"),
     ("update", "Update Satsgate and the files init wrote in this project."),
     ("try", "Pay a demo paywall once, to your own Lightning Address. No API needed."),
     ("--version", "Print installed satsgate, satsgate-sdk, and satsgate-proxy versions."),
@@ -261,6 +263,10 @@ def _dispatch(name: str, *, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> in
         from satsgate.accountcmd import AccountOptions, run_account
 
         return run_account(AccountOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
+    if name == "redetect":
+        from satsgate.redetect import RedetectOptions, run_redetect
+
+        return run_redetect(RedetectOptions(), stdin=stdin, stdout=stdout, stderr=stderr)
     if name == "init":
         from satsgate.init import InitOptions, run_init
 
@@ -345,18 +351,84 @@ def _project_identity(cwd: Any) -> tuple[str, str, str]:
     return name, label, preview if not machine_name else f"{preview}|{machine_name}"
 
 
+def _redetect_summary() -> str:
+    from satsgate import machines, modes
+
+    cwd = Path.cwd()
+    recorded = None
+    try:
+        recorded = modes.read_mode(cwd)
+    except Exception:
+        recorded = None
+    kind = str((recorded or {}).get("kind") or "api")
+    config = None
+    try:
+        config = machines.local_config(cwd)
+    except Exception:
+        config = None
+    url = ""
+    if isinstance(config, dict) and config.get("service_url"):
+        url = str(config["service_url"])
+        if kind == "mcp" and not url.rstrip("/").endswith("/mcp"):
+            url = url.rstrip("/") + "/mcp"
+    verb = "Detect tools again" if kind == "mcp" else "Detect routes again"
+    return f"{verb} [{url}]" if url else verb
+
+
+def _project_menu_rows() -> tuple[tuple[str, str], ...]:
+    rows = []
+    for name, summary in PROJECT_MENU_ROWS:
+        if name == "redetect":
+            rows.append((name, _redetect_summary()))
+        else:
+            rows.append((name, summary))
+    return tuple(rows)
+
+
+def _local_last_change() -> str | None:
+    try:
+        from satsgate import account_store, machines
+        from satsgate.coreurl import resolve_core_url
+        from satsgate.machine_store import read_machine, read_session_key
+
+        key = read_session_key()
+        if not key:
+            return None
+        recorded = account_store.read_project(Path.cwd()) or {}
+        project = str(recorded.get("name") or "")
+        machine = read_machine()
+        machine_id = int(machine["id"]) if machine and machine.get("id") is not None else None
+        installation_id = machines._installation_id_for(
+            resolve_core_url(), key, project=project, machine_id=machine_id
+        )
+        if installation_id is None:
+            return None
+        status, body = machines.keyed(
+            resolve_core_url(), "GET", f"/v1/installations/{int(installation_id)}/changes", key=key
+        )
+        if status >= 400:
+            return None
+        changes = body.get("changes") if isinstance(body.get("changes"), list) else []
+        return machines.last_change_line(changes)
+    except Exception:
+        return None
+
+
 def rich_project_menu(ui: Ui, *, project_name: str, mode_label: str, preview: str, machine_name: str | None = None) -> list[str]:
-    """Cyan project menu: the eight project commands, then the orange Dashboard shortcut."""
+    """Cyan project menu: the project commands, then the orange Dashboard shortcut."""
     from satsgate.closing import DASHBOARD_NAV_TEXT
 
     prefix = invocation.cli()
     rows: list[str] = []
     title = f"PROJECT MENU · {project_name} · {machine_name}" if machine_name else f"PROJECT MENU · {project_name}"
     rows.extend(ui.banner(title, f"Mode {mode_label} · account {preview}", tone="cyan"))
+    change = _local_last_change()
+    if change:
+        rows.append(change)
     words = max(ui.width - 8, 20)
     groups = (
-        ("Project", PROJECT_MENU_ROWS[:5], 1),
-        ("Tools", PROJECT_MENU_ROWS[5:], 6),
+        ("Project", _project_menu_rows()[:6], 1),
+        ("Tools", _project_menu_rows()[6:], 7),
     )
     for title, items, start in groups:
         lines: list[str] = []
@@ -383,9 +455,12 @@ def _project_menu_plain(project_name: str, mode_label: str, preview: str, machin
     lines = [
         title,
         f"Mode {mode_label} · account {preview}",
-        "",
     ]
-    for index, (name, summary) in enumerate(PROJECT_MENU_ROWS, start=1):
+    change = _local_last_change()
+    if change:
+        lines.append(change)
+    lines.append("")
+    for index, (name, summary) in enumerate(_project_menu_rows(), start=1):
         lines.append(f"  {index}) {prefix} {name}")
         lines.append(f"      {summary}")
     lines.append("")
@@ -405,7 +480,7 @@ def project_screen(*, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> Any:
     machine_name = None
     if "|" in preview:
         preview, machine_name = preview.split("|", 1)
-    rows = PROJECT_MENU_ROWS
+    rows = _project_menu_rows()
     names = {name.lower(): index for index, (name, _summary) in enumerate(rows)}
     ui = Ui.for_streams(stdout, stderr, human=True)
     raw = _raw_stream(stdout)
@@ -421,7 +496,7 @@ def project_screen(*, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> Any:
             )
         else:
             stdout.write("\n".join(_project_menu_plain(project_name, mode_label, preview, machine_name=machine_name)) + "\n")
-        stderr.write(ui.prompt("Choose an option (1-8, command name, d for Dashboard, Enter to exit): "))
+        stderr.write(ui.prompt("Choose an option (1-9, command name, d for Dashboard, Enter to exit): "))
         stderr.flush()
         try:
             answer = stdin.readline()
@@ -443,7 +518,7 @@ def project_screen(*, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> Any:
         elif picked in names:
             index = names[picked]
         if index is None:
-            note = "! That is not an option. Type 1-8, a command name, or d for the Satsgate Dashboard."
+            note = "! That is not an option. Type 1-9, a command name, or d for the Satsgate Dashboard."
             if ui.rich:
                 raw.write("\n".join(ui.line(note)) + "\n")
             else:

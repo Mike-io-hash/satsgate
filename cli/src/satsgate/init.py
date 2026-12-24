@@ -61,7 +61,7 @@ _API_UPSTREAM = "http://127.0.0.1:3000"
 _MCP_UPSTREAM = "http://127.0.0.1:8000"
 _MCP_ROUTE = "mcp"
 _PLACEHOLDER_TOOL = "example_tool"
-_PLACEHOLDER_SATS = 10
+_PLACEHOLDER_SATS = 20
 _TOOL_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _LAST_CHECK = "last-check.json"
 _MAX_ADDRESS_RETRIES = 3
@@ -172,6 +172,7 @@ class _Run:
     usdc_status: str = "off"
     catalog: list[dict[str, Any]] | None = None
     detection: dict[str, Any] | None = None
+    detection_state: str = ""
     config_state: str = "new"
     terms: dict[str, Any] | None = None
     referral_lines: list[str] = field(default_factory=list)
@@ -1505,7 +1506,7 @@ def _project_name_for(options: InitOptions, console: _Console, root: Path, *, re
         return str(existing["name"])
     slug = account_store.folder_slug(root)
     if console.human and reused_account:
-        typed = console.ask(f"Project name [{slug}]: ").strip()
+        typed = console.ask(f"Project name [{slug}] (Enter to keep the folder name): ").strip()
         if typed:
             cleaned = account_store.normalize_project_name(typed)
             return cleaned
@@ -1779,6 +1780,14 @@ def _git_warning(run: _Run, root: Path, console: _Console) -> None:
     _mark(run, root, path, "updated" if current else "created", restricted=True)
 
 
+def _record_config_digest(root: Path, path: Path) -> None:
+    if path.name != "satsgate-proxy.yaml" and path.suffix != ".json":
+        return
+    from satsgate.syncstate import record_digest
+
+    record_digest(root, path)
+
+
 def _place_file(
     run: _Run,
     root: Path,
@@ -1796,10 +1805,12 @@ def _place_file(
         current = files.read_text(path)
         if current == text:
             _mark(run, root, path, "unchanged", restricted=True)
+            _record_config_digest(root, path)
             return path
         if allow_update_from is not None and current == allow_update_from:
             files.atomic_write(path, text, mode=mode)
             _mark(run, root, path, "updated", restricted=True)
+            _record_config_digest(root, path)
             return path
         if prices_mode:
             prompt = modes.PRICES_EXISTS_PROMPT.format(name=path.name)
@@ -1827,6 +1838,7 @@ def _place_file(
         )
     files.atomic_write(path, text, mode=mode)
     _mark(run, root, path, "created", restricted=True)
+    _record_config_digest(root, path)
     return path
 
 
@@ -2894,9 +2906,15 @@ def _write_yaml(run: _Run, root: Path, path: Path, text: str) -> Path:
             return path
         files.atomic_write(path, text, mode=0o644)
         _mark(run, root, path, "updated", restricted=True)
+        from satsgate.syncstate import record_digest
+
+        record_digest(root, path)
         return path
     files.atomic_write(path, text, mode=0o644)
     _mark(run, root, path, "created", restricted=True)
+    from satsgate.syncstate import record_digest
+
+    record_digest(root, path)
     return path
 
 
@@ -3478,6 +3496,144 @@ def _print_proxy_groups(console: _Console, run: _Run) -> bool:
     return True
 
 
+def _pending_detection_state(reason: str) -> str:
+    text = (reason or "").lower()
+    unreachable = (
+        "connection was refused",
+        "timed out",
+        "nothing answered",
+        "no client",
+        "time limit",
+        "connecterror",
+        "name or service not known",
+        "nodename nor servname",
+    )
+    if any(token in text for token in unreachable) or not text:
+        return "pending_unreachable"
+    return "pending_no_listing"
+
+
+def _service_display_url(options: InitOptions, kind: str) -> str:
+    upstream = (options.upstream or (_MCP_UPSTREAM if kind == "mcp" else _API_UPSTREAM)).rstrip("/")
+    if kind == "mcp":
+        path = options.mcp_path or "/mcp"
+        if not upstream.endswith(path):
+            return upstream + path
+    return upstream
+
+
+def _show_pending_detection(console: _Console, options: InitOptions, kind: str, url: str, reason: str) -> None:
+    state = _pending_detection_state(reason)
+    service = url or _service_display_url(options, kind)
+    command = f"{invocation.cli()} init --redetect"
+    proxy_line = f"The proxy sends requests to {service}."
+    if kind == "mcp":
+        title = "! Tool detection pending"
+        if state == "pending_unreachable":
+            lines = [
+                f"Nothing answered at {service}.",
+                "Setup continues, and detection stays pending.",
+                proxy_line,
+                "",
+                "Until tools are detected, every tool costs 20 sats.",
+                "",
+                "Start your MCP server, then run this in your",
+                "project folder:",
+                f"  {command}",
+                "You can also detect tools later from the",
+                "Project Menu.",
+            ]
+        else:
+            lines = [
+                f"{service} answered, but it did not publish a tools",
+                "list.",
+                "Setup continues, and detection stays pending.",
+                proxy_line,
+                "",
+                "Until tools are detected, every tool costs 20 sats.",
+                "",
+                "Make sure your MCP server answers tools/list at this address.",
+                "Then run this in your project folder:",
+                f"  {command}",
+                "You can also add tools by hand with "
+                + f"{invocation.cli()} price, or detect",
+                "tools later from the Project Menu.",
+            ]
+    else:
+        title = "! Route detection pending"
+        if state == "pending_unreachable":
+            lines = [
+                f"Nothing answered at {service}.",
+                "Setup continues, and detection stays pending.",
+                proxy_line,
+                "",
+                "Until routes are detected, every path costs",
+                "20 sats (/**).",
+                "",
+                "Start your service, then run this in your",
+                "project folder:",
+                f"  {command}",
+                "You can also detect routes later from the",
+                "Project Menu.",
+            ]
+        else:
+            lines = [
+                f"{service} answered, but it did not publish a route list",
+                "(no OpenAPI document found).",
+                "Setup continues, and detection stays pending.",
+                proxy_line,
+                "",
+                "Until routes are detected, every path costs 20 sats (/**).",
+                "",
+                "To publish the list, make your API serve its OpenAPI document,",
+                "usually at /openapi.json. Then run this in your project folder:",
+                f"  {command}",
+                "You can also add routes by hand with "
+                + f"{invocation.cli()} price, or detect",
+                "routes later from the Project Menu.",
+            ]
+    if console.human and console.ui.rich:
+        console._write(console.stdout, console.ui.card(title, lines, tone="yellow"))
+        return
+    if console.human:
+        console.say(title)
+    for line in lines:
+        if line:
+            console.say(line)
+
+
+def _ask_service_url(console: _Console, options: InitOptions) -> None:
+    kind = options.kind or "api"
+    if options.upstream:
+        default = options.upstream.rstrip("/")
+        if kind == "mcp" and not default.endswith(options.mcp_path or "/mcp"):
+            default = default + (options.mcp_path or "/mcp")
+    elif kind == "mcp":
+        default = "http://127.0.0.1:8000/mcp"
+    else:
+        default = _API_UPSTREAM
+    if kind == "mcp":
+        prompt = (
+            f"Where does your service run? [{default}] (this machine; Enter to use it, or type its address, "
+            "for example http://127.0.0.1:8001/mcp or https://api.example.com/mcp): "
+        )
+    else:
+        prompt = (
+            f"Where does your service run? [{default}] (this machine; Enter to use it, or type its address, "
+            "for example http://127.0.0.1:8001 or https://api.example.com): "
+        )
+    typed = ""
+    while True:
+        typed = console.ask(prompt).strip() or default
+        if typed.startswith("http://") or typed.startswith("https://"):
+            break
+        console.say("Type an http:// or https:// address, or press Enter to use the default.")
+    if kind == "mcp" and typed.rstrip("/").endswith(options.mcp_path or "/mcp"):
+        options.upstream = typed.rstrip("/")[: -(len(options.mcp_path or "/mcp"))] or typed
+    else:
+        options.upstream = typed.rstrip("/")
+
+
 def _where_service_runs_lines(run: _Run) -> list[str]:
     prefix = invocation.cli()
     options = run.options
@@ -3499,7 +3655,7 @@ def _where_service_runs_lines(run: _Run) -> list[str]:
     else:
         first = "On this machine: start the proxy here."
         command = run.start_command or start_command()
-    return [
+    lines = [
         first,
         f"  {command}",
         "",
@@ -3511,6 +3667,12 @@ def _where_service_runs_lines(run: _Run) -> list[str]:
         f"  Status: {prefix} status",
         f"  Prices: {prefix} price",
     ]
+    detection = str(getattr(run, "detection_state", "") or "")
+    if not detection and isinstance(run.detection, dict) and run.detection.get("source") == "none":
+        detection = _pending_detection_state(str(run.detection.get("detail") or ""))
+    if detection in {"pending_unreachable", "pending_no_listing"}:
+        lines.append(f"  Redetect: {prefix} init --redetect")
+    return lines
 
 
 def _store_installation_config(run: _Run) -> None:
@@ -3520,6 +3682,18 @@ def _store_installation_config(run: _Run) -> None:
     from satsgate.machines import store_project_config
 
     try:
+        state = ""
+        if isinstance(run.detection, dict):
+            state = str(run.detection.get("state") or "")
+            if not state and run.detection.get("source") == "none":
+                state = _pending_detection_state(str(run.detection.get("detail") or ""))
+            elif not state and run.detection.get("source") not in {None, "none"}:
+                state = "ok"
+        if state:
+            saved_url = None
+            if run.options is not None:
+                saved_url = run.options.upstream
+            modes.save_detection(root, state, saved_url)
         store_project_config(
             run.api_url,
             run.account_key,
@@ -3767,6 +3941,10 @@ def _build_table(
             console.step(f"Prices: --redetect replaces the listed rows of {config} with what {publishes} publishes now.")
         price_table.add_detected(table, found, spec_path=detail.get("spec_path"))
         detail.pop("tried", None)
+        if found:
+            detail["state"] = "ok"
+        else:
+            detail["state"] = _pending_detection_state(str(detail.get("detail") or ""))
         table.detection = detail
         if kept and existing.table is not None:
             if not found and not options.redetect:
@@ -3786,16 +3964,13 @@ def _build_table(
             run.warnings.append("catalog_not_detected")
             url = detail.get("url")
             reason = detail.get("detail")
-            if kind == "mcp":
-                console.step(
-                    f"No tools list found at {url} ({reason}), so no tools were read and a basic price table was created. "
-                    "Every tool costs 10 sats. Add tools below for other prices, or start your MCP server and run init again."
-                )
-            else:
-                console.step(
-                    f"No routes list found at {url} ({reason}), so no routes were read and a basic price table was created. "
-                    "Every path costs 10 sats. Add routes below for other prices, or start your API and run init again."
-                )
+            _show_pending_detection(
+                console,
+                options,
+                kind,
+                _service_display_url(options, kind),
+                str(reason or ""),
+            )
     table = _apply_mode_carry(run, options, console, table)
     try:
         price_table.apply_flags(table, _all_prices(options))
@@ -3803,7 +3978,19 @@ def _build_table(
         _fail(run, code="bad_price", step="validate", message=str(exc), exit_code=2, status="usage")
         return None
     run.catalog = price_table.to_json(table)
-    run.detection = dict(table.detection)
+    detection = dict(table.detection)
+    state = str(detection.pop("state", "") or "")
+    if not state:
+        state = "ok" if detection.get("source") not in {None, "none"} else _pending_detection_state(
+            str(detection.get("detail") or "")
+        )
+    run.detection = detection
+    run.detection_state = state
+    try:
+        root = Path(options.cwd) if options.cwd is not None else Path.cwd()
+        modes.save_detection(root, state, options.upstream)
+    except Exception:
+        pass
     return table
 
 
@@ -3836,18 +4023,18 @@ def _prices_intro(table: price_table.Catalog) -> str:
     if table.kind == "mcp":
         if detected:
             return (
-                "Prices: every tool costs 10 sats unless the table says otherwise. "
-                "MCP does not publish prices, so detected tools start at 10 sats; change them below. "
+                "Prices: every tool costs 20 sats unless the table says otherwise. "
+                "MCP does not publish prices, so detected tools start at 20 sats; change them below. "
                 "initialize and tools/list stay free."
             )
-        return "Prices: every tool costs 10 sats unless the table says otherwise. initialize and tools/list stay free."
+        return "Prices: every tool costs 20 sats unless the table says otherwise. initialize and tools/list stay free."
     if detected:
         return (
-            "Prices: every request costs 10 sats unless the table says otherwise. "
-            "OpenAPI does not include prices, so detected routes start at 10 sats; change them below. "
+            "Prices: every request costs 20 sats unless the table says otherwise. "
+            "OpenAPI does not include prices, so detected routes start at 20 sats; change them below. "
             "Free paths never charge."
         )
-    return "Prices: every request costs 10 sats unless the table says otherwise. Free paths never charge."
+    return "Prices: every request costs 20 sats unless the table says otherwise. Free paths never charge."
 
 
 def _source_table_for_mode(
@@ -3904,7 +4091,7 @@ def _carry_line(kind: str, kept: int, new: int, file_name: str) -> str | None:
     else:
         noun = "route" if new == 1 else "routes"
         verb = "starts" if new == 1 else "start"
-    return line + f" {new} new {noun} {verb} at 10 sats; change them below."
+    return line + f" {new} new {noun} {verb} at {price_table.DEFAULT_SATS} sats; change them below."
 
 
 def _apply_mode_carry(
@@ -4465,7 +4652,7 @@ def _finish_in_app(
             _fail(run, code="bad_price", step="validate", message=str(exc), exit_code=2, status="usage")
             return
         run.catalog = price_table.to_json(table)
-        run.detection = dict(table.detection)
+        run.detection = {key: value for key, value in dict(table.detection).items() if key != "state"}
     else:
         probe_existing = existing
         if (
@@ -4574,6 +4761,9 @@ def _finish_in_app(
             document = modes.prices_document(table)
             text = json.dumps(document, indent=2) + "\n"
             files.atomic_write(prices_path, text, mode=0o644)
+            from satsgate.syncstate import record_digest
+
+            record_digest(root, prices_path)
             _mark(run, root, prices_path, "updated", restricted=True)
             price_list = PriceList.load(prices_path)
             target = _priced_target(options, table, price_list)
@@ -4587,7 +4777,7 @@ def _finish_in_app(
         run.address_options = guide.address_options()
     run.route = _app_route(options, table, price_list, target, run.api_key)
     run.catalog = price_table.to_json(table)
-    run.detection = dict(table.detection)
+    run.detection = {key: value for key, value in dict(table.detection).items() if key != "state"}
     _fill_app_steps(run, options, price_list, prices_name)
     if options.target == "fly":
         if not _write_dockerignore(run, root):
@@ -5077,6 +5267,21 @@ def _focused_address(
     old = normalize_address(info.get("payee_lightning_address"))
     if old:
         console.step(f"Lightning Address: buyers pay {old}, saved on this account.")
+    if console.human and old:
+        console.say("This changes the Lightning Address for every project on this account.")
+        confirm = console.ask(f"Change the Lightning Address {old}? [y/N] ").strip().lower()
+        if confirm not in {"y", "yes"}:
+            console.say("Nothing was changed.")
+            run.focused = "stopped"
+            run.status = "stopped"
+            return True
+        typed = console.ask("New Lightning Address: ").strip()
+        if not typed:
+            console.say("Nothing was changed.")
+            run.focused = "stopped"
+            run.status = "stopped"
+            return True
+        options.lightning_address = typed
     checked = _lud21_at_address(
         run,
         console,
@@ -5207,12 +5412,18 @@ def _store_usdc_mode(options: InitOptions, root: Path, existing: _Existing, api_
             return
         table.usdc = mode
         files.atomic_write(_prices_path(root, options), json.dumps(modes.prices_document(table), indent=2) + "\n", mode=0o644)
+        from satsgate.syncstate import record_digest
+
+        record_digest(root, _prices_path(root, options))
         return
     if existing.table is None or existing.table.usdc == mode:
         return
     existing.table.usdc = mode
     text = _render_table(options, api_url, existing.table)
     files.atomic_write(_yaml_path(root, options), text, mode=0o644)
+    from satsgate.syncstate import record_digest
+
+    record_digest(root, _yaml_path(root, options))
 
 
 def _focused_usdc(
@@ -5367,7 +5578,6 @@ def _focused_summary(
             console.say("  Enter) Nothing, keep as is")
             choice = console.ask("Choice [Enter]: ").strip()
             if choice == "1":
-                options.lightning_address = None
                 options.replace_lightning_address = True
                 return _focused_address(options, console, transport, run, root, existing)
             if choice == "2":
@@ -5811,6 +6021,31 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     kind = options.kind
     _ask_cloudflare_upstream(console, options, root)
     sniffed_upstream: str | None = None
+    saved_service = existing.upstream
+    if not saved_service:
+        yaml_path = _yaml_path(root, options)
+        if yaml_path.is_file() and not yaml_path.is_symlink():
+            try:
+                data = yaml.safe_load(files.read_text(yaml_path))
+            except (OSError, yaml.YAMLError, files.FileRefusal):
+                data = None
+            if isinstance(data, dict):
+                upstream = data.get("upstream")
+                if isinstance(upstream, dict) and isinstance(upstream.get("base_url"), str):
+                    saved_service = upstream.get("base_url")
+                elif isinstance(upstream, str) and upstream.strip():
+                    saved_service = upstream.strip()
+    if not saved_service:
+        detection_path = root / ".satsgate" / "detection.json"
+        if detection_path.is_file() and not detection_path.is_symlink():
+            try:
+                saved = json.loads(files.read_text(detection_path))
+            except (OSError, ValueError, files.FileRefusal):
+                saved = None
+            if isinstance(saved, dict) and isinstance(saved.get("service_url"), str) and saved["service_url"].strip():
+                saved_service = saved["service_url"].strip()
+    if options.upstream is None and saved_service and options.target not in {"fly", "cloudflare"}:
+        options.upstream = saved_service
     if options.target != "fly" and (options.upstream is None or (kind is None and console.human)):
         seen_kind, seen_upstream = _sniff_upstream(options, transport, kind)
         if seen_upstream is not None and options.upstream is None and options.mode != "gate":
@@ -5843,6 +6078,20 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         return
     options.kind = kind
     run.kind = kind
+    if (
+        console.human
+        and supplied_upstream is None
+        and not saved_service
+        and options.mode != "gate"
+        and options.target not in {"fly", "cloudflare"}
+        and not options.redetect
+    ):
+        _ask_service_url(console, options)
+    if kind == "mcp" and options.upstream:
+        mcp_path = options.mcp_path or "/mcp"
+        trimmed = options.upstream.rstrip("/")
+        if trimmed.endswith(mcp_path):
+            options.upstream = trimmed[: -len(mcp_path)] or trimmed
     if kind == "mcp" and options.mode == "gate":
         if not _offer_gate_mcp(run, options, console):
             return
@@ -6340,7 +6589,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.route = _route_summary(options, settings, table, target, api_key)
         if table is not None:
             run.catalog = price_table.to_json(table)
-            run.detection = dict(table.detection)
+            run.detection = {key: value for key, value in dict(table.detection).items() if key != "state"}
         if not _attach_fly_proxy(run, options, root, table):
             return
         _fill_next_steps(run, options, table, existing)

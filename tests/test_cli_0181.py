@@ -627,6 +627,7 @@ def test_init_texts_for_check_routes_and_intro(tmp_path: Path) -> None:
                 accept_terms=True,
                 usdc="off",
                 project="text-api",
+                upstream="http://127.0.0.1:3000",
             ),
             transport=Bound(transport),
             stdin=Scripted(["n\n", "\n", "\n", "n\n"], tty=True),
@@ -637,7 +638,7 @@ def test_init_texts_for_check_routes_and_intro(tmp_path: Path) -> None:
         assert code == 0, text
         assert "Check: one unpaid request through a temporary in-memory copy of your proxy config" in text
         assert "Your real proxy is not touched." in text
-        assert "basic price table was created" in text
+        assert "Route detection pending" in text or "detection stays pending" in text
         assert "through the proxy, to see the 402" not in text
         intro = "Satsgate puts a paywall in front of your API or MCP server."
         assert text.count(intro) == 1
@@ -711,7 +712,7 @@ def test_dependency_floors_match_the_tree() -> None:
 
     assert floor("satsgate-proxy") >= version(proxy)
     assert floor("satsgate-sdk") >= version(sdk)
-    assert cli["project"]["version"] == "0.19.0"
+    assert cli["project"]["version"] == "0.19.1"
 
 
 def test_visual_identity_prices_card_is_cyan() -> None:
@@ -1062,7 +1063,7 @@ def test_openapi_prices_intro_and_usdc_warning(tmp_path: Path, local_browser: bo
         )
         text = out + err
         assert code == 0, text
-        assert "OpenAPI does not include prices, so detected routes start at 10 sats" in text
+        assert "OpenAPI does not include prices, so detected routes start at 20 sats" in text
 
         usdc_dir = tmp_path / "usdc-api"
         usdc_dir.mkdir()

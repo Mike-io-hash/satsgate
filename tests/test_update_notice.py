@@ -250,12 +250,12 @@ def test_proxy_notice_only_inside_the_cli_range(home) -> None:
 def test_unparseable_requirement_does_not_notify(home) -> None:
     assert notice.version_allowed(["satsgate-proxy>=0.21.1,<0.22"], "satsgate-proxy", "0.21.2") is True
     assert notice.version_allowed(["satsgate-proxy>=0.21.1,<0.22"], "satsgate-proxy", "0.22.0") is False
-    assert notice.version_allowed(["satsgate-sdk~=0.11.2"], "satsgate-sdk", "0.11.3") is False
+    assert notice.version_allowed(["satsgate-sdk~=0.11.2"], "satsgate-sdk", "0.12.0") is False
     path = notice.cache_file()
     body = {
         "schema": 1,
         "checked_at": _stamp(_NOW),
-        "packages": {"satsgate": {"latest": "0.15.1", "etag": "a"}, "satsgate-sdk": {"latest": "0.11.3", "etag": "b"}},
+        "packages": {"satsgate": {"latest": "0.15.1", "etag": "a"}, "satsgate-sdk": {"latest": "0.12.0", "etag": "b"}},
         "notified": {},
     }
     path.parent.mkdir(parents=True, exist_ok=True)

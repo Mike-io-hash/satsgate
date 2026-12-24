@@ -56,6 +56,32 @@ def _auth(macaroon: str, preimage_hex: str) -> str:
     return f"L402 {macaroon}:{preimage_hex}"
 
 
+def test_api_root_returns_the_json_guide(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["service"] == "Satsgate API"
+    assert body["version"]
+    assert body["docs"].endswith("/docs")
+    assert body["openapi"].endswith("/openapi.json")
+    assert body["health"].endswith("/health")
+    assert body["well_known"].endswith("/.well-known/satsgate.json")
+    assert body["website"] == "https://satsgate.org"
+    assert body["agent_docs"] == "https://satsgate.org/llms.txt"
+    assert list(body) == [
+        "ok",
+        "service",
+        "version",
+        "docs",
+        "openapi",
+        "health",
+        "well_known",
+        "website",
+        "agent_docs",
+    ]
+
+
 def test_manifest_and_plans(client):
     # Uptime monitors may use HEAD
     assert client.head("/health").status_code == 200

@@ -29,6 +29,116 @@ from satsgate.init import (
 )
 
 _ADD = "price"
+LIVE_SAVED = "Saved. The change applies automatically (no restart needed)."
+
+
+def _project_key(root: Path) -> str | None:
+    path = root / ".env"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith("SATSGATE_API_KEY="):
+            value = line.split("=", 1)[1].strip().strip("'\"")
+            if value.startswith("sgp_"):
+                return value
+    return None
+
+
+def _version_tuple(value: str) -> tuple[int, ...]:
+    parts = []
+    for piece in value.split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        if not digits:
+            break
+        parts.append(int(digits))
+    return tuple(parts)
+
+
+def _proxy_applies_live(target: _Target) -> bool | None:
+    """True when the local proxy applies live or is not running. False for an older proxy. None if unknown."""
+    try:
+        data = yaml.safe_load(target.path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return None
+    server = data.get("server") if isinstance(data, dict) and isinstance(data.get("server"), dict) else {}
+    host = str(server.get("host") or "127.0.0.1")
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        return None
+    try:
+        port = int(server.get("port") or 8080)
+    except (TypeError, ValueError):
+        return None
+    import httpx
+
+    url = f"http://{host}:{port}/healthz"
+    try:
+        with httpx.Client(timeout=1.5) as http:
+            response = http.get(url)
+    except httpx.HTTPError:
+        return True
+    if response.status_code >= 400:
+        return True
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    version = str(body.get("version") or "") if isinstance(body, dict) else ""
+    if not version:
+        return None
+    return _version_tuple(version) >= (0, 22, 0)
+
+
+def _reported_apply(root: Path, transport: Any) -> bool | None:
+    try:
+        from satsgate.coreurl import resolve_core_url
+        from satsgate.machine_store import read_machine, read_session_key
+        from satsgate import machines
+
+        machine = read_machine()
+        if not machine or machine.get("id") is None:
+            return None
+        key = read_session_key() or account_store.read_account_key()
+        if not key:
+            return None
+        installation = machines._installation_id_for(
+            resolve_core_url(),
+            key,
+            project=root.name,
+            machine_id=int(machine["id"]),
+            transport=transport,
+        )
+        status, body = machines.keyed(
+            resolve_core_url(),
+            "GET",
+            f"/v1/machines/{int(machine['id'])}",
+            key=key,
+            transport=transport,
+        )
+        if status >= 400:
+            return None
+        for item in body.get("installations") or []:
+            if not isinstance(item, dict):
+                continue
+            if installation is not None and int(item.get("id") or 0) != int(installation):
+                continue
+            if installation is None and str(item.get("project") or "") != root.name:
+                continue
+            return item.get("last_applied_revision") is not None
+        return None
+    except Exception:
+        return None
+
+
+def _applies_live(target: _Target, root: Path, transport: Any) -> bool:
+    if target.restart.startswith(("fly deploy ", cf_deploy.DEPLOY)) or target.restart == fly_deploy.APP_DEPLOY:
+        return False
+    if _project_key(root) is None:
+        return False
+    if target.mode == "proxy":
+        return _proxy_applies_live(target) is True
+    return _reported_apply(root, transport) is True
 
 
 @dataclass
@@ -350,11 +460,42 @@ def _paint_price_table(console: _Console, table: list[str]) -> list[str]:
     return painted
 
 
-def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name: str) -> int:
+def _account_wallet_connected(*, transport: Any = None) -> bool:
+    """True when the account already has a verified USDC wallet."""
+    try:
+        from satsgate.coreurl import resolve_core_url
+        from satsgate.init import _lookup_client
+        from satsgate.machine_store import read_session_key
+
+        key = read_session_key() or account_store.read_account_key()
+        if not key:
+            return False
+        info = _lookup_client(resolve_core_url(), key, transport)
+        return bool(info and info.get("payee_evm_verified"))
+    except Exception:
+        return False
+
+
+def _upload_local_config(root: Path, *, transport: Any = None) -> None:
+    """Upload this folder's config so a remote Project Menu and live sync see the change."""
+    try:
+        from satsgate.coreurl import resolve_core_url
+        from satsgate.machine_store import read_session_key
+        from satsgate.machines import store_project_config
+
+        key = read_session_key() or account_store.read_account_key()
+        if not key:
+            return
+        store_project_config(resolve_core_url(), key, root, transport=transport)
+    except Exception:
+        return
+
+
+def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name: str, *, transport: Any = None) -> int:
     """Bare `satsgate price` on a terminal: the same editor as init, then save on Enter."""
     header = f"Prices in {file_name} ({target.mode}, {'MCP tools' if target.kind == 'mcp' else 'HTTP routes'}):"
     before = copy.deepcopy(target.table)
-    can_toggle = target.table.usdc in {"live", "test"}
+    can_toggle = target.table.usdc in {"live", "test"} or _account_wallet_connected(transport=transport)
     console.say(header)
 
     def ask(prompt: str) -> str:
@@ -369,7 +510,7 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
             ask,
             console.say,
             can_toggle_usdc=can_toggle,
-            usdc_on_mode=target.table.usdc if can_toggle else "live",
+            usdc_on_mode=target.table.usdc if target.table.usdc in {"live", "test"} else "live",
             ui=console.ui,
         )
     except (KeyboardInterrupt, EOFError):
@@ -382,6 +523,9 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
         return 0
     try:
         files.atomic_write(target.path, target.write(target.table), mode=0o644)
+        from satsgate.syncstate import record_digest
+
+        record_digest(target.path.parent, target.path)
     except files.FileRefusal as exc:
         console.show_error(str(exc))
         return 3
@@ -392,11 +536,15 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
         for line in changed_lines:
             console.say(line)
     console.say(f"Saved in {file_name}.")
+    _upload_local_config(target.path.parent)
     _warn_running(target, console, transport=None)
-    command = target.restart
-    console.say(
-        f"Redeploy to apply it: {command}" if command.startswith(("fly deploy ", cf_deploy.DEPLOY)) else command
-    )
+    if _applies_live(target, target.path.parent, None):
+        console.say(LIVE_SAVED)
+    else:
+        command = target.restart
+        console.say(
+            f"Redeploy to apply it: {command}" if command.startswith(("fly deploy ", cf_deploy.DEPLOY)) else command
+        )
     emit_menu(console)
     return 0
 
@@ -459,11 +607,19 @@ def run_price(
             changed = any(item["before"] != item["after"] or item.get("removed") for item in body["changes"])
             if changed and not options.dry_run:
                 files.atomic_write(target.path, text, mode=0o644)
+                from satsgate.syncstate import record_digest
+
+                record_digest(root, target.path)
+                _upload_local_config(root, transport=transport)
             body["status"] = "unchanged" if not changed else ("dry_run" if options.dry_run else "updated")
-            body["restart_required"] = changed and not options.dry_run
+            live = changed and not options.dry_run and _applies_live(target, root, transport)
+            body["restart_required"] = changed and not options.dry_run and not live
             if body["restart_required"]:
                 body["restart_command"] = target.restart
                 body["next_steps"] = [target.restart]
+            elif live:
+                body["restart_command"] = None
+                body["next_steps"] = []
         else:
             body["status"] = "shown"
         body["catalog"] = price_table.to_json(target.table)
@@ -506,7 +662,7 @@ def run_price(
         console.show_error(message)
         return int(body["exit_code"])
     if body["status"] == "shown" and _wants_editor(options, stdout, stdin):
-        return _review_prices(target, console, stdin, str(body["file"]))
+        return _review_prices(target, console, stdin, str(body["file"]), transport=transport)
     changed = []
     for item in body["changes"]:
         label = item["target"]
@@ -555,7 +711,10 @@ def run_price(
         console.say(
             f"{count} listed {word} keep their price; only routes that are not listed now cost {options.default} sats."
         )
-    if body["restart_required"]:
+    if body["status"] == "updated" and not body["restart_required"] and body.get("restart_command") is None and _project_key(root):
+        if _applies_live(target, root, transport):
+            console.say(LIVE_SAVED)
+    elif body["restart_required"]:
         command = body["restart_command"]
         console.say(
             f"Redeploy to apply it: {command}" if command.startswith(("fly deploy ", cf_deploy.DEPLOY)) else command

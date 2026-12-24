@@ -18,7 +18,18 @@ REMOTE_ROWS = (
     ("price", "See routes and change their prices (saved in Satsgate)."),
     ("service-url", "Change service address"),
     ("rename", "Rename this project"),
+    ("redetect", "Detect routes again"),
 )
+
+
+def _remote_redetect_summary(info: dict[str, Any]) -> str:
+    kind = str(info.get("kind") or "api")
+    config = info.get("config") if isinstance(info.get("config"), dict) else {}
+    url = str((config or {}).get("service_url") or "")
+    if kind == "mcp" and url and not url.rstrip("/").endswith("/mcp"):
+        url = url.rstrip("/") + "/mcp"
+    verb = "Detect tools again" if kind == "mcp" else "Detect routes again"
+    return f"{verb} [{url}]" if url else verb
 
 
 def _config_mode(config: dict[str, Any] | None) -> tuple[str, str]:
@@ -48,13 +59,20 @@ def load_remote(installation_id: int, *, api_url: str, transport: Any = None) ->
     machine_name = str((installation or {}).get("machine_name") or "machine")
     machine_id = (installation or {}).get("machine_id")
     last_seen = None
+    last_applied = None
+    machine_listed = False
     if machine_id is not None:
         machine_status, machine_body = machines.keyed(
             api_url, "GET", f"/v1/machines/{int(machine_id)}", key=key, transport=transport
         )
         if machine_status < 400:
+            machine_listed = True
             last_seen = machine_body.get("last_seen_at")
             machine_name = str(machine_body.get("name") or machine_name)
+            for item in machine_body.get("installations") or []:
+                if isinstance(item, dict) and int(item.get("id") or 0) == int(installation_id):
+                    last_applied = item.get("last_applied_revision")
+                    break
     config = config_body.get("config") if isinstance(config_body.get("config"), dict) else None
     mode, kind = _config_mode(config)
     local = machine_store.read_machine()
@@ -66,6 +84,8 @@ def load_remote(installation_id: int, *, api_url: str, transport: Any = None) ->
         "machine_id": machine_id,
         "machine_name": machine_name,
         "last_seen_at": last_seen,
+        "last_applied_revision": last_applied,
+        "machine_listed": machine_listed,
         "config": config,
         "revision": config_body.get("revision"),
         "mode": mode,
@@ -141,6 +161,8 @@ def render_remote(ui: Ui, info: dict[str, Any]) -> list[str]:
         f"    Change service address{service}",
         "4) rename",
         "    Rename this project",
+        "5) redetect",
+        f"    {_remote_redetect_summary(info)}",
     ]
     rows.extend(ui.card("Project", lines, tone="cyan"))
     rows.append("")
@@ -179,6 +201,8 @@ def plain_remote(info: dict[str, Any]) -> list[str]:
             f"      Change service address{service}",
             "  4) rename",
             "      Rename this project",
+            "  5) redetect",
+            f"      {_remote_redetect_summary(info)}",
             "",
             f"Run on {info['machine_name']}",
             "  Start proxy:   uvx satsgate-proxy --config satsgate-proxy.yaml",
@@ -267,7 +291,13 @@ def _print_saved(console: _Console, info: dict[str, Any], saved_message: str, *,
         stdout.write(json.dumps(change_result(info)) + "\n")
         return
     console.say(saved_message)
-    notice = machines.remote_saved_notice(str(info["machine_name"]), str(info["mode"]))
+    notice = machines.remote_saved_notice(
+        str(info["machine_name"]),
+        str(info["mode"]),
+        online=machines.machine_is_online(info.get("last_seen_at")),
+        last_applied_revision=info.get("last_applied_revision") if info.get("machine_listed") else None,
+        this_machine=bool(info.get("this_machine")),
+    )
     if notice:
         console.say(notice)
 
@@ -300,7 +330,7 @@ def remote_project_screen(
                 raw.write("\n".join(render_remote(ui, info)) + "\n")
             else:
                 stdout.write("\n".join(plain_remote(info)) + "\n")
-            stderr.write(ui.prompt("Choose an option (1-4, d for Dashboard, Enter to exit): "))
+            stderr.write(ui.prompt("Choose an option (1-5, d for Dashboard, Enter to exit): "))
             stderr.flush()
         try:
             answer = stdin.readline()
@@ -383,7 +413,37 @@ def remote_project_screen(
             info["project"] = typed
             _print_saved(console, info, "Saved.", json_mode=json_mode, stdout=stdout)
             continue
-        note = "! That is not an option. Type 1-4, or d for the Satsgate Dashboard."
+        if picked in {"5", "redetect"}:
+            from satsgate.redetect import request_remote_redetect
+
+            try:
+                kind, message = request_remote_redetect(info, transport=transport)
+            except Exception as exc:
+                console.show_error(str(getattr(exc, "message", exc)))
+                continue
+            if json_mode:
+                stdout.write(
+                    json.dumps(
+                        {
+                            "schema_version": 1,
+                            "ok": True,
+                            "exit_code": 0,
+                            "status": "redetect_requested" if kind == "online" else "machine_offline",
+                            "machine": info.get("machine_name"),
+                            "message": message,
+                        }
+                    )
+                    + "\n"
+                )
+                continue
+            title = "Redetection requested" if kind == "online" else "! Machine offline"
+            tone = "cyan" if kind == "online" else "yellow"
+            if ui.rich:
+                raw.write("\n".join(ui.card(title, [message], tone=tone)) + "\n")
+            else:
+                console.say(message)
+            continue
+        note = "! That is not an option. Type 1-5, or d for the Satsgate Dashboard."
         if ui.rich:
             raw.write("\n".join(ui.line(note)) + "\n")
         else:

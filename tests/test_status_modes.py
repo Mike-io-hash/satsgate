@@ -76,7 +76,7 @@ def test_status_protect_api_mcp_and_sdk(core: Core, work: Path) -> None:
     assert "Prepaid balance: 0 sats" in lines
     assert "0.000 sats" not in "\n".join(lines)
     assert "Mode: protect (inside your Python app)" in lines
-    assert "Prices: 2 routes with their own price, every other route 10 sats, 5 free paths. USDC off." in lines
+    assert "Prices: 2 routes with their own price, every other route 20 sats, 5 free paths. USDC off." in lines
     assert "  /weather                15 sats" in lines
     assert "  /forecast/*             12 sats" in lines
     assert "Your app: status cannot see it from here. Start it and make an unpaid request to a priced route: it must answer 402." in lines
@@ -101,7 +101,7 @@ def test_status_protect_api_mcp_and_sdk(core: Core, work: Path) -> None:
     code, body, _out, _err = status(mcp, core)
     lines = _lines(body)
     assert "Mode: protect (inside your Python app), MCP server" in lines
-    assert "Prices: 2 tools with their own price, every other tool 10 sats, 1 free tool. USDC off." in lines
+    assert "Prices: 2 tools with their own price, every other tool 20 sats, 1 free tool. USDC off." in lines
     assert "  search                  25 sats" in lines
     assert "  summarize               40 sats" in lines
     assert "  ping                    free" in lines

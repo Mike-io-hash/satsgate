@@ -93,6 +93,16 @@ def local_config(root: Path) -> dict[str, Any] | None:
     routes: list[dict[str, Any]] = []
     default_price: int | None = 10
     detection = "ok"
+    detection_path = root / ".satsgate" / "detection.json"
+    if detection_path.is_file() and not detection_path.is_symlink():
+        try:
+            saved = json.loads(files.read_text(detection_path))
+        except (OSError, ValueError, files.FileRefusal):
+            saved = None
+        if isinstance(saved, dict) and saved.get("detection") in {"ok", "pending_unreachable", "pending_no_listing"}:
+            detection = str(saved["detection"])
+        if isinstance(saved, dict) and not service_url and isinstance(saved.get("service_url"), str) and saved["service_url"].strip():
+            service_url = saved["service_url"].strip()
     yaml_path = root / "satsgate-proxy.yaml"
     prices_name = (recorded or {}).get("prices_file") or modes.PRICES_FILE
     prices_path = root / str(prices_name)
@@ -174,6 +184,10 @@ def _routes_from_yaml(data: dict[str, Any], kind: str) -> tuple[list[dict[str, A
                 default_price = _price_sats(price)
             else:
                 routes.append({"path": path, "price_sats": _price_sats(price)})
+    listed = {item["path"] for item in routes}
+    for path in data.get("free_paths") or []:
+        if isinstance(path, str) and path and path not in listed:
+            routes.append({"path": path, "price_sats": 0})
     return routes, default_price, usdc, found_kind
 
 
@@ -202,6 +216,12 @@ def _routes_from_prices(data: dict[str, Any]) -> tuple[list[dict[str, Any]], int
                 routes.append({"path": str(path), "price_sats": _price_sats(item.get("price_sats"))})
     if "default_price_sats" in data:
         default_price = _price_sats(data.get("default_price_sats"))
+    elif "default_sats" in data:
+        default_price = _price_sats(data.get("default_sats"))
+    listed = {item["path"] for item in routes}
+    for path in data.get("free") or []:
+        if isinstance(path, str) and path and path not in listed:
+            routes.append({"path": path, "price_sats": 0})
     return routes, default_price, usdc if usdc in {"off", "on", "test"} else "off"
 
 
@@ -533,13 +553,38 @@ def last_change_line(changes: list[Any]) -> str | None:
     return f"Last change: {summary} · {when} · from {machine}"
 
 
+SAVED_REMOTE_ONLINE = "Saved in Satsgate. {machine} will apply this change automatically (no restart needed)."
+ONLINE_SECONDS = 120
+
+
 def applied_on_machine(mode: str) -> bool:
-    return mode == "gate"
+    return mode in {"proxy", "protect", "sdk", "gate"}
 
 
-def remote_saved_notice(machine: str, mode: str) -> str | None:
-    if applied_on_machine(mode):
+def machine_is_online(last_seen_at: Any, *, now: int | None = None) -> bool:
+    try:
+        seen = int(last_seen_at)
+    except (TypeError, ValueError):
+        return False
+    current = int(time.time() if now is None else now)
+    return current - seen <= ONLINE_SECONDS
+
+
+def remote_saved_notice(
+    machine: str,
+    mode: str,
+    *,
+    online: bool = False,
+    last_applied_revision: object = None,
+    this_machine: bool = False,
+) -> str | None:
+    if this_machine:
         return None
+    applies_live = mode == "gate" or (
+        mode in {"proxy", "protect", "sdk"} and last_applied_revision is not None
+    )
+    if applied_on_machine(mode) and online and applies_live:
+        return SAVED_REMOTE_ONLINE.format(machine=machine)
     return SAVED_REMOTE.format(machine=machine)
 
 

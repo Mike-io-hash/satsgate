@@ -1,3 +1,3 @@
 """Self-hosted reverse proxy that sells an existing HTTP API with L402."""
 
-__version__ = "0.21.5"
+__version__ = "0.22.0"

@@ -68,7 +68,7 @@ def test_init_1_1_mcp_with_paid_tools_writes_the_route_and_probes_tools_call(cor
     assert mcp_route["methods"] == ["POST", "DELETE"]
     assert mcp_route["mcp"] == {
         "signal": "in_band",
-        "default": {"price_sats": 10, "access": "per_request"},
+        "default": {"price_sats": 20, "access": "per_request"},
         "tools": {
             "deep_search": {"price_sats": 21, "access": "per_request"},
             "summarize": {"price_sats": 5, "access": "per_request"},
@@ -83,16 +83,16 @@ def test_init_1_1_mcp_with_paid_tools_writes_the_route_and_probes_tools_call(cor
     status_calls = [item for item in transport.requests if item.url.path.startswith("/v1/paywall/status/")]
     assert dict(status_calls[0].url.params)["expected_resource"] == "route:mcp:deep_search"
     assert "example_tool_placeholder" not in body["warnings"]
-    assert any("http://127.0.0.1:8080/mcp" in step and "Every other tool: 10 sats." in step for step in body["next_steps"])
+    assert any("http://127.0.0.1:8080/mcp" in step and "Every other tool: 20 sats." in step for step in body["next_steps"])
 
 
-def test_init_1_2_mcp_without_tools_charges_every_tool_10_sats(core, work: Path) -> None:
+def test_init_1_2_mcp_without_tools_charges_every_tool_20_sats(core, work: Path) -> None:
     """No placeholder any more: the default price covers every tool, and the check calls an unlisted name."""
     _module, _http, transport = core
     code, body, _out, _err = invoke(work, transport, kind="mcp")
     assert code == 0, body
     assert body["route"]["tools"] == {}
-    assert body["route"]["default"] == 10
+    assert body["route"]["default"] == 20
     assert body["route"]["resource"] == "route:mcp:satsgate_check"
     assert "example_tool_placeholder" not in body["warnings"]
     assert "catalog_not_detected" in body["warnings"]

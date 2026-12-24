@@ -154,11 +154,51 @@ def record_mode(
         payload["target"] = target
     if pending:
         payload["pending"] = True
+    previous_detection = None
+    if previous_path.is_file() and not previous_path.is_symlink():
+        try:
+            previous_doc = json.loads(previous_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous_doc = None
+        if isinstance(previous_doc, dict) and previous_doc.get("detection") in {
+            "ok",
+            "pending_unreachable",
+            "pending_no_listing",
+        }:
+            previous_detection = previous_doc.get("detection")
+    if previous_detection:
+        payload["detection"] = previous_detection
     text = json.dumps(payload, sort_keys=True) + "\n"
     path.write_text(text, encoding="utf-8")
     legacy = root / ".satsgate" / MODE_FILE
     if not legacy.is_symlink():
         legacy.write_text(text, encoding="utf-8")
+
+
+def save_detection(root: Path, state: str, service_url: str | None = None) -> None:
+    """Remember whether route or tool detection succeeded, for config upload."""
+    if state not in {"ok", "pending_unreachable", "pending_no_listing"}:
+        return
+    directory = root / ".satsgate"
+    if directory.is_symlink():
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "detection.json"
+    if path.is_symlink():
+        return
+    payload: dict[str, str] = {"detection": state}
+    previous_url = None
+    if path.is_file():
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous = None
+        if isinstance(previous, dict) and isinstance(previous.get("service_url"), str):
+            previous_url = previous["service_url"]
+    url = (service_url or previous_url or "").strip()
+    if url:
+        payload["service_url"] = url
+    path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _read_mode_file(path: Path, root: Path, config: str) -> dict[str, Any] | None:
