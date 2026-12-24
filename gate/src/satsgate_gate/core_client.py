@@ -461,6 +461,15 @@ def _powered_by(value: object) -> dict | None:
     install_pip = value.get("install_pip")
     if _install_ok(install_pip):
         block["install_pip"] = install_pip
+    run_in = value.get("run_in")
+    if _install_ok(run_in):
+        block["run_in"] = run_in
+    referral_bonus = value.get("referral_bonus")
+    if _install_ok(referral_bonus):
+        block["referral_bonus"] = referral_bonus
+    agent_docs = value.get("agent_docs")
+    if isinstance(agent_docs, str) and agent_docs.startswith("https://") and _install_ok(agent_docs):
+        block["agent_docs"] = agent_docs
     return block
 
 

@@ -259,7 +259,7 @@ Option 2 (`pip`). The proxy reads `./.env` by itself (a variable already set in 
 python -m satsgate_proxy --config satsgate-proxy.yaml
 ```
 
-`satsgate` 0.16.1. `--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy:0.21.1`. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
+`--docker` writes `docker-compose.satsgate.yml` and prints `docker compose -f docker-compose.satsgate.yml up`. The compose file uses the public image `ghcr.io/mike-io-hash/satsgate-proxy` tagged with the installed proxy version. The generated service listens on `0.0.0.0`; the YAML written for `uvx` stays on `127.0.0.1`. Inside the container, an upstream on `127.0.0.1` or `localhost` is rewritten to `host.docker.internal` (with `extra_hosts: host.docker.internal:host-gateway` for Linux), so the app on the host must listen on an address Docker can reach, such as `0.0.0.0`. Other hosts are left as they are. With `--docker`, `start_command` and the first next step are the `docker compose` command.
 
 ## Inside a Python app
 

@@ -601,7 +601,13 @@ def test_powered_by_is_opt_in_and_last(tmp_path, monkeypatch) -> None:
         assert block["install"].startswith("uvx satsgate@latest init --ref ref-")
         code = block["install"].rsplit(" ", 1)[1]
         assert block["install_pip"] == f"pip install -U satsgate && python -m satsgate init --ref {code}"
-        assert list(block) == ["name", "url", "install", "install_pip"]
+        assert list(block) == ["name", "url", "install", "install_pip", "run_in", "referral_bonus", "agent_docs"]
+        assert block["run_in"] == "Run in your project folder, on your own computer or on the server where your project lives. Agents: add --json."
+        assert block["referral_bonus"] == (
+            "Installing with this --ref command adds matching prepaid service credit on your first paid top-up "
+            "within 180 days, up to 10,000 sats. Referral credit is not money."
+        )
+        assert block["agent_docs"] == "https://satsgate.org/llms.txt"
         assert len(block["install_pip"]) <= 200 and "\n" not in block["install_pip"]
         assert block["url"].startswith("https://satsgate.org/?ref=ref-")
         assert "WWW-Authenticate" not in payload or payload["www_authenticate"].startswith("L402 ")

@@ -671,7 +671,7 @@ _TRY_BLOCK = (
     "<pre><code>pip install -U satsgate\npython -m satsgate try</code></pre>"
 )
 _INSTALL_COPY = (
-    '<p class="sub">Run in your project folder.</p>',
+    '<p class="sub">Run init in your project folder, on the machine where your project runs: your computer while you develop, or your server in production. If you already have a Satsgate account on another machine, init shows a code so you can link this machine to it.</p>',
     '<p class="label">Option 1 (uv)</p>',
     '<p class="label">Option 2 (pip)</p>',
     '<p class="sub try-first"><strong>Try it first: no API needed, one real 10-sat payment to your own Lightning Address.</strong></p>',
@@ -695,7 +695,7 @@ def test_install_block_reads_in_order_and_try_needs_no_api() -> None:
         text = _visible_text(page)
         position = 0
         for needle in (
-            "Run in your project folder.",
+            "Run init in your project folder, on the machine where your project runs: your computer while you develop, or your server in production. If you already have a Satsgate account on another machine, init shows a code so you can link this machine to it.",
             "Option 1 (uv)",
             "cd your-project-folder",
             "uvx satsgate init",

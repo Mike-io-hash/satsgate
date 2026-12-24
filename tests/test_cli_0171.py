@@ -1,4 +1,4 @@
-"""CLI 0.18.1, proxy 0.21.5, core 0.23.1, connect page 0.18.5.
+"""CLI 0.18.1, proxy 0.22.0, core 0.23.2, connect page 0.18.5.
 
 Color screens, invocation prefixes, human dates, the proxy listen command, and a
 re-run of init in a folder that is already set up.
@@ -117,12 +117,12 @@ def test_dependency_floors_are_not_behind_the_tree() -> None:
 
     assert floor("satsgate-sdk") >= version(sdk)
     assert floor("satsgate-proxy") >= version(proxy)
-    assert cli["project"]["version"] == __version__ == "0.19.0"
-    assert proxy == "0.21.5"
+    assert cli["project"]["version"] == __version__ == "0.19.1"
+    assert proxy == "0.22.0"
     connect = json.loads((ROOT / "web" / "connect" / "package.json").read_text(encoding="utf-8"))
     assert connect["version"] == "0.18.5"
     core = (ROOT / "app" / "config.py").read_text(encoding="utf-8")
-    assert 'APP_VERSION = "0.23.1"' in core
+    assert 'APP_VERSION = "0.23.2"' in core
 
 
 # --- menu ------------------------------------------------------------------
@@ -872,7 +872,7 @@ def test_human_screens_use_the_visual_identity(monkeypatch: pytest.MonkeyPatch, 
             stderr=_TTY(),
             root=tmp_path,
             fetch=lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("offline")),
-            versions={"satsgate": "0.18.2", "satsgate-sdk": "0.11.3", "satsgate-proxy": "0.21.5"},
+            versions={"satsgate": "0.18.2", "satsgate-sdk": "0.12.0", "satsgate-proxy": "0.22.0"},
         )
         return stdout.getvalue()
 

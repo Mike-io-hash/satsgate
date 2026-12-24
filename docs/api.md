@@ -21,6 +21,10 @@ Hosted beta: https://api.satsgate.org (start in [`CUSTOMER_QUICKSTART.md`](../CU
 
 No LLM in the hot path: Satsgate is a lightweight, low-latency “cashier/turnstile” that sits in front of your agent.
 
+## API root
+
+- `GET /` → short JSON guide: `ok`, `service`, `version`, `docs`, `openapi`, `health`, `well_known`, `website`, `agent_docs`
+
 ## Manifest (.well-known)
 
 - `GET /.well-known/satsgate.json` → machine-readable manifest (endpoints + auth + pricing)
@@ -292,7 +296,7 @@ When `SATSGATE_TERMS_GRACE_UNTIL` is set, each account accepts the current terms
 
 ## Hosted sites
 
-Core stores the site. `satsgate-gate` (version 0.15.8, in [`gate/`](../gate/README.md)) charges at `https://gate.satsgate.org/<slug>/<path>` and returns a signed receipt. It does not call, relay, or serve the origin. The buyer repeats the request at `redeem_url` with the header `Satsgate-Receipt`. Works with core 0.20.3 or later. satsgate-mcp is 0.15.1 and follows that receipt when the host is allowed. The connect page is 0.18.2. Lightning goes to the merchant's Lightning Address. USDC goes to the merchant's verified address on the one network that site is in: Base Sepolia in test mode, Base when the site is live (on by default on api.satsgate.org). On this gate, the prepaid balance is debited when the receipt is issued. Test mode stores the receipt and does not debit. Self-hosted `/v1/paywall/*` still debits on settle and still forwards from the proxy. Satsgate does not hold the sats or the USDC and does not refund buyers.
+Core stores the site. `satsgate-gate` (version 0.15.9, in [`gate/`](../gate/README.md)) charges at `https://gate.satsgate.org/<slug>/<path>` and returns a signed receipt. It does not call, relay, or serve the origin. The buyer repeats the request at `redeem_url` with the header `Satsgate-Receipt`. Works with core 0.20.3 or later. satsgate-mcp is 0.15.1 and follows that receipt when the host is allowed. The connect page is 0.18.2. Lightning goes to the merchant's Lightning Address. USDC goes to the merchant's verified address on the one network that site is in: Base Sepolia in test mode, Base when the site is live (on by default on api.satsgate.org). On this gate, the prepaid balance is debited when the receipt is issued. Test mode stores the receipt and does not debit. Self-hosted `/v1/paywall/*` still debits on settle and still forwards from the proxy. Satsgate does not hold the sats or the USDC and does not refund buyers.
 
 ```bash
 curl -sI https://gate.satsgate.org/my-shop/blog/post
