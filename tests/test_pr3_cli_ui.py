@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from init_harness import ADDRESS, Bound, Scripted, options
+from test_init_catalog import SPEC, _openapi
 from satsgate import invocation
 from satsgate.terms import DECLARATION
 from satsgate.ui import Ui, strip_ansi
@@ -25,7 +26,7 @@ _TERMS = {
     "SATSGATE_TERMS_VERSION": "2026-12-10",
     "SATSGATE_TERMS_GRACE_UNTIL": "2099-01-01",
 }
-_ANSWERS = ["n\n", "y\n", "\n", "n\n"]
+_ANSWERS = ["n\n", "\n", "y\n", "\n", "n\n"]
 _TITLES = {"To start charging:", "Optional:"}
 
 
@@ -42,6 +43,7 @@ def _run(root: Path, transport, stdout, stderr, **overrides) -> int:
     from satsgate.init import run_init
 
     stdin = Scripted(list(_ANSWERS), tty=True)
+    origin, _seen = _openapi(SPEC)
     return run_init(
         options(
             root,
@@ -54,7 +56,7 @@ def _run(root: Path, transport, stdout, stderr, **overrides) -> int:
             project=root.name.lower().replace("_", "-")[:32],
             **overrides,
         ),
-        transport=Bound(transport),
+        transport=Bound(transport, origin),
         stdin=stdin,
         stdout=stdout,
         stderr=stderr,

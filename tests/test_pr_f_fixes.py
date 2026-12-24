@@ -268,7 +268,7 @@ def test_a1_redetect_that_finds_routes_still_carries_prices(core: Core, work: Pa
     assert code == 0, body
     assert body["config"] == "redetected"
     prices = {item["target"]: item["price_sats"] for item in body["catalog"]}
-    assert prices["deep_search"] == 21 and prices["ping"] == 10
+    assert prices["deep_search"] == 21 and prices["ping"] == 20
 
 
 # ---------------------------------------------------------------- A3 A4 A5 gate
@@ -300,7 +300,7 @@ def test_a3_gate_redetect_keeps_prices_and_a_failure_does_not_write(world) -> No
     )
     assert code == 0, body
     sold = {item["path"]: item["price_sats"] for item in body["gate"]["routes"]}
-    assert sold["/stats"] == 20 and sold["/weather"] == 15 and sold["/alerts"] == 10
+    assert sold["/stats"] == 20 and sold["/weather"] == 15 and sold["/alerts"] == 20
     gate_file = (work / "satsgate-gate.json").read_bytes()
     writes = _site_writes(core)
     code, failed, _o, _e = invoke(

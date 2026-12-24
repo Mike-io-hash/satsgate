@@ -3591,14 +3591,20 @@ def _show_pending_detection(console: _Console, options: InitOptions, kind: str, 
 
 def _ask_service_url(console: _Console, options: InitOptions) -> None:
     kind = options.kind or "api"
-    if kind == "mcp":
+    if options.upstream:
+        default = options.upstream.rstrip("/")
+        if kind == "mcp" and not default.endswith(options.mcp_path or "/mcp"):
+            default = default + (options.mcp_path or "/mcp")
+    elif kind == "mcp":
         default = "http://127.0.0.1:8000/mcp"
+    else:
+        default = _API_UPSTREAM
+    if kind == "mcp":
         prompt = (
             f"Where does your service run? [{default}] (this machine; Enter to use it, or type its address, "
             "for example http://127.0.0.1:8001/mcp or https://api.example.com/mcp): "
         )
     else:
-        default = _API_UPSTREAM
         prompt = (
             f"Where does your service run? [{default}] (this machine; Enter to use it, or type its address, "
             "for example http://127.0.0.1:8001 or https://api.example.com): "
@@ -6016,16 +6022,8 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 saved = None
             if isinstance(saved, dict) and isinstance(saved.get("service_url"), str) and saved["service_url"].strip():
                 saved_service = saved["service_url"].strip()
-    if options.upstream is None and saved_service:
+    if options.upstream is None and saved_service and options.target not in {"fly", "cloudflare"}:
         options.upstream = saved_service
-    if (
-        console.human
-        and options.upstream is None
-        and options.mode != "gate"
-        and options.target not in {"fly", "cloudflare"}
-        and not options.redetect
-    ):
-        _ask_service_url(console, options)
     if options.target != "fly" and (options.upstream is None or (kind is None and console.human)):
         seen_kind, seen_upstream = _sniff_upstream(options, transport, kind)
         if seen_upstream is not None and options.upstream is None and options.mode != "gate":
@@ -6058,6 +6056,15 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         return
     options.kind = kind
     run.kind = kind
+    if (
+        console.human
+        and supplied_upstream is None
+        and not saved_service
+        and options.mode != "gate"
+        and options.target not in {"fly", "cloudflare"}
+        and not options.redetect
+    ):
+        _ask_service_url(console, options)
     if kind == "mcp" and options.upstream:
         mcp_path = options.mcp_path or "/mcp"
         trimmed = options.upstream.rstrip("/")

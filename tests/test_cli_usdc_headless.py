@@ -68,6 +68,8 @@ class _AnswerThenHold(_TTY):
         self._reads += 1
         if self._reads == 1:
             return self._first
+        if self._reads == 2:
+            return "\n"
         self._release.wait(timeout=30)
         return "\n"
 
