@@ -1780,6 +1780,14 @@ def _git_warning(run: _Run, root: Path, console: _Console) -> None:
     _mark(run, root, path, "updated" if current else "created", restricted=True)
 
 
+def _record_config_digest(root: Path, path: Path) -> None:
+    if path.name != "satsgate-proxy.yaml" and path.suffix != ".json":
+        return
+    from satsgate.syncstate import record_digest
+
+    record_digest(root, path)
+
+
 def _place_file(
     run: _Run,
     root: Path,
@@ -1797,10 +1805,12 @@ def _place_file(
         current = files.read_text(path)
         if current == text:
             _mark(run, root, path, "unchanged", restricted=True)
+            _record_config_digest(root, path)
             return path
         if allow_update_from is not None and current == allow_update_from:
             files.atomic_write(path, text, mode=mode)
             _mark(run, root, path, "updated", restricted=True)
+            _record_config_digest(root, path)
             return path
         if prices_mode:
             prompt = modes.PRICES_EXISTS_PROMPT.format(name=path.name)
@@ -1828,6 +1838,7 @@ def _place_file(
         )
     files.atomic_write(path, text, mode=mode)
     _mark(run, root, path, "created", restricted=True)
+    _record_config_digest(root, path)
     return path
 
 
@@ -2895,9 +2906,15 @@ def _write_yaml(run: _Run, root: Path, path: Path, text: str) -> Path:
             return path
         files.atomic_write(path, text, mode=0o644)
         _mark(run, root, path, "updated", restricted=True)
+        from satsgate.syncstate import record_digest
+
+        record_digest(root, path)
         return path
     files.atomic_write(path, text, mode=0o644)
     _mark(run, root, path, "created", restricted=True)
+    from satsgate.syncstate import record_digest
+
+    record_digest(root, path)
     return path
 
 
@@ -3509,11 +3526,7 @@ def _show_pending_detection(console: _Console, options: InitOptions, kind: str, 
     state = _pending_detection_state(reason)
     service = url or _service_display_url(options, kind)
     command = f"{invocation.cli()} init --redetect"
-    proxy_line = (
-        f"The proxy sends requests to {service}."
-        if (options.mode or "proxy") == "proxy"
-        else f"Requests go to {service}."
-    )
+    proxy_line = f"The proxy sends requests to {service}."
     if kind == "mcp":
         title = "! Tool detection pending"
         if state == "pending_unreachable":
@@ -4748,6 +4761,9 @@ def _finish_in_app(
             document = modes.prices_document(table)
             text = json.dumps(document, indent=2) + "\n"
             files.atomic_write(prices_path, text, mode=0o644)
+            from satsgate.syncstate import record_digest
+
+            record_digest(root, prices_path)
             _mark(run, root, prices_path, "updated", restricted=True)
             price_list = PriceList.load(prices_path)
             target = _priced_target(options, table, price_list)
@@ -5396,12 +5412,18 @@ def _store_usdc_mode(options: InitOptions, root: Path, existing: _Existing, api_
             return
         table.usdc = mode
         files.atomic_write(_prices_path(root, options), json.dumps(modes.prices_document(table), indent=2) + "\n", mode=0o644)
+        from satsgate.syncstate import record_digest
+
+        record_digest(root, _prices_path(root, options))
         return
     if existing.table is None or existing.table.usdc == mode:
         return
     existing.table.usdc = mode
     text = _render_table(options, api_url, existing.table)
     files.atomic_write(_yaml_path(root, options), text, mode=0o644)
+    from satsgate.syncstate import record_digest
+
+    record_digest(root, _yaml_path(root, options))
 
 
 def _focused_usdc(

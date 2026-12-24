@@ -184,6 +184,10 @@ def _routes_from_yaml(data: dict[str, Any], kind: str) -> tuple[list[dict[str, A
                 default_price = _price_sats(price)
             else:
                 routes.append({"path": path, "price_sats": _price_sats(price)})
+    listed = {item["path"] for item in routes}
+    for path in data.get("free_paths") or []:
+        if isinstance(path, str) and path and path not in listed:
+            routes.append({"path": path, "price_sats": 0})
     return routes, default_price, usdc, found_kind
 
 
@@ -212,6 +216,12 @@ def _routes_from_prices(data: dict[str, Any]) -> tuple[list[dict[str, Any]], int
                 routes.append({"path": str(path), "price_sats": _price_sats(item.get("price_sats"))})
     if "default_price_sats" in data:
         default_price = _price_sats(data.get("default_price_sats"))
+    elif "default_sats" in data:
+        default_price = _price_sats(data.get("default_sats"))
+    listed = {item["path"] for item in routes}
+    for path in data.get("free") or []:
+        if isinstance(path, str) and path and path not in listed:
+            routes.append({"path": path, "price_sats": 0})
     return routes, default_price, usdc if usdc in {"off", "on", "test"} else "off"
 
 
@@ -560,8 +570,20 @@ def machine_is_online(last_seen_at: Any, *, now: int | None = None) -> bool:
     return current - seen <= ONLINE_SECONDS
 
 
-def remote_saved_notice(machine: str, mode: str, *, online: bool = False) -> str | None:
-    if applied_on_machine(mode) and online:
+def remote_saved_notice(
+    machine: str,
+    mode: str,
+    *,
+    online: bool = False,
+    last_applied_revision: object = None,
+    this_machine: bool = False,
+) -> str | None:
+    if this_machine:
+        return None
+    applies_live = mode == "gate" or (
+        mode in {"proxy", "protect", "sdk"} and last_applied_revision is not None
+    )
+    if applied_on_machine(mode) and online and applies_live:
         return SAVED_REMOTE_ONLINE.format(machine=machine)
     return SAVED_REMOTE.format(machine=machine)
 

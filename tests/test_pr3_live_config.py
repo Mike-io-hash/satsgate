@@ -38,9 +38,17 @@ def test_applied_on_machine_covers_live_modes() -> None:
     for mode in ("proxy", "protect", "sdk", "gate"):
         assert applied_on_machine(mode) is True
     assert "will apply this change automatically (no restart needed)." in remote_saved_notice(
-        "prod-server", "proxy", online=True
+        "prod-server", "proxy", online=True, last_applied_revision=3
     )
-    assert remote_saved_notice("prod-server", "proxy", online=False) == SAVED_REMOTE.format(machine="prod-server")
+    assert remote_saved_notice("prod-server", "proxy", online=True, last_applied_revision=None) == SAVED_REMOTE.format(
+        machine="prod-server"
+    )
+    assert remote_saved_notice("prod-server", "proxy", online=False, last_applied_revision=3) == SAVED_REMOTE.format(
+        machine="prod-server"
+    )
+    assert remote_saved_notice("prod-server", "gate", online=True) == SAVED_REMOTE_ONLINE.format(machine="prod-server")
+    assert remote_saved_notice("prod-server", "gate", online=False) == SAVED_REMOTE.format(machine="prod-server")
+    assert remote_saved_notice("prod-server", "proxy", online=True, last_applied_revision=3, this_machine=True) is None
     assert SAVED_REMOTE_ONLINE.format(machine="prod-server").startswith("Saved in Satsgate.")
 
 

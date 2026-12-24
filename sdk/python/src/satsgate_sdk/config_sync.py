@@ -74,8 +74,10 @@ def write_state(root: Path, state: dict[str, Any]) -> None:
     directory = root / ".satsgate"
     try:
         directory.mkdir(parents=True, exist_ok=True)
+        current = read_state(root)
+        current.update(state)
         tmp = directory / "sync-state.json.tmp"
-        tmp.write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
+        tmp.write_text(json.dumps(current, sort_keys=True) + "\n", encoding="utf-8")
         tmp.replace(directory / "sync-state.json")
     except OSError:
         return
@@ -225,6 +227,7 @@ class PriceSync:
         self.root = self.path.parent if self.path.parent != Path("") else Path.cwd()
         self.revision = 0
         self.service_url: str | None = None
+        self.detection: str | None = None
         self.installation_id: int | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -273,11 +276,9 @@ class PriceSync:
                 self.installation_id = int(installation.get("id"))
             except (TypeError, ValueError):
                 return False
-        digest = file_digest(self.path)
-        previous = read_state(self.root).get("digest")
-        local_changed = bool(digest and previous and digest != previous)
-        if local_changed:
-            self._upload_local()
+        local_doc, unreadable = self._read_local_document()
+        if unreadable:
+            return False
         status, body = self._request(
             "GET", f"/v1/installations/{self.installation_id}/config?since_revision={self.revision}"
         )
@@ -286,10 +287,21 @@ class PriceSync:
             return False
         if status != 200:
             return False
+        if not isinstance(body.get("config"), dict) or body.get("updated_at") is None:
+            full_status, full = self._request("GET", f"/v1/installations/{self.installation_id}/config")
+            if full_status == 200:
+                body = {**body, **{key: full.get(key) for key in ("config", "updated_at", "revision", "changed") if key in full}}
         revision = int(body.get("revision") or 0)
-        if body.get("changed") and isinstance(body.get("config"), dict) and not local_changed:
-            self._apply(body["config"], revision)
-        elif not body.get("changed"):
+        server_doc = body.get("config") if isinstance(body.get("config"), dict) else None
+        action = self._local_action(local_doc, server_doc, body.get("updated_at"))
+        if action == "upload":
+            self._upload_local()
+        elif action == "record":
+            write_state(self.root, {"digest": file_digest(self.path), "revision": revision})
+            self.revision = revision
+        elif action == "apply" and server_doc is not None and (body.get("changed") or self.revision == 0):
+            self._apply(server_doc, revision)
+        else:
             self.revision = revision
         redetect_ok = False
         if body.get("redetect_requested_at"):
@@ -305,6 +317,45 @@ class PriceSync:
         self._request("GET", ack)
         return True
 
+    def _read_local_document(self) -> tuple[dict[str, Any] | None, bool]:
+        if not self.path.is_file():
+            return None, False
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None, True
+        if not isinstance(data, dict):
+            return None, True
+        return document_from_prices(data, service_url=self.service_url), False
+
+    def _local_action(
+        self,
+        local_doc: dict[str, Any] | None,
+        server_doc: dict[str, Any] | None,
+        updated_at: object,
+    ) -> str:
+        if not self.path.is_file() or local_doc is None:
+            return "apply" if server_doc is not None else "hold"
+        digest = file_digest(self.path)
+        previous = read_state(self.root).get("digest")
+        if previous:
+            if digest and digest != previous:
+                return "upload"
+            return "apply" if server_doc is not None else "hold"
+        if server_doc is not None and not local_doc.get("service_url"):
+            local_doc = {**local_doc, "service_url": server_doc.get("service_url")}
+        stamp = None
+        if updated_at is not None:
+            try:
+                stamp = int(updated_at)
+            except (TypeError, ValueError):
+                stamp = None
+        try:
+            mtime = int(self.path.stat().st_mtime)
+        except OSError:
+            mtime = None
+        return decide_without_digest(local=local_doc, server=server_doc, file_mtime=mtime, updated_at=stamp)
+
     def _upload_local(self) -> None:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
@@ -312,10 +363,19 @@ class PriceSync:
             return
         if not isinstance(data, dict) or self.installation_id is None:
             return
+        status, stored = self._request("GET", f"/v1/installations/{self.installation_id}/config")
+        if status == 200 and isinstance(stored.get("config"), dict):
+            if stored["config"].get("service_url"):
+                self.service_url = str(stored["config"].get("service_url"))
+            if stored["config"].get("detection"):
+                self.detection = str(stored["config"].get("detection"))
+        document = document_from_prices(data, service_url=self.service_url)
+        if self.detection:
+            document["detection"] = self.detection
         status, body = self._request(
             "PUT",
             f"/v1/installations/{self.installation_id}/config",
-            json_body={"config": document_from_prices(data, service_url=self.service_url), "summary": "Saved from a local file edit"},
+            json_body={"config": document, "summary": "Saved from a local file edit"},
         )
         if status < 400:
             self.revision = int(body.get("revision") or self.revision)
@@ -328,6 +388,8 @@ class PriceSync:
             return
         if document.get("service_url"):
             self.service_url = str(document.get("service_url"))
+        if document.get("detection"):
+            self.detection = str(document.get("detection"))
         self.table.replace_from(fresh)
         try:
             tmp = self.path.with_name(self.path.name + ".tmp")
@@ -344,19 +406,12 @@ class PriceSync:
         document = dict(current or {})
         kind = "mcp" if document.get("kind") == "mcp" else self.table.kind
         service = str(document.get("service_url") or "")
-        found = detect_service(service, kind, self.transport) if service else {"state": "pending_unreachable", "routes": []}
-        document.update(
-            {
-                "schema": 1,
-                "mode": document.get("mode") or "sdk",
-                "kind": kind,
-                "service_url": document.get("service_url"),
-                "usdc": document.get("usdc") or "off",
-                "routes": found.get("routes") or document.get("routes") or [],
-                "default_price_sats": document.get("default_price_sats") or 20,
-                "detection": found.get("state") or "pending_unreachable",
-            }
-        )
+        found = detect_service(service, kind, self.transport) if service else {"ok": False, "state": "pending_unreachable", "routes": []}
+        document = carry_redetect(document, found)
+        document["schema"] = 1
+        document["mode"] = document.get("mode") or "sdk"
+        document["kind"] = kind
+        document["service_url"] = document.get("service_url") or self.service_url
         status, body = self._request(
             "PUT",
             f"/v1/installations/{self.installation_id}/config",
@@ -366,6 +421,110 @@ class PriceSync:
             return False
         self._apply(document, int(body.get("revision") or self.revision))
         return True
+
+
+ALWAYS_FREE = ("/health", "/docs", "/openapi.json", "/robots.txt", "/favicon.ico")
+
+
+def _origin(value: object) -> str:
+    text = str(value or "").rstrip("/")
+    if "://" not in text:
+        return text
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(text)
+    if parts.scheme and parts.netloc:
+        return f"{parts.scheme}://{parts.netloc}"
+    return text
+
+
+def fingerprint(document: dict[str, Any] | None) -> tuple[Any, ...] | None:
+    if not isinstance(document, dict):
+        return None
+    routes: list[tuple[str, int]] = []
+    for item in document.get("routes") or []:
+        if not isinstance(item, dict) or not item.get("path"):
+            continue
+        try:
+            price = int(item.get("price_sats") or 0)
+        except (TypeError, ValueError):
+            continue
+        routes.append((str(item["path"]), price))
+    routes.sort()
+    default = document.get("default_price_sats")
+    try:
+        default_price = 20 if default is None else int(default)
+    except (TypeError, ValueError):
+        default_price = 20
+    return (
+        str(document.get("kind") or "api"),
+        _origin(document.get("service_url")),
+        usdc_mode(document.get("usdc")),
+        default_price,
+        tuple(routes),
+    )
+
+
+def decide_without_digest(
+    *,
+    local: dict[str, Any] | None,
+    server: dict[str, Any] | None,
+    file_mtime: int | None,
+    updated_at: int | None,
+) -> str:
+    if local is None:
+        return "skip"
+    if server is None or fingerprint(local) == fingerprint(server):
+        return "record"
+    if file_mtime is None or updated_at is None or file_mtime >= int(updated_at):
+        return "upload"
+    return "apply"
+
+
+def carry_redetect(document: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:
+    updated = dict(document)
+    if not found.get("ok"):
+        updated["detection"] = str(found.get("state") or "pending_unreachable")
+        return updated
+    default = document.get("default_price_sats")
+    try:
+        default_price = 20 if default is None else int(default)
+    except (TypeError, ValueError):
+        default_price = 20
+    old: dict[str, int] = {}
+    for item in document.get("routes") or []:
+        if not isinstance(item, dict) or not item.get("path"):
+            continue
+        try:
+            old[str(item["path"])] = int(item.get("price_sats") or 0)
+        except (TypeError, ValueError):
+            continue
+    kind = "mcp" if document.get("kind") == "mcp" else "api"
+    published: set[str] = set()
+    routes: list[dict[str, Any]] = []
+    for item in found.get("routes") or []:
+        if not isinstance(item, dict) or not item.get("path"):
+            continue
+        path = str(item["path"])
+        published.add(path)
+        if path in old:
+            price = old[path]
+        elif kind == "api" and path in ALWAYS_FREE:
+            price = 0
+        else:
+            price = default_price
+        routes.append({"path": path, "price_sats": price})
+    for path, price in old.items():
+        if price <= 0 and path not in published and path not in ALWAYS_FREE:
+            routes.append({"path": path, "price_sats": 0})
+    updated["routes"] = routes
+    updated["default_price_sats"] = default_price
+    updated["detection"] = "ok"
+    updated["usdc"] = document.get("usdc") or "off"
+    updated["service_url"] = document.get("service_url")
+    updated["mode"] = document.get("mode")
+    updated["kind"] = kind
+    return updated
 
 
 def attach_price_list(table: PriceList, path: str | os.PathLike[str], *, key: str | None = None) -> None:

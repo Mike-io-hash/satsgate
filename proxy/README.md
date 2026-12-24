@@ -526,7 +526,7 @@ A retry of the same token takes another use when the bundle still has one. A `pe
 
 ## Contributors' note
 
-From a checkout: `pip install -e proxy`. Build the image from the repo root with `docker build -f proxy/Dockerfile -t satsgate-proxy:0.21.2 .`, or `docker compose -f proxy/docker-compose.yml up --build`.
+From a checkout: `pip install -e proxy`. Build the image from the repo root with `docker build -f proxy/Dockerfile -t satsgate-proxy:0.22.0 .`, or `docker compose -f proxy/docker-compose.yml up --build`.
 
 ## Mainnet check with a small payment
 

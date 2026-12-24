@@ -18,6 +18,8 @@ import yaml
 from satsgate_proxy.config import ConfigError, Settings, settings_from_mapping
 from satsgate_proxy.dotenv import read_dotenv
 from satsgate_proxy.prices import PriceList, PricesError
+from satsgate_proxy.sync_rules import carry_redetect, decide_without_digest, file_mtime
+from satsgate_proxy.yaml_render import owned, render_owned_yaml, start_from_text
 
 log = logging.getLogger("satsgate_proxy")
 
@@ -65,8 +67,10 @@ def write_state(root: Path, state: dict[str, Any]) -> None:
     directory = root / ".satsgate"
     try:
         directory.mkdir(parents=True, exist_ok=True)
+        current = read_state(root)
+        current.update(state)
         tmp = directory / "sync-state.json.tmp"
-        tmp.write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
+        tmp.write_text(json.dumps(current, sort_keys=True) + "\n", encoding="utf-8")
         tmp.replace(directory / "sync-state.json")
     except OSError:
         return
@@ -330,6 +334,19 @@ def persist_text(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
+def _dump_unowned(original: str, patched: dict[str, Any]) -> str:
+    """Rewrite a hand-edited file without adding an init checksum."""
+    comments = []
+    for line in original.splitlines():
+        if line.startswith("#") and not line.startswith("# init-checksum:"):
+            comments.append(line)
+        elif line.strip():
+            break
+    body = yaml.safe_dump(patched, sort_keys=False)
+    prefix = ("\n".join(comments) + "\n") if comments else ""
+    return prefix + body
+
+
 def detect_service(service_url: str, kind: str, transport: httpx.BaseTransport | None = None) -> dict[str, Any]:
     """Read-only OpenAPI or tools/list probe. Never raises."""
     url = (service_url or "").rstrip("/")
@@ -438,9 +455,9 @@ class ProxySync:
             if self.installation_id is None:
                 log.debug("config sync: installation id is not available yet")
                 return False
-        local_changed = self._local_file_changed()
-        if local_changed:
-            self._upload_local()
+        local_doc, unreadable = self._read_local_document()
+        if unreadable:
+            return False
         path = f"/v1/installations/{self.installation_id}/config?since_revision={self.revision}"
         status, body = self.client.request("GET", path)
         if status == 0:
@@ -448,12 +465,23 @@ class ProxySync:
             return False
         if status >= 400:
             return False
+        if not isinstance(body.get("config"), dict) or body.get("updated_at") is None:
+            full_status, full = self.client.request("GET", f"/v1/installations/{self.installation_id}/config")
+            if full_status == 200:
+                body = {**body, **{key: full.get(key) for key in ("config", "updated_at", "revision", "changed") if key in full}}
         revision = int(body.get("revision") or 0)
         redetect = body.get("redetect_requested_at")
-        changed = bool(body.get("changed")) and isinstance(body.get("config"), dict)
-        if changed and not local_changed:
-            self._apply_document(body["config"], revision)
-        elif not changed:
+        server_doc = body.get("config") if isinstance(body.get("config"), dict) else None
+        action = self._local_action(local_doc, server_doc, body.get("updated_at"))
+        if action == "upload":
+            self._upload_local()
+        elif action == "record":
+            if self.config_path is not None:
+                write_state(self.root, {"digest": file_digest(self.config_path), "revision": revision})
+            self.revision = revision
+        elif action == "apply" and server_doc is not None and (body.get("changed") or self.revision == 0):
+            self._apply_document(server_doc, revision)
+        else:
             self.revision = revision
         redetect_ok = False
         if redetect:
@@ -468,6 +496,49 @@ class ProxySync:
             ack += "&redetect_done=1"
         self.client.request("GET", ack)
         return True
+
+    def _read_local_document(self) -> tuple[dict[str, Any] | None, bool]:
+        if self.config_path is None or not self.config_path.is_file():
+            return None, False
+        try:
+            data = yaml.safe_load(self.config_path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            return None, True
+        if not isinstance(data, dict):
+            return None, True
+        return _document_from_yaml(data), False
+
+    def _local_action(
+        self,
+        local_doc: dict[str, Any] | None,
+        server_doc: dict[str, Any] | None,
+        updated_at: object,
+    ) -> str:
+        if self.config_path is None or not self.config_path.is_file() or local_doc is None:
+            return "apply" if server_doc is not None else "hold"
+        digest = file_digest(self.config_path)
+        previous = read_state(self.root).get("digest")
+        if previous:
+            if digest and digest != previous:
+                return "upload"
+            return "apply" if server_doc is not None else "hold"
+        try:
+            text = self.config_path.read_text(encoding="utf-8")
+        except OSError:
+            return "skip"
+        stamp = None
+        if updated_at is not None:
+            try:
+                stamp = int(updated_at)
+            except (TypeError, ValueError):
+                stamp = None
+        return decide_without_digest(
+            local=local_doc,
+            server=server_doc,
+            owned=owned(text),
+            file_mtime=file_mtime(self.config_path),
+            updated_at=stamp,
+        )
 
     def _local_file_changed(self) -> bool:
         if self.config_path is None or not self.config_path.is_file():
@@ -507,7 +578,20 @@ class ProxySync:
                 if isinstance(current, dict):
                     patched = patch_yaml(current, document)
                     try:
-                        persist_text(self.config_path, yaml.safe_dump(patched, sort_keys=False))
+                        original = self.config_path.read_text(encoding="utf-8")
+                    except OSError:
+                        original = ""
+                    try:
+                        if owned(original):
+                            rendered = render_owned_yaml(
+                                patched,
+                                start=start_from_text(original, self.config_path.name),
+                                config_name=self.config_path.name,
+                            )
+                            persist_text(self.config_path, rendered)
+                        else:
+                            # A hand-edited file stays recognizable as edited: do not add a checksum.
+                            persist_text(self.config_path, _dump_unowned(original, patched))
                     except OSError:
                         log.debug("config sync: could not persist %s", self.config_path)
                     environ = {
@@ -545,18 +629,11 @@ class ProxySync:
         kind = "mcp" if document.get("kind") == "mcp" else "api"
         service = str(document.get("service_url") or self.settings.upstream_base_url)
         found = detect_service(service, kind, self.transport)
-        document.update(
-            {
-                "schema": 1,
-                "mode": document.get("mode") or "proxy",
-                "kind": kind,
-                "service_url": document.get("service_url") or service,
-                "usdc": document.get("usdc") or "off",
-                "routes": found["routes"] or document.get("routes") or [],
-                "default_price_sats": document.get("default_price_sats") or 20,
-                "detection": found["state"],
-            }
-        )
+        document = carry_redetect(document, found)
+        document["schema"] = 1
+        document["mode"] = document.get("mode") or "proxy"
+        document["kind"] = kind
+        document["service_url"] = document.get("service_url") or service
         status, body = self.client.request(
             "PUT",
             f"/v1/installations/{self.installation_id}/config",
@@ -586,13 +663,18 @@ def _document_from_yaml(data: dict[str, Any]) -> dict[str, Any]:
             kind = "mcp"
             tools = mcp.get("tools") if isinstance(mcp.get("tools"), dict) else {}
             for name, value in tools.items():
+                if value == "free":
+                    routes.append({"path": str(name), "price_sats": 0})
+                    continue
                 price = value.get("price_sats") if isinstance(value, dict) else value
                 try:
                     routes.append({"path": str(name), "price_sats": int(price)})
                 except (TypeError, ValueError):
                     continue
             default_block = mcp.get("default")
-            if isinstance(default_block, dict):
+            if default_block == "free":
+                default = 0
+            elif isinstance(default_block, dict):
                 try:
                     default = int(default_block.get("price_sats") or default)
                 except (TypeError, ValueError):
@@ -608,6 +690,10 @@ def _document_from_yaml(data: dict[str, Any]) -> dict[str, Any]:
                 default = price
             else:
                 routes.append({"path": path, "price_sats": price})
+    listed = {item["path"] for item in routes}
+    for path in data.get("free_paths") or []:
+        if isinstance(path, str) and path and path not in listed:
+            routes.append({"path": path, "price_sats": 0})
     return {
         "schema": 1,
         "mode": "proxy",
@@ -645,6 +731,8 @@ class ProtectSync:
         base = getattr(settings, "core_base_url", None) or api_base()
         self.client = CoreClient(str(base), key, transport) if key else None
         self.installation_id: int | None = None
+        self.service_url: str | None = None
+        self.detection: str | None = None
 
     def start(self) -> None:
         if self.client is None or self._thread is not None:
@@ -674,8 +762,9 @@ class ProtectSync:
             self.installation_id = self.client.installation_id()
             if self.installation_id is None:
                 return False
-        if self._local_file_changed():
-            self._upload_local()
+        local_doc, unreadable = self._read_local_document()
+        if unreadable:
+            return False
         status, body = self.client.request(
             "GET", f"/v1/installations/{self.installation_id}/config?since_revision={self.revision}"
         )
@@ -683,10 +772,22 @@ class ProtectSync:
             if status == 0:
                 log.debug("protect config sync: Satsgate is unreachable; keeping the last applied prices")
             return False
+        if not isinstance(body.get("config"), dict) or body.get("updated_at") is None:
+            full_status, full = self.client.request("GET", f"/v1/installations/{self.installation_id}/config")
+            if full_status == 200:
+                body = {**body, **{key: full.get(key) for key in ("config", "updated_at", "revision", "changed") if key in full}}
         revision = int(body.get("revision") or 0)
-        if body.get("changed") and isinstance(body.get("config"), dict) and not self._local_file_changed():
-            self._apply_document(body["config"], revision)
-        elif not body.get("changed"):
+        server_doc = body.get("config") if isinstance(body.get("config"), dict) else None
+        action = self._local_action(local_doc, server_doc, body.get("updated_at"))
+        if action == "upload":
+            self._upload_local()
+        elif action == "record":
+            if self.prices_path is not None:
+                write_state(self.root, {"digest": file_digest(self.prices_path), "revision": revision})
+            self.revision = revision
+        elif action == "apply" and server_doc is not None and (body.get("changed") or self.revision == 0):
+            self._apply_document(server_doc, revision)
+        else:
             self.revision = revision
         redetect_ok = False
         if body.get("redetect_requested_at"):
@@ -702,12 +803,61 @@ class ProtectSync:
         self.client.request("GET", ack)
         return True
 
+    def _read_local_document(self) -> tuple[dict[str, Any] | None, bool]:
+        if self.prices_path is None or not self.prices_path.is_file():
+            return None, False
+        try:
+            data = json.loads(self.prices_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None, True
+        if not isinstance(data, dict):
+            return None, True
+        return document_from_prices(data, mode="protect", service_url=self.service_url), False
+
+    def _local_action(
+        self,
+        local_doc: dict[str, Any] | None,
+        server_doc: dict[str, Any] | None,
+        updated_at: object,
+    ) -> str:
+        if self.prices_path is None or not self.prices_path.is_file() or local_doc is None:
+            return "apply" if server_doc is not None else "hold"
+        digest = file_digest(self.prices_path)
+        previous = read_state(self.root).get("digest")
+        if previous:
+            if digest and digest != previous:
+                return "upload"
+            return "apply" if server_doc is not None else "hold"
+        if local_doc is not None and server_doc is not None and not local_doc.get("service_url"):
+            local_doc = {**local_doc, "service_url": server_doc.get("service_url")}
+        stamp = None
+        if updated_at is not None:
+            try:
+                stamp = int(updated_at)
+            except (TypeError, ValueError):
+                stamp = None
+        return decide_without_digest(
+            local=local_doc,
+            server=server_doc,
+            owned=None,
+            file_mtime=file_mtime(self.prices_path),
+            updated_at=stamp,
+        )
+
     def _local_file_changed(self) -> bool:
         if self.prices_path is None or not self.prices_path.is_file():
             return False
         digest = file_digest(self.prices_path)
         previous = read_state(self.root).get("digest")
         return bool(digest and previous and digest != previous)
+
+    def _remember(self, document: dict[str, Any] | None) -> None:
+        if not isinstance(document, dict):
+            return
+        if document.get("service_url"):
+            self.service_url = str(document.get("service_url"))
+        if document.get("detection"):
+            self.detection = str(document.get("detection"))
 
     def _upload_local(self) -> None:
         if self.client is None or self.installation_id is None or self.prices_path is None:
@@ -718,7 +868,12 @@ class ProtectSync:
             return
         if not isinstance(data, dict):
             return
-        document = document_from_prices(data, mode="protect", service_url=None)
+        status, stored = self.client.request("GET", f"/v1/installations/{self.installation_id}/config")
+        if status == 200 and isinstance(stored.get("config"), dict):
+            self._remember(stored["config"])
+        document = document_from_prices(data, mode="protect", service_url=self.service_url)
+        if self.detection:
+            document["detection"] = self.detection
         status, body = self.client.request(
             "PUT",
             f"/v1/installations/{self.installation_id}/config",
@@ -729,6 +884,7 @@ class ProtectSync:
             write_state(self.root, {"digest": file_digest(self.prices_path), "revision": self.revision})
 
     def _apply_document(self, document: dict[str, Any], revision: int) -> None:
+        self._remember(document)
         payload = prices_from_document(document)
         try:
             table = PriceList.from_dict(payload)
@@ -753,19 +909,12 @@ class ProtectSync:
         document = dict(current or {})
         kind = "mcp" if document.get("kind") == "mcp" else "api"
         service = str(document.get("service_url") or "")
-        found = detect_service(service, kind, self.transport) if service else {"state": "pending_unreachable", "routes": []}
-        document.update(
-            {
-                "schema": 1,
-                "mode": document.get("mode") or "protect",
-                "kind": kind,
-                "service_url": document.get("service_url"),
-                "usdc": document.get("usdc") or "off",
-                "routes": found.get("routes") or document.get("routes") or [],
-                "default_price_sats": document.get("default_price_sats") or 20,
-                "detection": found.get("state") or "pending_unreachable",
-            }
-        )
+        found = detect_service(service, kind, self.transport) if service else {"ok": False, "state": "pending_unreachable", "routes": []}
+        document = carry_redetect(document, found)
+        document["schema"] = 1
+        document["mode"] = document.get("mode") or "protect"
+        document["kind"] = kind
+        document["service_url"] = document.get("service_url") or self.service_url
         status, body = self.client.request(
             "PUT",
             f"/v1/installations/{self.installation_id}/config",

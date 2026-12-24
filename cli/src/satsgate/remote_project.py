@@ -59,13 +59,20 @@ def load_remote(installation_id: int, *, api_url: str, transport: Any = None) ->
     machine_name = str((installation or {}).get("machine_name") or "machine")
     machine_id = (installation or {}).get("machine_id")
     last_seen = None
+    last_applied = None
+    machine_listed = False
     if machine_id is not None:
         machine_status, machine_body = machines.keyed(
             api_url, "GET", f"/v1/machines/{int(machine_id)}", key=key, transport=transport
         )
         if machine_status < 400:
+            machine_listed = True
             last_seen = machine_body.get("last_seen_at")
             machine_name = str(machine_body.get("name") or machine_name)
+            for item in machine_body.get("installations") or []:
+                if isinstance(item, dict) and int(item.get("id") or 0) == int(installation_id):
+                    last_applied = item.get("last_applied_revision")
+                    break
     config = config_body.get("config") if isinstance(config_body.get("config"), dict) else None
     mode, kind = _config_mode(config)
     local = machine_store.read_machine()
@@ -77,6 +84,8 @@ def load_remote(installation_id: int, *, api_url: str, transport: Any = None) ->
         "machine_id": machine_id,
         "machine_name": machine_name,
         "last_seen_at": last_seen,
+        "last_applied_revision": last_applied,
+        "machine_listed": machine_listed,
         "config": config,
         "revision": config_body.get("revision"),
         "mode": mode,
@@ -286,6 +295,8 @@ def _print_saved(console: _Console, info: dict[str, Any], saved_message: str, *,
         str(info["machine_name"]),
         str(info["mode"]),
         online=machines.machine_is_online(info.get("last_seen_at")),
+        last_applied_revision=info.get("last_applied_revision") if info.get("machine_listed") else None,
+        this_machine=bool(info.get("this_machine")),
     )
     if notice:
         console.say(notice)

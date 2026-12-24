@@ -253,14 +253,15 @@ class Ui:
         if accent is None:
             accent = "orange" if tone == "orange" else "cyan"
         if not self.color:
-            return text.splitlines() or [text]
+            return [text]
 
         def paint(piece: str) -> str:
             return self.paint(tone, piece)
 
         if "\n" in text:
             lines = text.splitlines()
-            width = self.width
+            longest = max((len(strip_ansi(line)) for line in lines), default=0)
+            width = min(max(longest + 4, 24), self.width)
             inner = width - 4
             rows = [paint(self.tl + self.h * (width - 2) + self.tr)]
             for line in lines:
