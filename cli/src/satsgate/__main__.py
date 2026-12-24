@@ -341,12 +341,26 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     account.add_argument("--yes", action="store_true", help="Rotate without asking.")
     account.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
     account.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    machines_cmd = sub.add_parser("machines", help="List linked machines, or approve a link code.")
+    machines_cmd.add_argument(
+        "action",
+        nargs="?",
+        default="list",
+        choices=("list", "show", "approve", "deny", "rename", "remove"),
+        help="list (default), show, approve, deny, rename, or remove.",
+    )
+    machines_cmd.add_argument("target", nargs="?", default=None, help="Machine id or name, or a link code.")
+    machines_cmd.add_argument("new_name", nargs="?", default=None, help="New machine name, with rename.")
+    machines_cmd.add_argument("--name", default=None, help="Machine name to use when approving a link code.")
+    machines_cmd.add_argument("--yes", action="store_true", help="Approve, deny, or remove without asking.")
+    machines_cmd.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    machines_cmd.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
     usdc = sub.add_parser("usdc", help="Connect a wallet to accept USDC on Base for your whole account.")
     usdc.add_argument("--check", action="store_true", help="Only show whether a wallet is connected. Never creates a link.")
     usdc.add_argument("--replace", action="store_true", help="Connect a different wallet even if one is already connected.")
     usdc.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
     usdc.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
-    for item in (init, trial, price, status, referral, topup, update, help_cmd, email, site, menu, project, account, usdc):
+    for item in (init, trial, price, status, referral, topup, update, help_cmd, email, site, menu, project, account, machines_cmd, usdc):
         if item is init:
             continue
         item.add_argument("--project", default=None, help="Run this command in the named project's folder.")
@@ -464,9 +478,10 @@ def price_options_from(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 def _open_start_screen() -> int:
     """Dashboard outside a project when an account exists. Otherwise the Project Menu or the welcome card."""
-    from satsgate.account_store import is_project, read_account_key
+    from satsgate.account_store import is_project
+    from satsgate.machine_store import read_session_key
 
-    if not is_project(Path.cwd()) and read_account_key():
+    if not is_project(Path.cwd()) and read_session_key():
         return run_status(StatusOptions())
     return run_menu()
 
@@ -585,6 +600,22 @@ def run(argv: list[str] | None = None) -> int:
     if args.command == "account":
         return run_account(
             AccountOptions(action=args.action, yes=bool(args.yes), json_mode=bool(args.json), api_url=args.api_url)
+        )
+    if args.command == "machines":
+        from satsgate.machinescmd import MachinesOptions, run_machines
+
+        interactive = (not bool(args.json)) and _streams_are_tty() and (args.action or "list") == "list" and not args.target
+        return run_machines(
+            MachinesOptions(
+                action=args.action or "list",
+                target=args.target,
+                name=args.name,
+                new_name=args.new_name,
+                yes=bool(args.yes),
+                json_mode=bool(args.json),
+                api_url=args.api_url,
+                interactive=interactive,
+            )
         )
     if args.command == "usdc":
         return run_usdc(

@@ -76,6 +76,10 @@ class Typist:
             answer = ""
         elif "Replace the saved Lightning Address" in tail:
             answer = "y"
+        elif "Do you already have a Satsgate account on another machine?" in tail:
+            answer = "n"
+        elif "Please answer y or n." in tail:
+            answer = "n"
         elif "Lightning Address" in tail:
             answer = self.address
         elif "USDC" in tail:

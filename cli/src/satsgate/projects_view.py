@@ -83,7 +83,9 @@ def format_rows(index: int, item: dict[str, Any]) -> list[str]:
     combined = f"{summary} · {usage_text}"
     rows = [combined] if len(combined) <= 76 else [summary, f"     {usage_text}"]
     path = item.get("path") or ""
-    if path:
+    if item.get("on_machine") and (item.get("remote") or not path):
+        rows.append(f"     on {item.get('on_machine')}")
+    elif path:
         rows.append(f"     {path}")
     return rows
 

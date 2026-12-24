@@ -432,6 +432,19 @@ def v1_machine_links_poll(body: LinkPollIn):
     try:
         payload = db_machines.poll_link_code(config.DB_PATH, code=body.code, poll_token=body.poll_token)
     except MachineError as exc:
+        # A cancelled or expired code must free the per-IP pending slot immediately.
+        # Five wrong-token polls cancel the code and still return link_poll_unauthorized.
+        drop = exc.code in ("link_code_cancelled", "link_code_expired")
+        if not drop:
+            try:
+                drop = not db_machines.link_code_still_pending(config.DB_PATH, body.code)
+            except MachineError:
+                drop = False
+        if drop:
+            try:
+                PENDING_IP.drop(db_machines.format_link_code(db_machines.normalize_link_code(body.code)))
+            except MachineError:
+                pass
         return _error(exc)
     if payload.get("status") != "pending":
         try:

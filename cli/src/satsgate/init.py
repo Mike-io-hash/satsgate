@@ -209,6 +209,12 @@ class _Run:
     prior_kind: str | None = None
     prior_prices: str | None = None
     carry_mode: str | None = None  # the mode whose saved table is the price source after a switch
+    machine: dict[str, Any] | None = None
+    installation_id: int | None = None
+    key_scope: str | None = None
+    link_pending: dict[str, Any] | None = None
+    link_prompt_done: bool = False
+    sdk_transport: Any = None
 
 
 class _Console:
@@ -684,6 +690,21 @@ def _payload(run: _Run) -> dict[str, Any]:
         "warnings": list(run.warnings),
         "error": error,
     }
+    if run.machine:
+        body["machine"] = {
+            "id": run.machine.get("id"),
+            "public_id": run.machine.get("public_id"),
+            "name": run.machine.get("name"),
+        }
+    if run.installation_id is not None:
+        body["installation_id"] = run.installation_id
+    if run.key_scope:
+        body["key_scope"] = run.key_scope
+    if run.link_pending:
+        body.update(run.link_pending)
+        body["status"] = "link_pending"
+        body["ok"] = True
+        body["exit_code"] = 0
     if run.target_block is None:
         body.pop("target", None)
     if run.events:
@@ -852,6 +873,7 @@ def _flush_closing(console: _Console, run: _Run) -> None:
     if run.mode == "gate":
         saved.extend(buckets.get("steps") or [])
     emit_card("Saved", saved)
+    emit_card("Where your service runs", _where_service_runs_lines(run), tone="cyan")
     emit_lines(buckets.get("plain") or [])
     if run.mode == "proxy":
         emit_card("To start charging", buckets.get("start") or [])
@@ -1339,7 +1361,10 @@ def _confirm_new_account(console: _Console, options: InitOptions, exists: bool) 
 
 
 def _fail_payee_taken(run: _Run, *, step: str, lead: str) -> None:
-    created_here = run.reused_account is False and account_store.read_account_key() == run.account_key
+    from satsgate.machine_store import read_machine_key, read_session_key
+
+    created_here = run.reused_account is False and read_session_key() == run.account_key
+    del read_machine_key
     message = lead
     if created_here:
         message += (
@@ -1356,7 +1381,7 @@ def _fail_payee_taken(run: _Run, *, step: str, lead: str) -> None:
         exit_code=3,
         status="payee_in_other_account",
     )
-    if account_store.read_account_key() == run.account_key and run.error is not None:
+    if read_session_key() == run.account_key and run.error is not None:
         run.error["account_saved"] = True
     if not run.human and run.options is not None:
         run.fix = (
@@ -1398,7 +1423,7 @@ def _set_payee(run: _Run, client: SatsgateClient, address: str, *, replace: bool
                 step="set_payee",
                 lead=(
                     "That Lightning Address is already linked to another Satsgate account. "
-                    "Use a different Lightning Address, or use the account it belongs to."
+                    "If that account is yours on another machine, answer y to link this machine instead of creating a new account."
                 ),
             )
             run.payee = current or None
@@ -1571,24 +1596,65 @@ def _ensure_project(run: _Run, options: InitOptions, console: _Console, root: Pa
         api_key = created.get("api_key")
         project = created.get("project") if isinstance(created.get("project"), dict) else {}
         project_id = project.get("id")
+        from satsgate.machine_store import read_machine
+        from satsgate.machines import ensure_installation_key
+
+        machine = read_machine() or run.machine or {}
+        machine_id = machine.get("id") if isinstance(machine, dict) else None
+        if machine_id:
+            inst_status, inst_data = ensure_installation_key(
+                run.api_url,
+                run.account_key,
+                project=name,
+                machine_id=int(machine_id),
+                copy_config=False,
+                reissue_key=True,
+                transport=transport,
+            )
+            if inst_status < 400:
+                created_install = inst_data.get("installation") if isinstance(inst_data.get("installation"), dict) else {}
+                if created_install.get("id"):
+                    run.installation_id = int(created_install["id"])
+                if isinstance(inst_data.get("installation_key"), str):
+                    api_key = inst_data["installation_key"]
     else:
         project_id = found.get("id")
         if existing_key and existing_key.startswith("sgp_"):
             api_key = existing_key
         else:
+            from satsgate.machine_store import read_machine
+            from satsgate.machines import ensure_installation_key
+
+            machine = read_machine() or run.machine or {}
+            machine_id = machine.get("id") if isinstance(machine, dict) else None
             try:
-                status, data = request(
+                status, data = ensure_installation_key(
                     run.api_url,
-                    "POST",
-                    f"/v1/projects/{name}/rotate-key",
-                    key=run.account_key,
+                    run.account_key,
+                    project=name,
+                    machine_id=int(machine_id) if machine_id else None,
+                    copy_config=True,
+                    reissue_key=True,
                     transport=transport,
                 )
-                rotated = raise_for_status(status, data, fallback="Could not issue a project key.")
+                if status >= 400:
+                    status, data = request(
+                        run.api_url,
+                        "POST",
+                        f"/v1/projects/{name}/rotate-key",
+                        key=run.account_key,
+                        transport=transport,
+                    )
+                created_install = data.get("installation") if isinstance(data.get("installation"), dict) else {}
+                if created_install.get("id"):
+                    run.installation_id = int(created_install["id"])
+                api_key = data.get("installation_key") or data.get("api_key")
+                if not api_key:
+                    rotated = raise_for_status(status, data, fallback="Could not issue a project key.")
+                    api_key = rotated.get("api_key")
             except ApiError as exc:
                 _fail(run, code=exc.code, step="project", message=exc.message, exit_code=3, status="failed")
                 return None
-            api_key = rotated.get("api_key")
     if not isinstance(api_key, str) or not api_key.startswith("sgp_"):
         _fail(run, code="bad_api_key", step="project", message="The core did not return a project key.", exit_code=1, status="failed")
         return None
@@ -1778,20 +1844,42 @@ def _validate_yaml(path: Path, api_key: str, origin_secret: str) -> Settings:
                 os.environ[name] = value
 
 
+def _show_headless_usdc(console: _Console, url: str) -> None:
+    lines = [
+        "No browser on this machine. Copy this link and open it on your computer or",
+        "phone, where your USDC wallet is. Do not share it with anyone.",
+        "",
+        url,
+        "",
+        "This terminal detects the connection automatically when you finish.",
+    ]
+    if console.ui.rich:
+        console._write(console.stdout, console.ui.card("! Connect USDC wallet", lines, tone="yellow"))
+    else:
+        console.say("No browser on this machine. Copy this link and open it on your computer or phone, where your USDC wallet is. Do not share it with anyone.")
+        console.say(url)
+        console.say("This terminal detects the connection automatically when you finish.")
+
+
 def _deliver_connect(run: _Run, root: Path, console: _Console, url: str, expires: int) -> None:
     """Human TTY prints the link once. Every other mode writes a 0600 file and does not print it."""
     run.connect_expires = int(expires)
     if console.human and _tty(console.stdout):
-        console.say(
-            "Open this link in your browser and follow the steps to connect your USDC wallet on Base. "
-            "Do not share it with anyone."
-        )
-        console.say(url)
-        answer = console.ask("Open the connect link in a browser? [y/N] ")
-        if answer.strip().lower() in {"y", "yes"}:
-            import webbrowser
+        from satsgate.browser import has_local_browser
 
-            webbrowser.open(url)
+        if not has_local_browser():
+            _show_headless_usdc(console, url)
+        else:
+            console.say(
+                "Open this link in your browser and follow the steps to connect your USDC wallet on Base. "
+                "Do not share it with anyone."
+            )
+            console.say(url)
+            answer = console.ask("Open the connect link in a browser? [y/N] ")
+            if answer.strip().lower() in {"y", "yes"}:
+                import webbrowser
+
+                webbrowser.open(url)
     path = root / ".satsgate" / "connect-link.txt"
     files.refuse_symlink(path)
     ok = files.atomic_write(path, url if url.endswith("\n") else url + "\n", mode=0o600)
@@ -3390,7 +3478,61 @@ def _print_proxy_groups(console: _Console, run: _Run) -> bool:
     return True
 
 
+def _where_service_runs_lines(run: _Run) -> list[str]:
+    prefix = invocation.cli()
+    options = run.options
+    if run.mode == "gate":
+        first = "On this machine: your hosted gate is live."
+        command = (run.gate or {}).get("url") or "https://gate.satsgate.org/"
+    elif getattr(options, "target", None) == "fly" or run.on_fly:
+        first = "On this machine: deploy to Fly."
+        command = fly_deploy.APP_DEPLOY
+    elif getattr(options, "target", None) == "cloudflare" or run.on_cloudflare:
+        first = "On this machine: deploy to Cloudflare."
+        command = "uvx --from workers-py pywrangler deploy"
+    elif run.mode in {"protect", "sdk"}:
+        first = "On this machine: start your server here."
+        command = run.start_command or "python -m uvicorn server:app"
+    elif getattr(options, "docker", False):
+        first = "On this machine: start the proxy here."
+        command = DOCKER_COMMAND
+    else:
+        first = "On this machine: start the proxy here."
+        command = run.start_command or start_command()
+    return [
+        first,
+        f"  {command}",
+        "",
+        "On another server: run init in the project folder on that server.",
+        "If you already have a Satsgate account, init will show a code to link that",
+        "server.",
+        "",
+        "Manage this project from any linked machine: open the Satsgate Dashboard.",
+        f"  Status: {prefix} status",
+        f"  Prices: {prefix} price",
+    ]
+
+
+def _store_installation_config(run: _Run) -> None:
+    if not run.api_url or not run.account_key:
+        return
+    root = Path(run.options.cwd) if run.options is not None and run.options.cwd is not None else Path.cwd()
+    from satsgate.machines import store_project_config
+
+    try:
+        store_project_config(
+            run.api_url,
+            run.account_key,
+            root,
+            installation_id=run.installation_id,
+            transport=run.sdk_transport,
+        )
+    except Exception:
+        return
+
+
 def _finish_success(run: _Run, console: _Console) -> None:
+    _store_installation_config(run)
     if run.account_key:
         run.account = {
             "client_id": run.client_id,
@@ -3428,6 +3570,9 @@ def _finish_success(run: _Run, console: _Console) -> None:
         if run.mode in {"protect", "sdk", "gate"}:
             for line in _referral_closing(run):
                 _out(console, "share", line)
+        if console.human and console.closing is None:
+            for line in _where_service_runs_lines(run):
+                _out(console, "plain", line)
         if _print_proxy_groups(console, run):
             return
         guide_line = guide.guide_step("init", replace=True)
@@ -5105,19 +5250,24 @@ def _focused_usdc(
             _fail(run, code=_error_code(exc), step="connect", message=str(exc), exit_code=1, status="failed")
             return True
         url = str(link.get("connect_url") or "")
-        console.say(
-            "Open this link in your browser and follow the steps to connect your USDC wallet on Base. "
-            "Do not share it with anyone."
-        )
-        console.say(url)
-        answer = console.ask("Open it in your browser? [Y/n] ")
-        if answer.strip().lower() not in {"n", "no"}:
-            import webbrowser
+        from satsgate.browser import has_local_browser
 
-            try:
-                webbrowser.open(url)
-            except Exception:
-                pass
+        if not has_local_browser():
+            _show_headless_usdc(console, url)
+        else:
+            console.say(
+                "Open this link in your browser and follow the steps to connect your USDC wallet on Base. "
+                "Do not share it with anyone."
+            )
+            console.say(url)
+            answer = console.ask("Open it in your browser? [Y/n] ")
+            if answer.strip().lower() not in {"n", "no"}:
+                import webbrowser
+
+                try:
+                    webbrowser.open(url)
+                except Exception:
+                    pass
         if _wait_for_wallet(console, client, int(link.get("expires_at") or 0), run=run):
             run.evm_verified = True
             run.usdc_status = "on"
@@ -5280,12 +5430,94 @@ def _maybe_focused(
     return False
 
 
+def _recognize_ephemeral_installation(run: _Run, root: Path, api_url: str, transport: Any) -> bool:
+    """A container with a valid sgp_ and no ~/.satsgate keeps that installation."""
+    from satsgate.coreapi import request
+    from satsgate.machine_store import read_session_key
+
+    if read_session_key():
+        return False
+    key = account_store.read_project_key(root)
+    if not key or not key.startswith("sgp_"):
+        env = root / ".env"
+        if env.exists() and not env.is_symlink():
+            key = (files.parse_env(files.read_text(env)).get(files.API_KEY) or "").strip()
+    if not key or not str(key).startswith("sgp_"):
+        return False
+    status, payload = request(api_url, "GET", "/v1/installation", key=str(key), transport=transport)
+    if status != 200:
+        return False
+    installation = payload.get("installation") if isinstance(payload.get("installation"), dict) else {}
+    machine = payload.get("machine") if isinstance(payload.get("machine"), dict) else {}
+    run.api_key = str(key)
+    run.installation_id = int(installation.get("id") or 0) or None
+    run.key_scope = "installation"
+    if machine:
+        run.machine = machine
+    run.reused_account = True
+    return True
+
+
+def _link_or_create_account(
+    run: _Run,
+    options: InitOptions,
+    console: _Console,
+    root: Path,
+    api_url: str,
+    transport: Any,
+) -> bool:
+    """Return False when init must stop (link pending, expired, or denied)."""
+    from satsgate import machine_link
+    from satsgate.machine_store import read_session_key
+
+    if _recognize_ephemeral_installation(run, root, api_url, transport):
+        return True
+    env_key = None
+    env_path = root / ".env"
+    if env_path.exists() and not env_path.is_symlink():
+        env_key = (files.parse_env(files.read_text(env_path)).get(files.API_KEY) or "").strip() or None
+    copied_other = bool(env_key and env_key.startswith("sgp_"))
+    if console.human:
+        machine_link.show_account_card(console)
+        try:
+            answer = machine_link.ask_yn(console, machine_link.ACCOUNT_PROMPT)
+        except EOFError:
+            console.say("Stopped. No account was created. Run init again and answer y or n.")
+            run.exit_code = 3
+            run.status = "stopped"
+            run.error = {
+                "code": "stopped",
+                "message": "Stopped. No account was created. Run init again and answer y or n.",
+            }
+            return False
+        if answer == "y":
+            saved = machine_link.start_human_link(console, api_url, transport=transport)
+            if saved is None:
+                run.exit_code = 3
+                run.status = "link_failed"
+            return saved is not None
+        if copied_other and not options.replace_api_key:
+            console.say("This folder has a project key from another account. A new account will need --replace-api-key.")
+        return True
+    if options.new_account:
+        return True
+    pending = machine_link.agent_link_pending(api_url, transport=transport)
+    if pending.get("status") == "approved" or read_session_key():
+        return True
+    run.link_pending = pending
+    run.status = "link_pending"
+    run.exit_code = 0
+    run.action_required = list(pending.get("action_required") or [])
+    return False
+
+
 def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run) -> None:
     supplied_mode = options.mode
     supplied_upstream = options.upstream
     supplied_public = options.public_url
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     sdk_transport, proxy_transport = _split_transport(transport)
+    run.sdk_transport = sdk_transport
     raw_url = (options.api_url or os.environ.get("SATSGATE_API_URL") or DEFAULT_API).strip()
     problem = validate_api_url(raw_url)
     run.api_url = raw_url
@@ -5555,6 +5787,14 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     if options.target == "cloudflare" and console.human:
         console.step(cf_deploy.MODE_LINE)
         console.step(cf_deploy.PAID_LINE)
+    if console.human and not options.new_account:
+        from satsgate.machine_store import read_session_key as _session_key
+
+        if not _session_key():
+            linked = _link_or_create_account(run, options, console, root, raw_url, sdk_transport)
+            run.link_prompt_done = True
+            if linked is False:
+                return
     if options.mode is None and console.human:
         console.step(modes.MODE_QUESTION)
         options.mode = _ask_mode(console)
@@ -5660,8 +5900,21 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
     if options.upstream is None and options.mode != "gate":
         options.upstream = _MCP_UPSTREAM if kind == "mcp" else _API_UPSTREAM
     address = normalize_address(options.lightning_address)
-    account_file = _account_path(root)
-    saved_key = _read_account_key(account_file) if account_file.exists() else None
+    from satsgate.machine_store import read_machine, read_session_key
+    from satsgate.machines import maybe_register_existing
+
+    saved_key = read_session_key()
+    if saved_key and saved_key.startswith("sg_"):
+        registered = maybe_register_existing(raw_url, transport=sdk_transport)
+        if registered and registered.get("key"):
+            saved_key = str(registered["key"])
+            run.machine = registered
+            run.key_scope = "machine"
+        else:
+            run.key_scope = "account"
+    elif saved_key and saved_key.startswith("sgm_"):
+        run.machine = read_machine()
+        run.key_scope = "machine"
     stored_address = ""
     if not address and saved_key and not options.new_account:
         stored_address = normalize_address((_lookup_client(raw_url, saved_key, sdk_transport) or {}).get("payee_lightning_address"))
@@ -5744,6 +5997,21 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         return
     if not account_store.is_project(root) and not _env_key_ok(run, root, console, options, raw_url, sdk_transport):
         return
+    if saved_key and saved_key.startswith("sgm_") and run.machine is None:
+        run.machine = read_machine()
+        run.key_scope = "machine"
+    elif run.key_scope == "installation" and not saved_key:
+        saved_key = run.api_key
+    if not saved_key and not run.link_prompt_done:
+        linked = _link_or_create_account(run, options, console, root, raw_url, sdk_transport)
+        if linked is False:
+            return
+        saved_key = read_session_key()
+        if saved_key and saved_key.startswith("sgm_"):
+            run.machine = read_machine()
+            run.key_scope = "machine"
+        elif run.key_scope == "installation":
+            saved_key = run.api_key
     open_new = _confirm_new_account(console, options, saved_key is not None)
     if saved_key and not open_new:
         saved_key_use: str | None = saved_key
@@ -5776,13 +6044,19 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.replacing_account = True
 
     if saved_key_use:
-        body = _validate_saved_key(run, raw_url, saved_key_use, sdk_transport)
-        if run.exit_code != 0:
-            return
-        run.account_key = saved_key_use
-        run.client_id = int((body or {}).get("client_id") or 0)
-        _apply_referral(run, raw_url, saved_key_use, sdk_transport)
-        run.files[account_store.user_dir_display() + "account.env"] = "unchanged"
+        if run.key_scope == "installation":
+            run.account_key = saved_key_use
+            run.reused_account = True
+            body = {}
+        else:
+            body = _validate_saved_key(run, raw_url, saved_key_use, sdk_transport)
+            if run.exit_code != 0:
+                return
+            run.account_key = saved_key_use
+            run.client_id = int((body or {}).get("client_id") or 0)
+            _apply_referral(run, raw_url, saved_key_use, sdk_transport)
+        if run.key_scope != "installation" and account_store.account_path().exists():
+            run.files[account_store.user_dir_display() + "account.env"] = "unchanged"
         ignore = root / ".satsgate" / ".gitignore"
         if ignore.exists():
             _mark(run, root, ignore, "unchanged", restricted=True)
@@ -5804,13 +6078,28 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 f"Account: a new free Satsgate account was created (500 free unlocks a month), saved in your user folder ({folder})."
             )
             console.step(f"Your Satsgate account key is saved in {folder} (never in a project folder or on a server).")
+            from satsgate.machines import register_new_machine
+
+            registered = register_new_machine(raw_url, created, transport=sdk_transport)
+            if registered and registered.get("key"):
+                run.account_key = str(registered["key"])
+                run.machine = registered
+                run.key_scope = "machine"
+                from satsgate.machine_store import saved_key_message
+
+                console.step(saved_key_message())
 
     _remember_pending_gate(run, root, options)
 
     replace_payee = bool(options.replace_lightning_address)
     client = _client(raw_url, run.account_key, sdk_transport)
     try:
-        peeked = client.get_client()
+        try:
+            peeked = client.get_client()
+        except SatsgateError:
+            if run.key_scope != "installation":
+                raise
+            peeked = {}
         _remember_referral(run, peeked)
         terms = peeked.get("terms_url")
         if isinstance(terms, str) and terms:

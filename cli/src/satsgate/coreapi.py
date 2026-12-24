@@ -28,7 +28,7 @@ def request(
     json_body: dict[str, Any] | None = None,
 ) -> tuple[int, dict[str, Any]]:
     url = api_url.rstrip("/") + path
-    headers = {"X-Api-Key": key}
+    headers = {"X-Api-Key": key} if key else {}
     try:
         with httpx.Client(timeout=20.0, transport=transport) as http:
             response = http.request(method, url, headers=headers, json=json_body)

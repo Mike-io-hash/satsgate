@@ -52,11 +52,13 @@ def resolve_root(cwd: Path | None, project: str | None) -> Path:
 
 
 def require_account_key() -> str:
+    from satsgate import machine_store
+
     try:
-        key = account_store.read_account_key()
+        key = machine_store.read_session_key()
     except files.FileRefusal as exc:
         raise ContextError(3, exc.code, str(exc), f"{invocation.cli()} init") from exc
-    if key and key.startswith("sg_"):
+    if key and key.startswith(("sg_", "sgm_")):
         return key
     raise ContextError(
         3,
@@ -67,11 +69,13 @@ def require_account_key() -> str:
 
 
 def optional_account_key() -> str | None:
+    from satsgate import machine_store
+
     try:
-        key = account_store.read_account_key()
+        key = machine_store.read_session_key()
     except files.FileRefusal:
         return None
-    if key and key.startswith("sg_"):
+    if key and key.startswith(("sg_", "sgm_")):
         return key
     return None
 

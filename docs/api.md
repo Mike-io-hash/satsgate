@@ -104,6 +104,7 @@ Create a project with the account key (`sg_`). The response includes the project
 - `POST /v1/projects` with `{"name": "freight-api"}` and an optional `payee_lightning_address`
 - `GET /v1/projects` lists active projects
 - `GET /v1/projects/{name}` reads one project. A project key can read only its own name
+- `PATCH /v1/projects/{name}` with `{"name": "quotes-api"}` renames an active project. Installation rows keep the same project id. The account key (`sg_`) and a machine key (`sgm_`) may rename a project of that account. A project key (`sgp_`) or a restricted key (`sgr_`) gets `403 insufficient_scope`. Another account's project, or an unknown name, is `404 project_not_found`. No key is `401 invalid_api_key`. An extra JSON field is `422`. A name already used by this account is `409 project_exists`. An invalid name is `400 invalid_project_name`. The response is the project object (`id`, `name`, payout fields, `usage`, `created_at`). After a remote rename, the owner machine keeps the old name in its local `projects.json` and `.satsgate/project.json` until that machine updates those files.
 - `GET /v1/project` is the project key's own status. An account key uses `GET /v1/projects`
 - `DELETE /v1/projects/{name}` revokes that project's keys, including installation keys, marks its installations deleted, and disables its sites. The name can be used again
 - `POST /v1/projects/{name}/rotate-key` replaces that project's legacy key and leaves installation keys in place. The response includes `kept_installation_keys`

@@ -572,7 +572,8 @@ def test_t_c_4_1_agent_connect_link_stays_out_of_json_and_logs(
     assert url not in blob
 
 
-def test_t_c_4_2_human_tty_prints_the_link_once_and_both_save_the_file(tmp_path: Path) -> None:
+def test_t_c_4_2_human_tty_prints_the_link_once_and_both_save_the_file(tmp_path: Path, local_browser: bool) -> None:
+    assert local_browser is True
     _module, http, transport = _core(tmp_path)
     tty_dir = tmp_path / "tty"
     pipe_dir = tmp_path / "pipe"

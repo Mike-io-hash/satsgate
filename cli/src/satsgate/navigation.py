@@ -126,7 +126,10 @@ def run_session(
     home_cwd = Path.cwd()
     screen = start
     current_project = Path(project_path) if project_path is not None else (home_cwd if start == "project" else None)
+    current_machine: int | None = None
+    current_installation: int | None = None
     reuse = first_body
+    api_url = getattr(options, "api_url", None) if options is not None else None
     try:
         while True:
             if screen == "project":
@@ -135,6 +138,37 @@ def run_session(
                 from satsgate.helpcmd import project_screen
 
                 outcome = project_screen(stdin=stdin, stdout=stdout, stderr=stderr)
+            elif screen == "machines":
+                os.chdir(home_cwd)
+                from satsgate.machinescmd import machines_screen
+
+                outcome = machines_screen(
+                    stdin=stdin, stdout=stdout, stderr=stderr, transport=transport, api_url=api_url
+                )
+            elif screen == "machine" and current_machine is not None:
+                os.chdir(home_cwd)
+                from satsgate.machinescmd import machine_screen
+
+                outcome = machine_screen(
+                    current_machine,
+                    stdin=stdin,
+                    stdout=stdout,
+                    stderr=stderr,
+                    transport=transport,
+                    api_url=api_url,
+                )
+            elif screen == "remote_project" and current_installation is not None:
+                os.chdir(home_cwd)
+                from satsgate.remote_project import remote_project_screen
+
+                outcome = remote_project_screen(
+                    current_installation,
+                    stdin=stdin,
+                    stdout=stdout,
+                    stderr=stderr,
+                    transport=transport,
+                    api_url=api_url,
+                )
             else:
                 os.chdir(home_cwd)
                 from satsgate.status import StatusOptions, dashboard_screen
@@ -155,6 +189,14 @@ def run_session(
                 if outcome.kind == "project" and outcome.path is not None:
                     current_project = Path(outcome.path)
                     screen = "project"
+                elif outcome.kind == "machines":
+                    screen = "machines"
+                elif outcome.kind == "machine" and outcome.path is not None:
+                    current_machine = int(str(outcome.path))
+                    screen = "machine"
+                elif outcome.kind == "remote_project" and outcome.path is not None:
+                    current_installation = int(str(outcome.path))
+                    screen = "remote_project"
                 else:
                     screen = "dashboard"
                 continue

@@ -223,7 +223,7 @@ def test_dashboard_plain_and_orange_cards() -> None:
     assert "&&" not in plain
     for key in ("t) topup", "e) email", "r) referral", "u) update", "a) account", "s) site"):
         assert key in plain
-    assert "m) " not in plain
+    assert "m) machines" in plain
     ui = Ui(color=True, unicode=True, width=80)
     rendered = "\n".join(_render_status(ui, body))
     assert "1;38;5;208" in rendered
@@ -238,6 +238,7 @@ def test_dashboard_plain_and_orange_cards() -> None:
 
 
 def test_dashboard_shortcuts_and_invalid_m(monkeypatch: pytest.MonkeyPatch) -> None:
+    save_account("sg_test_account_key_value")
     body = _panel()
     monkeypatch.setattr("satsgate.status._collect", lambda *args, **kwargs: dict(body))
     calls: list[tuple] = []
@@ -256,6 +257,11 @@ def test_dashboard_shortcuts_and_invalid_m(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr("satsgate.sitecmd.run_site", record("site"))
     monkeypatch.setattr("satsgate.update.run", record("update"))
     monkeypatch.setattr("satsgate.usdccmd.run_usdc", record("usdc"))
+    monkeypatch.setattr(
+        "satsgate.machinescmd._list_payload",
+        lambda *args, **kwargs: (200, {"ok": True, "machines": [], "pending_links": []}),
+    )
+    monkeypatch.setattr("satsgate.machines.maybe_register_existing", lambda *args, **kwargs: None)
 
     def press(answer: str) -> int:
         calls.clear()
@@ -280,8 +286,8 @@ def test_dashboard_shortcuts_and_invalid_m(monkeypatch: pytest.MonkeyPatch) -> N
     code = run_status(StatusOptions(json_mode=False), stdout=stdout, stderr=stderr, stdin=_TTY("m\n\n"))
     text = stdout.getvalue() + stderr.getvalue()
     assert code == 0, text
-    assert "That is not an option" in text
-    assert stderr.getvalue().count("Choose t/e/r/u/a/s/c") == 2
+    assert "MACHINES" in text or "machines" in text.lower()
+    assert stderr.getvalue().count("Choose m/t/e/r/u/a/s/c") >= 1
 
 
 def test_dashboard_opens_project_menu_and_missing_folder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

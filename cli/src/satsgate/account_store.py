@@ -299,6 +299,8 @@ def key_preview(value: str) -> str:
         prefix = "sgp_"
     elif value.startswith("sgr_"):
         prefix = "sgr_"
+    elif value.startswith("sgm_"):
+        prefix = "sgm_"
     elif value.startswith("sg_"):
         prefix = "sg_"
     else:

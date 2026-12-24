@@ -656,7 +656,10 @@ def _usdc_handler(*, verified_now: bool = False, verified_later: bool = False, f
     return handler
 
 
-def test_focused_usdc_does_not_say_ready_when_the_wallet_is_not_connected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_focused_usdc_does_not_say_ready_when_the_wallet_is_not_connected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, local_browser: bool
+) -> None:
+    assert local_browser is True
     from satsgate import init as init_mod
     from satsgate.init import _BLOCKED_NEXT_STEP, _payload
 
@@ -836,7 +839,7 @@ def test_fly_enter_stops_without_writing(tmp_path: Path, monkeypatch: pytest.Mon
     before = set(tmp_path.iterdir())
     stdout = _Stream()
     stderr = _Stream()
-    stdin = _Stream("\n", tty=True)
+    stdin = _Stream("n\n\n", tty=True)
     code = run_init(
         InitOptions(
             api_url="https://api.satsgate.org",

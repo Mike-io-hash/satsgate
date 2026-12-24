@@ -310,6 +310,38 @@ def list_projects(db_path: str, *, client_id: int) -> list[dict]:
         return [project_view(conn, row, period=period) for row in rows]
 
 
+def rename_project(db_path: str, *, client_id: int, name: str, new_name: str) -> dict:
+    """Rename an active project. Installation rows keep the same project id."""
+    cleaned = normalize_project_name(name)
+    renamed = normalize_project_name(new_name)
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = _active(conn, int(client_id), cleaned)
+            if row is None:
+                raise ProjectError("project_not_found", 404, NOT_FOUND_DETAIL, NOT_FOUND_FIX)
+            if renamed != cleaned:
+                taken = _active(conn, int(client_id), renamed)
+                if taken is not None:
+                    raise ProjectError("project_exists", 409, EXISTS_DETAIL, EXISTS_FIX)
+                conn.execute(
+                    "UPDATE projects SET name = ? WHERE id = ? AND deleted_at IS NULL",
+                    (renamed, int(row["id"])),
+                )
+            fresh = _active(conn, int(client_id), renamed)
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    if fresh is None:
+        raise ProjectError("project_not_found", 404, NOT_FOUND_DETAIL, NOT_FOUND_FIX)
+    with _connect(db_path) as conn:
+        stored = _active(conn, int(client_id), renamed)
+        if stored is None:
+            raise ProjectError("project_not_found", 404, NOT_FOUND_DETAIL, NOT_FOUND_FIX)
+        return project_view(conn, stored)
+
+
 def get_project(db_path: str, *, client_id: int, name: str) -> dict | None:
     try:
         cleaned = normalize_project_name(name)

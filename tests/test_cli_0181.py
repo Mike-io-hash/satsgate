@@ -581,7 +581,7 @@ def test_panel_prompt_offers_menu(monkeypatch: pytest.MonkeyPatch) -> None:
     code = run_status(StatusOptions(json_mode=False), stdout=stdout, stderr=stderr, stdin=stdin)
     text = stdout.getvalue() + stderr.getvalue()
     assert code == 0, text
-    assert "Choose t/e/r/u/a/s/c, or press Enter to exit:" in text
+    assert "Choose m/t/e/r/u/a/s/c, or press Enter to exit:" in text
 
     body["projects"] = [
         {"name": "freight-api", "path": "/tmp/freight-api", "modes": ["proxy"], "kind": "api", "live": False, "usage": {}}
@@ -592,7 +592,7 @@ def test_panel_prompt_offers_menu(monkeypatch: pytest.MonkeyPatch) -> None:
     stdin = Buf("\n", tty=True)
     code = run_status(StatusOptions(json_mode=False), stdout=stdout, stderr=stderr, stdin=stdin)
     text = stdout.getvalue() + stderr.getvalue()
-    assert "Pick a project (1-1), or t/e/r/u/a/s/c (Enter to exit):" in text
+    assert "Pick a project (1-1), or m/t/e/r/u/a/s/c (Enter to exit):" in text
 
 
 def test_menu_inside_project_points_to_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -629,7 +629,7 @@ def test_init_texts_for_check_routes_and_intro(tmp_path: Path) -> None:
                 project="text-api",
             ),
             transport=Bound(transport),
-            stdin=Scripted(["\n", "\n", "n\n"], tty=True),
+            stdin=Scripted(["n\n", "\n", "\n", "n\n"], tty=True),
             stdout=out,
             stderr=err,
         )
@@ -711,7 +711,7 @@ def test_dependency_floors_match_the_tree() -> None:
 
     assert floor("satsgate-proxy") >= version(proxy)
     assert floor("satsgate-sdk") >= version(sdk)
-    assert cli["project"]["version"] == "0.18.3"
+    assert cli["project"]["version"] == "0.19.0"
 
 
 def test_visual_identity_prices_card_is_cyan() -> None:
@@ -1040,7 +1040,8 @@ def test_stale_prices_file_takes_prices_from_the_mode_being_left(tmp_path: Path)
         _close(http)
 
 
-def test_openapi_prices_intro_and_usdc_warning(tmp_path: Path) -> None:
+def test_openapi_prices_intro_and_usdc_warning(tmp_path: Path, local_browser: bool) -> None:
+    assert local_browser is True
     work = tmp_path / "open-api"
     work.mkdir()
     _module, http, transport = _core(tmp_path)
