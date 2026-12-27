@@ -429,6 +429,7 @@ def run_project(
         return _emit(console, body, human=human, stdout=stdout)
 
     if action == "rotate-key":
+        queued = not _cwd_is_project_folder(root, cleaned)
         if not options.yes:
             if not human:
                 return _emit(
@@ -437,10 +438,15 @@ def run_project(
                     human=human,
                     stdout=stdout,
                 )
-            answer = console.ask(f"Rotate the project key for '{cleaned}'? The old key will stop working immediately. [y/N] ")
+            prompt = (
+                f"Rotate the project key for '{cleaned}'? The rotation will be queued for the chosen installation. [y/N] "
+                if queued
+                else f"Rotate the project key for '{cleaned}'? The old key will stop working immediately. [y/N] "
+            )
+            answer = console.ask(prompt)
             if answer.strip().lower() not in {"y", "yes"}:
                 return _emit(console, _body(ok=True, exit_code=0, status="stopped", _lines=["Stopped. Nothing was changed."]), human=human, stdout=stdout)
-        if not _cwd_is_project_folder(root, cleaned):
+        if queued:
             return _queue_project_rotate(console, options, cleaned, prefix, api_url, key, transport, human=human, stdout=stdout)
         try:
             status, data = request(api_url, "POST", f"/v1/projects/{cleaned}/rotate-key", key=key, transport=transport)

@@ -558,7 +558,7 @@ def run(argv: list[str] | None = None) -> int:
     args = parser.parse_args(use)
     if not project_flag:
         project_flag = getattr(args, "project", None)
-    if (project_flag or machine_flag) and args.command != "init":
+    if (project_flag or machine_flag) and args.command != "init" and not (args.command == "project" and not project_flag):
         from satsgate.chosen import Chosen, set_chosen
         from satsgate.context import ContextError, resolve_root
         from satsgate.remote_project import load_target_installation
@@ -666,7 +666,7 @@ def run(argv: list[str] | None = None) -> int:
                 yes=bool(args.yes),
                 json_mode=bool(args.json),
                 api_url=args.api_url,
-                machine=getattr(args, "machine", None),
+                machine=getattr(args, "machine", None) or machine_flag,
             )
         )
     if args.command == "account":
