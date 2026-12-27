@@ -68,6 +68,13 @@ def install_pip_for(code: str) -> str:
     return f"pip install -U satsgate && python -m satsgate init --ref {code}"
 
 
+def install_pip_human(code: str) -> str:
+    return (
+        install_pip_for(code)
+        + " (if python is not found, use python3 on macOS and Linux, or py on Windows)"
+    )
+
+
 def code_matches(value: object) -> bool:
     return isinstance(value, str) and _CODE.fullmatch(value) is not None
 

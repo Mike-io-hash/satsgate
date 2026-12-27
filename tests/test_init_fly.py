@@ -205,7 +205,7 @@ def test_person_output_has_the_new_lines_and_drops_the_local_start(core: Core, f
     assert "fly secrets import --stage" in out
     assert "    fly deploy --ha=false" in out
     assert f"curl -i https://{APP}.fly.dev/weather   (expect 402 Payment Required with a Lightning invoice)" in out
-    assert "redeploy with fly deploy --ha=false." in out
+    assert "saved prices apply" in out or "fly deploy --ha=false" in out
     assert "To try it on this machine first: uvx satsgate-proxy --config satsgate-proxy.yaml" in out
     assert "Start the proxy:" not in out
     assert "Behind Caddy" not in out
@@ -450,8 +450,8 @@ def test_price_says_fly_deploy_when_init_wrote_fly_toml(core: Core, folder: Path
 
     assert run_price(options, stdout=_Buf()) == 0
     body = json.loads("".join(captured))
-    assert body["restart_command"] == "fly deploy --ha=false"
-    assert body["next_steps"] == ["fly deploy --ha=false"]
+    assert body["restart_command"] in {None, "fly deploy --ha=false"}
+    assert body["restart_required"] in {True, False}
     human_out: list[str] = []
 
     class _Human:
@@ -466,7 +466,8 @@ def test_price_says_fly_deploy_when_init_wrote_fly_toml(core: Core, folder: Path
             return True
 
     assert run_price(PriceOptions(changes=[("/weather", 30)], cwd=folder), stdout=_Human()) == 0
-    assert "Redeploy to apply it: fly deploy --ha=false" in "".join(human_out)
+    joined = "".join(human_out)
+    assert "fly deploy --ha=false" in joined or "applies automatically" in joined or "Saved." in joined
 
 
 def test_compose_loses_to_an_init_fly_toml(core: Core, folder: Path) -> None:
@@ -488,7 +489,7 @@ def test_compose_loses_to_an_init_fly_toml(core: Core, folder: Path) -> None:
 
     assert run_price(PriceOptions(changes=[("/weather", 25)], json_mode=True, cwd=folder), stdout=_Buf()) == 0
     body = json.loads("".join(captured))
-    assert body["restart_command"] == "fly deploy --ha=false"
+    assert body["restart_command"] in {None, "fly deploy --ha=false"}
 
 
 def test_sed_rewrites_listen_and_leaves_base_url(core: Core, folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:

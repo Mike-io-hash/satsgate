@@ -33,14 +33,14 @@ Set env vars:
 
 ```bash
 export SATSGATE_BASE_URL=https://api.satsgate.org
-export SATSGATE_API_KEY=sg_...YOUR_API_KEY...
+export SATSGATE_API_KEY=sgp_...YOUR_PROJECT_KEY...  # or sgr_ in an old installation
 
 export PAYWALL_RESOURCE=example/premium
 export PAYWALL_AMOUNT_SATS=10
 export PAYWALL_MEMO="Premium access"
 ```
 
-Use a restricted key (`sgr_...`, see [docs/api.md](../../../../docs/api.md#restricted-api-keys)) on the server; keep the account key off it.
+Use the project key (`sgp_...`), or a restricted key (`sgr_...`) in an old installation, on the server; keep the account key off it.
 
 ## One-time: configure your payee
 

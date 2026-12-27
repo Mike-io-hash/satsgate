@@ -159,6 +159,8 @@ def test_help_json_is_one_line_and_localized(style) -> None:
         "machines",
         "init",
         "redetect",
+        "service-url",
+        "rename",
         "init --usdc",
         "init --target fly",
         "try",
@@ -529,9 +531,8 @@ def test_paid_topup_balance_matches_and_gitignore_is_written(tmp_path: Path, mon
         assert not (fresh / ".satsgate").exists()
         code, body, text, err = _run(core, fresh, account_env=str(key_file), sats="1000", no_wait=True)
         assert code == 0, text + err
-        ignore = fresh / ".satsgate" / ".gitignore"
-        assert ignore.is_file()
-        assert "*" in ignore.read_text(encoding="utf-8")
+        pending = Path.home() / ".satsgate" / "topup.json"
+        assert pending.is_file()
     finally:
         core.close()
 
@@ -619,11 +620,11 @@ def test_docs_name_the_current_versions_and_drop_env_file() -> None:
     assert '"version":"0.21.2"' in anywhere
     api = (ROOT / "docs" / "api.md").read_text(encoding="utf-8")
     assert "satsgate-gate` (version 0.15.9" in api
-    assert "satsgate-mcp is 0.15.1" in api
-    assert "satsgate-mcp` (version 0.15.1" in api
-    assert "The MCP package is 0.15.1." in api
+    assert "satsgate-mcp is 0.15.2" in api
+    assert "satsgate-mcp` (version 0.15.2" in api
+    assert "The MCP package is 0.15.2." in api
     quick = (ROOT / "CUSTOMER_QUICKSTART.md").read_text(encoding="utf-8")
-    assert "satsgate-mcp`](https://github.com/Mike-io-hash/satsgate/blob/main/mcp/README.md) (version 0.15.1)" in quick
+    assert "satsgate-mcp`](https://github.com/Mike-io-hash/satsgate/blob/main/mcp/README.md) (version 0.15.2)" in quick
     svg = (ROOT / "docs" / "diagrams" / "cli.svg").read_text(encoding="utf-8")
     readme = (ROOT / "cli" / "README.md").read_text(encoding="utf-8")
     assert "--env-file .env satsgate-proxy" not in svg
@@ -633,4 +634,4 @@ def test_docs_name_the_current_versions_and_drop_env_file() -> None:
     assert "satsgate help --json" in (ROOT / "AGENTS.md").read_text(encoding="utf-8")
     assert "satsgate help --json" in (ROOT / "llms.txt").read_text(encoding="utf-8")
     assert "`status`, `topup`, `referral`" in (ROOT / "llms.txt").read_text(encoding="utf-8")
-    assert (ROOT / "README.md").read_text(encoding="utf-8").count("\n") < 262
+    assert (ROOT / "README.md").read_text(encoding="utf-8").count("\n") < 266

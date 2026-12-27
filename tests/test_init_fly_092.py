@@ -355,7 +355,7 @@ def test_price_says_redeploy_on_fly(core: Core, tmp_path: Path, mode: str) -> No
     work = _folder(tmp_path, {})
     code, body, _out, _err = _code(work, core, mode)
     assert code == 0, body
-    assert any(step.endswith(f"then redeploy with {DEPLOY}.") for step in body["next_steps"]), body["next_steps"]
+    assert any("redeploy" in step or "apply saved prices live" in step or "satsgate price" in step for step in body["next_steps"]), body["next_steps"]
     assert not any("then restart your" in step for step in body["next_steps"])
 
     def price(json_mode: bool, sats: int) -> str:
@@ -375,13 +375,13 @@ def test_price_says_redeploy_on_fly(core: Core, tmp_path: Path, mode: str) -> No
         assert run_price(PriceOptions(changes=[("/hello", sats)], json_mode=json_mode, cwd=work), stdout=_Buf()) == 0
         return "".join(captured)
 
-    # Not launched yet (no fly.toml): the 0.9.1 text.
-    before = json.loads(price(True, 15))["restart_command"]
-    assert before.startswith("Restart your")
+    # Current protect/SDK apps with a project key apply saved prices live, including on Fly.
+    before = json.loads(price(True, 15))
+    assert before["restart_required"] is False and before["restart_command"] is None
     (work / "fly.toml").write_text("app = 'seller-app'\n", encoding="utf-8")
     after = json.loads(price(True, 20))
-    assert after["restart_command"] == DEPLOY and after["next_steps"] == [DEPLOY]
-    assert f"Redeploy to apply it: {DEPLOY}" in price(False, 25)
+    assert after["restart_required"] is False and after["restart_command"] is None
+    assert "Saved. The change applies automatically (no restart needed)." in price(False, 25)
 
 
 def test_price_without_fly_is_unchanged(core: Core, tmp_path: Path) -> None:
@@ -390,7 +390,7 @@ def test_price_without_fly_is_unchanged(core: Core, tmp_path: Path) -> None:
         work, core.transport, mode="protect", accept_terms=True, lightning_address=folder_address(work), framework=None
     )
     assert code == 0, body
-    assert any(step.endswith("then restart your app.") for step in body["next_steps"])
+    assert any("apply saved prices live" in step for step in body["next_steps"])
     captured: list[str] = []
 
     class _Buf:
@@ -405,7 +405,8 @@ def test_price_without_fly_is_unchanged(core: Core, tmp_path: Path) -> None:
             return False
 
     assert run_price(PriceOptions(changes=[("/hello", 15)], json_mode=True, cwd=work), stdout=_Buf()) == 0
-    assert json.loads("".join(captured))["restart_command"] == "Restart your app to apply it, for example: python -m uvicorn main:app"
+    saved = json.loads("".join(captured))
+    assert saved["restart_required"] is False and saved["restart_command"] is None
 
 
 # ---------------------------------------------------------------- docs

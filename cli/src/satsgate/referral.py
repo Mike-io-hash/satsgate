@@ -38,7 +38,7 @@ FIX_USE = "uvx satsgate referral --use <code>"
 DISABLED_DETAIL = "The referral program is not enabled on this Satsgate server."
 DISABLED_FIX = "uvx satsgate status"
 MISSING_DETAIL = (
-    "No account in .satsgate/. Open your project folder (cd your-project-folder) "
+    "No account in ~/.satsgate. Open your project folder (cd your-project-folder) "
     "and run satsgate init, or run satsgate try to test first."
 )
 MISSING_FIX = "uvx satsgate init"
@@ -320,7 +320,7 @@ def share_command_lines(body: dict) -> list[str]:
             if not inserted and " init" in f" {part}":
                 shown.append("cd your-project-folder")
                 inserted = True
-            shown.append(part)
+            shown.append(invocation.rewrite_python(part) if invocation.style() is not None else part)
         if not inserted:
             shown.append("cd your-project-folder")
         lines.extend(f"  {part}" for part in shown)
@@ -432,9 +432,9 @@ def run_referral(
             payload=_error_body(exit_code=2, error="bad_api_url", detail=problem, fix="uvx satsgate referral --api-url https://api.satsgate.org"),
             exit_code=2,
         )
-    from satsgate.account_store import read_account_key
+    from satsgate.machine_store import read_session_key
 
-    key = read_account_key()
+    key = read_session_key()
     if not key:
         return _emit(
             console,

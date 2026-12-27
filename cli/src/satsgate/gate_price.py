@@ -66,7 +66,7 @@ def run(options: Any, root: Path, console: Any, *, human: bool, stdout: TextIO, 
         if not key:
             raise gate_flow.GateError(
                 "no_account",
-                "There is no saved account in .satsgate/account.env, so satsgate price cannot reach the site.",
+                "There is no key saved in ~/.satsgate, so satsgate price cannot reach the site.",
                 status="not_set_up",
                 fix="satsgate init --mode gate",
             )

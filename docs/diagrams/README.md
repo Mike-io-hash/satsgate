@@ -95,7 +95,7 @@ sequenceDiagram
     Y->>I: 1. Run uvx satsgate init
     I->>Y: 2. Choose how to charge
     Y->>I: 3. Add your Lightning Address
-    I->>API: 4. Free account, saved in .satsgate/
+    I->>API: 4. Free account, saved in ~/.satsgate/
     API-->>I: Account key
     I->>Y: 5. Confirm prices, one table
     I->>API: 6. Test 402 check: nothing is paid

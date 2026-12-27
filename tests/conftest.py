@@ -60,6 +60,28 @@ def no_local_browser(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _restore_project_key_env():
+    """A Worker test may copy SATSGATE_API_KEY into os.environ. Do not leak it into the next test."""
+    previous = os.environ.get("SATSGATE_API_KEY")
+    yield
+    if previous is None:
+        os.environ.pop("SATSGATE_API_KEY", None)
+    else:
+        os.environ["SATSGATE_API_KEY"] = previous
+    sys.modules.pop("server", None)
+
+
+@pytest.fixture(autouse=True)
+def _pin_python_command():
+    """Keep existing tests stable: they spell module commands as python -m."""
+    from satsgate import invocation
+
+    invocation.set_python_bin("python")
+    yield
+    invocation.set_python_bin(None)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_satsgate_home(tmp_path, monkeypatch):
     """Keep the global account folder out of the real user home."""
     home = tmp_path / "satsgate-home"

@@ -49,8 +49,8 @@ def test_rl_1_2_satsgate_pins_the_new_minors() -> None:
     import tomllib
 
     project = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["dependencies"] == ["satsgate-sdk>=0.12.0,<0.13", "satsgate-proxy>=0.22.0,<0.23", "segno>=1.6.0"]
-    assert project["optional-dependencies"]["mcp"] == ["satsgate-mcp>=0.15.1,<0.16"]
+    assert project["dependencies"] == ["satsgate-sdk>=0.12.1,<0.13", "satsgate-proxy>=0.22.1,<0.23", "segno>=1.6.0"]
+    assert project["optional-dependencies"]["mcp"] == ["satsgate-mcp>=0.15.2,<0.16"]
 
 
 def test_rl_1_3_current_docs_do_not_call_released_features_unreleased() -> None:

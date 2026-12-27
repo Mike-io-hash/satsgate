@@ -130,7 +130,8 @@ def _assert_clean(*blobs: str, secrets: list[str]) -> None:
 
 
 def _pending(root: Path) -> dict | None:
-    path = root / ".satsgate" / "topup.json"
+    del root
+    path = Path.home() / ".satsgate" / "topup.json"
     if not path.exists():
         return None
     return json.loads(path.read_text(encoding="utf-8"))
@@ -144,7 +145,7 @@ def test_help_lists_every_flag() -> None:
     sub = next(action for action in build_parser()._actions if getattr(action, "choices", None))
     text = sub.choices["topup"].format_help()
     assert text.startswith("usage: satsgate topup")
-    assert "Add prepaid balance to the account in this folder, by Lightning or USDC." in text
+    assert "Add prepaid balance to the account, by Lightning or USDC." in text
     for flag in (
         "--sats",
         "--usd",
@@ -305,7 +306,7 @@ def test_lightning_paid_pending_expired_timeout_and_retries(tmp_path: Path, monk
         assert body["paid"]["msat_added"] == 1_000_000
         assert body["paid"]["tx"] is None
         assert "macaroon" not in body["invoice"]
-        assert not (root / ".satsgate" / "topup.json").exists()
+        assert not (Path.home() / ".satsgate" / "topup.json").exists()
         _assert_clean(text, err, repr(body["warnings"]), secrets=[key])
 
         flag["go"] = False
@@ -316,13 +317,13 @@ def test_lightning_paid_pending_expired_timeout_and_retries(tmp_path: Path, monk
         assert body["options"] is None
         saved = _pending(root)
         assert saved and saved["macaroon"]
-        mode = stat.S_IMODE((root / ".satsgate" / "topup.json").stat().st_mode)
+        mode = stat.S_IMODE((Path.home() / ".satsgate" / "topup.json").stat().st_mode)
         assert mode == 0o600
         assert saved["macaroon"] not in text + err
         flag["go"] = True
         code, body, text, err = _run(core, root, check="")
         assert code == 0 and body["status"] == "paid"
-        assert not (root / ".satsgate" / "topup.json").exists()
+        assert not (Path.home() / ".satsgate" / "topup.json").exists()
         _assert_clean(text, err, secrets=[key, saved["macaroon"]])
 
         flag["go"] = False
@@ -335,7 +336,7 @@ def test_lightning_paid_pending_expired_timeout_and_retries(tmp_path: Path, monk
             conn.execute("UPDATE topups SET expires_at = ? WHERE payment_hash = ?", (1, record["payment_hash"]))
         code, body, text, err = _run(core, root, check="")
         assert code == 3 and body["status"] == "expired" and body["error"]["code"] == "expired"
-        assert not (root / ".satsgate" / "topup.json").exists()
+        assert not (Path.home() / ".satsgate" / "topup.json").exists()
         _assert_clean(text, err, secrets=[key, record["macaroon"]])
 
         flag["go"] = False
@@ -373,7 +374,7 @@ def test_lightning_paid_pending_expired_timeout_and_retries(tmp_path: Path, monk
         code, body, _text, _err = _run(core, root, sats="1000", wait=True, transport=Swap(core.transport, always_502))
         assert code == 1 and body["error"]["code"] == "status_unavailable"
         assert "satsgate topup --check" in body["error"]["message"]
-        assert (root / ".satsgate" / "topup.json").exists()
+        assert (Path.home() / ".satsgate" / "topup.json").exists()
     finally:
         core.close()
 
@@ -410,13 +411,13 @@ def test_preimage_resume_and_interrupt(tmp_path: Path, monkeypatch: pytest.Monke
 
         foreign = dict(_pending(root))
         foreign["client_id"] = int(foreign["client_id"]) + 99
-        (root / ".satsgate" / "topup.json").write_text(json.dumps(foreign) + "\n", encoding="utf-8")
+        (Path.home() / ".satsgate" / "topup.json").write_text(json.dumps(foreign) + "\n", encoding="utf-8")
         code, body, _text, _err = _run(core, root, sats="1000", no_wait=True)
         assert "pending_other_account" in body["warnings"]
         assert body["status"] == "pending"
         other_api = dict(_pending(root))
         other_api["api_url"] = "https://api.example.test"
-        (root / ".satsgate" / "topup.json").write_text(json.dumps(other_api) + "\n", encoding="utf-8")
+        (Path.home() / ".satsgate" / "topup.json").write_text(json.dumps(other_api) + "\n", encoding="utf-8")
         code, body, _text, _err = _run(core, root, sats="1000", no_wait=True)
         assert "pending_other_account" in body["warnings"]
 
@@ -430,7 +431,7 @@ def test_preimage_resume_and_interrupt(tmp_path: Path, monkeypatch: pytest.Monke
         _lud21(core, monkeypatch, lambda: flag["go"])
         code, body, text, err = _run(core, root, sats="1000", new=True, wait=True, poll_seconds=1.0, sleep=boom)
         assert code == 130 and body["status"] == "interrupted" and body["error"]["code"] == "interrupted"
-        assert (root / ".satsgate" / "topup.json").exists()
+        assert (Path.home() / ".satsgate" / "topup.json").exists()
         assert "Stopped. The invoice is still valid, and nothing was added yet." == body["error"]["message"]
         saved = _pending(root)
         _assert_clean(text, err, secrets=[key, saved["macaroon"]])

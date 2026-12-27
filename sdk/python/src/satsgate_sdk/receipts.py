@@ -461,7 +461,10 @@ def origin_check_response(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m satsgate_sdk.receipts")
+    import shutil
+
+    python = "python" if shutil.which("python") else ("python3" if shutil.which("python3") else ("py" if os.name == "nt" else "python3"))
+    parser = argparse.ArgumentParser(prog=f"{python} -m satsgate_sdk.receipts")
     sub = parser.add_subparsers(dest="command", required=True)
     verify = sub.add_parser("verify")
     verify.add_argument("--site", required=True)

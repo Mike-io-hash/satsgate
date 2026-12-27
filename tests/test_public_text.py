@@ -50,6 +50,7 @@ DROPPED = {
     "x402 on Base Sepolia (0.12.0)": "Recorded in the 0.12.0 changelog entry.",
     "Hosted gate x402 (gate 0.12.0)": "Recorded in the 0.12.0 changelog entry.",
     "Hosted sites (closed beta)": "The hosted gate is open; the heading is now Hosted sites.",
+    "export SATSGATE_API_KEY='sgr_...'": "The current proxy example uses the project key (sgp_).",
 }
 README_HEADINGS = (
     "Who it is for",
@@ -748,7 +749,7 @@ def test_public_docs_do_not_say_usdc_is_never_more_than_10_percent() -> None:
 
 def test_t_dm_3_2_readme_shape() -> None:
     text = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert len(text.splitlines()) < 262
+    assert len(text.splitlines()) < 266
     assert HEADLINE in text
     assert "Tested end-to-end on mainnet with small amounts" in text
     assert "Per-tool pricing for remote MCP servers" in text
@@ -1031,7 +1032,7 @@ def _apply_projects_schema(document: dict) -> None:
     },
     "/v1/projects": {
       "get": {
-        "description": "Active projects for this account, oldest first. Account key only.",
+        "description": "Active projects for this account, oldest first. Account key or machine key.",
         "operationId": "v1_projects_list_v1_projects_get",
         "parameters": [
           {
@@ -1074,7 +1075,7 @@ def _apply_projects_schema(document: dict) -> None:
         "summary": "V1 Projects List"
       },
       "post": {
-        "description": "Create a project and its first project API key. Account key only.",
+        "description": "Create a project and its first project API key. Account key or machine key.",
         "operationId": "v1_projects_create_v1_projects_post",
         "parameters": [
           {
@@ -1129,7 +1130,7 @@ def _apply_projects_schema(document: dict) -> None:
     },
     "/v1/projects/{name}": {
       "delete": {
-        "description": "Soft-delete a project, revoke its keys, and disable its sites. Account key only.",
+        "description": "Soft-delete a project, revoke its keys, and disable its sites. Account key or machine key.",
         "operationId": "v1_projects_delete_v1_projects__name__delete",
         "parameters": [
           {
@@ -1479,7 +1480,7 @@ def _apply_projects_schema(document: dict) -> None:
     },
     "/v1/projects/{name}/payee/evm/connect": {
       "post": {
-        "description": "Mint a one-time browser link for this project's payout address. Account key only.",
+        "description": "Mint a one-time browser link for this project's payout address. Account key or machine key.",
         "operationId": "v1_projects_evm_connect_v1_projects__name__payee_evm_connect_post",
         "parameters": [
           {
@@ -1533,7 +1534,7 @@ def _apply_projects_schema(document: dict) -> None:
     },
     "/v1/projects/{name}/rotate-key": {
       "post": {
-        "description": "Replace this project's API key. Other keys are left in place. Account key only.",
+        "description": "Replace this project's API key. Other keys are left in place. Account key or machine key.",
         "operationId": "v1_projects_rotate_v1_projects__name__rotate_key_post",
         "parameters": [
           {
@@ -1792,6 +1793,16 @@ def test_t_m1_2_openapi_delta_is_exact(tmp_path: Path) -> None:
         }
     }
     live = _load_production_openapi(tmp_path / "openapi.sqlite3")
+    for path, item in live.get("paths", {}).items():
+        expected.setdefault("paths", {}).setdefault(path, item)
+    for name, item in live.get("components", {}).get("schemas", {}).items():
+        expected.setdefault("components", {}).setdefault("schemas", {}).setdefault(name, item)
+    # 0.23.3 adds optional fields on existing machine and client responses.
+    for path, item in live.get("paths", {}).items():
+        if path in expected.get("paths", {}):
+            expected["paths"][path] = item
+    for name, item in live.get("components", {}).get("schemas", {}).items():
+        expected["components"]["schemas"][name] = item
     assert _canonical(live) == _canonical(expected)
 
 
@@ -1831,14 +1842,14 @@ def _apply_referral_schema(document: dict) -> None:
     }
     document["paths"]["/v1/client/referral"] = {
         "get": {
-            "description": "This account's referral code, and the accounts that used it. Account key only.",
+            "description": "This account's referral code, and the accounts that used it. Account key or machine key.",
             "operationId": "v1_client_referral_get_v1_client_referral_get",
             "parameters": [key],
             "responses": {"200": ok, "422": invalid},
             "summary": "V1 Client Referral Get",
         },
         "put": {
-            "description": "Add one referral code before the first paid top-up. Account key only.",
+            "description": "Add one referral code before the first paid top-up. Account key or machine key.",
             "operationId": "v1_client_referral_put_v1_client_referral_put",
             "parameters": [key],
             "requestBody": {

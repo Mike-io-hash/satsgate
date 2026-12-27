@@ -39,7 +39,7 @@ def test_menu_and_help_share_one_registry() -> None:
     assert descriptions["email"] == "Get alerts by email (recommended)"
     assert descriptions["site"] == "List or delete your hosted gate sites"
     assert descriptions["project"] == "List, create, configure, rotate keys, or delete projects"
-    assert descriptions["account"] == "View your global account or rotate your account key"
+    assert descriptions["account"] == "Show the account and rotate the account key when account.env is on this machine, or this machine's key on a linked machine without account.env."
     cursor = 0
     for name, summary in rows:
         found = text.index(summary, cursor)
@@ -789,9 +789,11 @@ def test_restart_to_apply_sentence() -> None:
 
     warnings: list[str] = []
     sentence = note_mismatch(warnings, [{"kind": "api", "path": "/weather", "price_sats": 15}], "127.0.0.1", 8080, transport=_Live())
-    assert warnings == ["restart_to_apply"]
+    assert warnings == []
     assert sentence == mismatch_sentence("/weather", 21, 15)
     assert "21 sats for /weather" in sentence and "file says 15" in sentence
+    assert "applies the saved price automatically" in sentence
+    assert "Restart it to apply" not in sentence
 
 
 def test_status_phrases() -> None:

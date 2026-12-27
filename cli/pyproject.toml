@@ -14,13 +14,13 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
-  "satsgate-sdk>=0.12.0,<0.13",
-  "satsgate-proxy>=0.22.0,<0.23",
+  "satsgate-sdk>=0.12.1,<0.13",
+  "satsgate-proxy>=0.22.1,<0.23",
   "segno>=1.6.0",
 ]
 
 [project.optional-dependencies]
-mcp = ["satsgate-mcp>=0.15.1,<0.16"]
+mcp = ["satsgate-mcp>=0.15.2,<0.16"]
 
 [project.scripts]
 satsgate = "satsgate.__main__:main"

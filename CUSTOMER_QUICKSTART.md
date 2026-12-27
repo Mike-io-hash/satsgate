@@ -64,9 +64,9 @@ For a call with your key, add `-Headers @{ "X-Api-Key" = "sg_...YOUR_ACCOUNT_KEY
 
 ### Top up
 
-From the folder where you ran `satsgate init` or `satsgate try`, run `satsgate topup`. It finds the account in `.satsgate/account.env`, asks how much (minimum 1,000 sats), shows a QR and an invoice, and waits until the payment is confirmed. An unpaid invoice is saved, so running it again resumes the same invoice. Agents run `satsgate topup --sats 1000 --json` and then `satsgate topup --check --json`. For USDC, `satsgate topup --usd 1.00 --json` returns an offer that an agent or wallet that signs x402 payments must sign within about 60 seconds; then run `satsgate topup --usd 1.00 --payment-signature-file signed-payment.txt --json`. `satsgate status` warns when the balance is low.
+Run `satsgate topup` from any folder. It finds the account in `~/.satsgate/account.env` or this machine's key in `~/.satsgate/machine.env`, asks how much (minimum 1,000 sats), shows a QR and an invoice, and waits until the payment is confirmed. An unpaid invoice is saved in `~/.satsgate`, so running it again from any folder resumes the same invoice. Agents run `satsgate topup --sats 1000 --json` and then `satsgate topup --check --json`. For USDC, `satsgate topup --usd 1.00 --json` returns an offer that an agent or wallet that signs x402 payments must sign within about 60 seconds; then run `satsgate topup --usd 1.00 --payment-signature-file signed-payment.txt --json`. `satsgate status` warns when the balance is low.
 
-The API calls are the alternative: `POST /v1/topup/lightning` with `{"sats": 1000}` (minimum 1,000) or `POST /v1/topup/usdc` with `{"usd": "1.00"}` (minimum US$1), with your account key in `X-Api-Key`.
+The API calls are the alternative: `POST /v1/topup/lightning` with `{"sats": 1000}` (minimum 1,000) or `POST /v1/topup/usdc` with `{"usd": "1.00"}` (minimum US$1), with your account key or a machine key in `X-Api-Key`.
 
 If the hosted payee's provider advertises LUD-21 `verify` (Alby does), you can skip NWC: pay the 402 invoice from any wallet, then poll `GET /v1/topup/status/{payment_hash}` with `Authorization: L402 <macaroon>` until `settled` is true. The Python SDK method is `poll_topup`. Wallet of Satoshi still needs the preimage. The invoice is payable until its own expiry (often about a day). The macaroon stays valid through that time plus a short grace, not only for 10 minutes.
 
@@ -76,7 +76,7 @@ On api.satsgate.org, `POST /v1/topup/usdc` takes Base mainnet USDC (`eip155:8453
 
 A hosted site that takes USDC starts in test mode. Try on Base Sepolia with your agent first, then switch the site to live. See [`gate/README.md`](./gate/README.md).
 
-To set the USDC address, create a one-time link with `POST /v1/client/payee/evm/connect` (the account key) and open it in a browser. The page connects a wallet you already use and asks for one signature. It does not ask for the account key, a seed phrase, or a private key. USDC is on Base only. A Safe on Base and a Coinbase Smart Wallet work on that page. The manual challenge and verify calls still work, including a smart-wallet signature.
+To set the USDC address, create a one-time link with `POST /v1/client/payee/evm/connect` (the account key or a machine key) and open it in a browser. The page connects a wallet you already use and asks for one signature. It does not ask for the account key, a seed phrase, or a private key. USDC is on Base only. A Safe on Base and a Coinbase Smart Wallet work on that page. The manual challenge and verify calls still work, including a smart-wallet signature.
 
 A different address turns USDC off on the sites that had it on. On the confirm step, a "USDC on your sites" card appears when a new address would turn USDC off, or when USDC is already off from an earlier change. Its box is ticked. Leave it ticked and the same signature turns those sites on. Untick it and USDC stays off. The alert email says which of those happened: turned back on, turned off with the two steps to open a new link, or left as it was. Signing is free and moves no funds.
 
@@ -184,7 +184,7 @@ curl -s -X POST https://api.satsgate.org/v1/client/payee \
 
 ## 2b) Mint a restricted key for a proxy
 
-Do this when a reverse proxy or MCP server will create challenges. Give that process the restricted key, and keep the `sg_...` account key off that host. The `sgr_...` secret is shown once.
+Do this when a reverse proxy or MCP server will create challenges. Give that process the project key (`sgp_`), or a restricted key (`sgr_`) in an old installation, and keep the `sg_...` account key off that host.
 
 ```bash
 curl -s -X POST https://api.satsgate.org/v1/api-keys \
@@ -197,7 +197,7 @@ That key can call the paywall challenge, status, and verify routes for resources
 
 To put that key in front of an API you already have, without writing paywall code, run [`satsgate-proxy`](./proxy/README.md). It is a separate process and uses resource ids `route:<name>` or `site`, so set `resource_prefix` to match those (or omit it). The core in this quickstart stays the hosted API. `x402: true` without `x402_mode` is Base Sepolia. `x402_mode: live` is Base (on by default on api.satsgate.org).
 
-A buyer-side agent uses [`satsgate-mcp`](https://github.com/Mike-io-hash/satsgate/blob/main/mcp/README.md) (version 0.15.1). Works with core 0.20.3 or later. That process does not create challenges. It pays a Lightning URL the proxy already protects, reads an x402 offer without signing it, and `list_sites` reads the public directory of approved sites, including a USD-priced route. The optional `sgr_` key on the MCP server is only for read-only status and is a different key from the one in the proxy.
+A buyer-side agent uses [`satsgate-mcp`](https://github.com/Mike-io-hash/satsgate/blob/main/mcp/README.md) (version 0.15.2). Works with core 0.20.3 or later. That process does not create challenges. It pays a Lightning URL the proxy already protects, reads an x402 offer without signing it, and `list_sites` reads the public directory of approved sites, including a USD-priced route. The optional `sgr_` key on the MCP server is only for read-only status and is a different key from the one in the proxy.
 
 ## 3) End-to-end test (challenge → pay → unlock)
 
@@ -274,3 +274,5 @@ curl -s -H 'X-Api-Key: sg_...YOUR_API_KEY...' \
 ```
 
 It estimates how long your balance lasts at the recent pace. It does not recommend a top-up amount.
+
+If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.

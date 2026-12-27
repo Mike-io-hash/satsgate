@@ -29,7 +29,7 @@ def test_default_price_is_20_and_try_stays_10() -> None:
 def test_project_menu_has_redetect_and_help_json_lists_it() -> None:
     names = [name for name, _summary in PROJECT_MENU_ROWS]
     assert names[5] == "redetect"
-    assert names[6:] == ["update", "try", "--version"]
+    assert names[6:] == ["update", "try", "--version", "service-url", "rename"]
     commands = [item["name"] for item in payload()["commands"]]
     assert "redetect" in commands
 
@@ -37,7 +37,7 @@ def test_project_menu_has_redetect_and_help_json_lists_it() -> None:
 def test_applied_on_machine_covers_live_modes() -> None:
     for mode in ("proxy", "protect", "sdk", "gate"):
         assert applied_on_machine(mode) is True
-    assert "will apply this change automatically (no restart needed)." in remote_saved_notice(
+    assert "applies automatically while the service is running" in remote_saved_notice(
         "prod-server", "proxy", online=True, last_applied_revision=3
     )
     assert remote_saved_notice("prod-server", "proxy", online=True, last_applied_revision=None) == SAVED_REMOTE.format(
@@ -63,8 +63,7 @@ def test_dashboard_card_inside_and_outside_a_project(tmp_path: Path, monkeypatch
         (project / ".satsgate" / "project.json").write_text('{"name": "freight-api"}\n', encoding="utf-8")
         monkeypatch.chdir(project)
         text = menu_text()
-        assert "run uvx satsgate outside a project folder" in text
-        assert "opens the Project Menu, then press d" in text
+        assert text == "Go to Satsgate Dashboard: press d from the Project Menu."
     finally:
         set_style(None)
 

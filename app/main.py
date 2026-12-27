@@ -799,7 +799,7 @@ class ReferralPutIn(BaseModel):
 
 @app.get("/v1/client/referral")
 def v1_client_referral_get(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
-    """This account's referral code, and the accounts that used it. Account key only."""
+    """This account's referral code, and the accounts that used it. Account key or machine key."""
     client = _account_client(x_api_key)
     if isinstance(client, JSONResponse):
         return client
@@ -817,7 +817,7 @@ def v1_client_referral_put(
     body: ReferralPutIn,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
-    """Add one referral code before the first paid top-up. Account key only."""
+    """Add one referral code before the first paid top-up. Account key or machine key."""
     client = _account_client(x_api_key)
     if isinstance(client, JSONResponse):
         return client
@@ -1333,7 +1333,7 @@ async def v1_client_alert_email_put(
     request: Request,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
-    """Set or replace the pending alert address. The account key is required."""
+    """Set or replace the pending alert address. The account key or a machine key is required."""
     client = _account_client(x_api_key)
     if isinstance(client, JSONResponse):
         return client
@@ -1356,7 +1356,7 @@ async def v1_client_alert_email_put(
 
 @app.delete("/v1/client/alert-email")
 def v1_client_alert_email_delete(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
-    """Remove the confirmed address and any pending one. The account key is required."""
+    """Remove the confirmed address and any pending one. The account key or a machine key is required."""
     client = _account_client(x_api_key)
     if isinstance(client, JSONResponse):
         return client
@@ -1437,7 +1437,7 @@ async def v1_client_webhook_put(
     request: Request,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
-    """Create or replace the security webhook. Account key only.
+    """Create or replace the security webhook. Account key or machine key.
 
     200 is ``ok``, ``url``, and ``enabled``. ``secret`` (``whsec_…``) is present
     only on the first create or when ``rotate_secret`` is true. Replacing only
@@ -1468,7 +1468,7 @@ async def v1_client_webhook_put(
 
 @app.get("/v1/client/webhook")
 def v1_client_webhook_get(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
-    """Read the webhook. Account key only. Never returns the signing secret.
+    """Read the webhook. Account key or machine key. Never returns the signing secret.
 
     ``secret_prefix`` is the start of the ``whsec_`` value. ``last_delivery`` is
     ``{"status", "at"}`` or null. No webhook is ``url: null`` and ``enabled: false``.
@@ -1481,7 +1481,7 @@ def v1_client_webhook_get(x_api_key: str | None = Header(default=None, alias="X-
 
 @app.delete("/v1/client/webhook")
 def v1_client_webhook_delete(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
-    """Remove the webhook and drop deliveries that have not been posted. Account key only."""
+    """Remove the webhook and drop deliveries that have not been posted. Account key or machine key."""
     client = _account_client(x_api_key)
     if isinstance(client, JSONResponse):
         return client
@@ -1490,7 +1490,7 @@ def v1_client_webhook_delete(x_api_key: str | None = Header(default=None, alias=
 
 @app.post("/v1/client/webhook/test")
 def v1_client_webhook_test(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
-    """Queue a webhook_test event. Account key only.
+    """Queue a webhook_test event. Account key or machine key.
 
     404 ``webhook_not_configured`` when none is saved. 409 ``webhook_disabled`` when
     a 404 or 410 turned it off. 503 ``webhooks_unavailable`` when the encryption
@@ -1550,7 +1550,7 @@ async def v1_connect_alert_email(
     request: Request,
     x_connect_token: str | None = Header(default=None, alias="X-Connect-Token"),
 ):
-    """First alert address only. A confirmed address has to be changed with the account key.
+    """First alert address only. A confirmed address has to be changed with the account key or a machine key.
 
     This does not consume the connect token.
     """
@@ -1614,7 +1614,7 @@ def v1_api_keys_create(
     body: ApiKeyCreateIn,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
-    """Create a restricted key. The account key is required. The secret is returned once."""
+    """Create a restricted key. The account key or a machine key is required. The secret is returned once."""
     client = _account_client(x_api_key)
     if isinstance(client, JSONResponse):
         return client
@@ -1837,7 +1837,8 @@ def _activation(site: dict, client_id: int) -> dict:
                     "code": "origin_not_verified",
                     "detail": (
                         "Run the SDK receipt middleware or the proxy in receipt mode at your origin so it answers "
-                        "/.well-known/satsgate-check, then run python -m satsgate init --mode gate."
+                        "/.well-known/satsgate-check, then run python -m satsgate init --mode gate "
+                        "(if python is not found, use python3 on macOS and Linux, or py on Windows)."
                     ),
                 }
             )
@@ -1854,7 +1855,7 @@ def _activation(site: dict, client_id: int) -> dict:
             reasons.append(
                 {
                     "code": "recheck_needed",
-                    "detail": "Origin and terms are in place. Run python -m satsgate init --mode gate once more to finish.",
+                    "detail": "Origin and terms are in place. Run python -m satsgate init --mode gate once more to finish (if python is not found, use python3 on macOS and Linux, or py on Windows).",
                 }
             )
     return {"live": status == "approved" and not reasons, "reasons": reasons}

@@ -7,7 +7,7 @@ Goals:
 
 Run:
   export SATSGATE_BASE_URL=https://api.satsgate.org
-  export SATSGATE_API_KEY=sg_...
+  export SATSGATE_API_KEY=sgp_...  # or sgr_ in an old installation
   export PAYWALL_RESOURCE=example/premium
   export PAYWALL_AMOUNT_SATS=10
   uvicorn main:app --reload --port 9000

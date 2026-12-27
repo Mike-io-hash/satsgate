@@ -125,9 +125,19 @@ def _render_machines(ui: Ui, payload: dict[str, Any], *, this_id: int | None) ->
             rows.append("")
         rows.extend(block)
 
-    add(ui.banner("MACHINES", tone="orange"))
+    add(ui.banner("LINKED MACHINES", tone="orange"))
     lines = [machines.machine_line(item, this_id=this_id, numbered=index) for index, item in enumerate(items, start=1) if isinstance(item, dict)]
     add(ui.card("Linked machines", lines or ["  No machines yet."], tone="orange"))
+    add(
+        ui.card(
+            "! Linking another machine?",
+            [
+                "If another machine is showing a link code and waiting for approval,",
+                "press a) approve a code below and enter the code shown on that machine.",
+            ],
+            tone="yellow",
+        )
+    )
     if pending:
         pending_lines = [machines.pending_line(item) for item in pending if isinstance(item, dict)]
         add(ui.card("Waiting for approval", pending_lines, tone="yellow"))

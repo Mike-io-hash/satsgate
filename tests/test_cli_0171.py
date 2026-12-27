@@ -228,7 +228,7 @@ def test_status_color_commands_use_the_invocation_prefix(monkeypatch: pytest.Mon
             ok=False,
             status="usage",
             exit_code=2,
-            error={"code": "missing_account", "message": "No account in .satsgate/. Open your project folder (cd your-project-folder) and run satsgate init, or run satsgate try to test first."},
+            error={"code": "missing_account", "message": "No account in ~/.satsgate. Open your project folder (cd your-project-folder) and run satsgate init, or run satsgate try to test first."},
             account=None,
         ),
         _status_body(
@@ -398,7 +398,10 @@ def test_proxy_port_command_follows_how_it_was_started() -> None:
     from satsgate_proxy.__main__ import alternate_listen_command, proxy_program
 
     module = ["python", "-m", "satsgate_proxy"]
-    assert proxy_program(orig_argv=module, which=lambda _name: None) == "python -m satsgate_proxy"
+    from satsgate_proxy.pythoncmd import module_proxy
+
+    shown = module_proxy()
+    assert proxy_program(orig_argv=module, which=lambda _name: None) == shown
     assert (
         alternate_listen_command(
             "127.0.0.1:8081",
@@ -406,7 +409,7 @@ def test_proxy_port_command_follows_how_it_was_started() -> None:
             orig_argv=module,
             which=lambda _name: None,
         )
-        == "python -m satsgate_proxy --config satsgate-proxy.yaml --listen 127.0.0.1:8081"
+        == f"{shown} --config satsgate-proxy.yaml --listen 127.0.0.1:8081"
     )
     assert (
         alternate_listen_command(
@@ -415,11 +418,11 @@ def test_proxy_port_command_follows_how_it_was_started() -> None:
             orig_argv=module,
             which=lambda _name: None,
         )
-        == "python -m satsgate_proxy --listen 127.0.0.1:8082 --config satsgate-proxy.yaml"
+        == f"{shown} --listen 127.0.0.1:8082 --config satsgate-proxy.yaml"
     )
     assert (
         alternate_listen_command("[::1]:8082", ["--listen", "[::1]:8081"], orig_argv=module, which=lambda _name: None)
-        == "python -m satsgate_proxy --listen [::1]:8082"
+        == f"{shown} --listen [::1]:8082"
     )
     assert (
         alternate_listen_command(
@@ -747,7 +750,8 @@ def test_init_rerun_in_a_configured_proxy_folder_finishes(tmp_path: Path, monkey
         assert "The running proxy still charges 21 sats for /weather; the file says 10." in text
         code, mismatched, raw = _json_init(work, transport, _Health(price=21), path="/weather")
         assert code == 0, raw
-        assert "restart_to_apply" in (mismatched or {}).get("warnings", [])
+        assert "restart_to_apply" not in (mismatched or {}).get("warnings", [])
+        assert "The running proxy still charges 21 sats for /weather; the file says 10." in text
 
         from satsgate.helpcmd import _dispatch
 

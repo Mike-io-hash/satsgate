@@ -289,6 +289,8 @@ def test_migration_adds_tables_and_leaves_a_realistic_database(tmp_path, monkeyp
         "zero_notified_at",
         "low_rearm",
         "zero_rearm",
+        "account_env_machine",
+        "account_env_path",
     ]
     expected = dict(before)
     expected["clients"] = before["clients"] + payee_columns

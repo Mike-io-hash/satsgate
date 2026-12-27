@@ -248,7 +248,10 @@ def test_mcp_resume_command_is_cross_platform(path: str, shown: str) -> None:
 
     payment = "ab" * 32
     command = resume_command(path, payment)
-    assert command == f"python -m satsgate_mcp.manual --data-dir {shown} --resume {payment}"
+    import shutil
+
+    python = "python" if shutil.which("python") else "python3"
+    assert command == f"{python} -m satsgate_mcp.manual --data-dir {shown} --resume {payment}"
     assert "SATSGATE_MCP_DATA_DIR=" not in command
     if "\\" not in path:
         assert shlex.split(command)[4] == path

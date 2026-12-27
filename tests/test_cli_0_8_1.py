@@ -76,7 +76,7 @@ def test_first_run_deploy_text_names_what_to_copy_and_what_not(world):
     _code, body, _out, _err = _gate(work, core, origin, public_url=ORIGIN, accept_terms=True)
     text = "\n".join(body["next_steps"])
     assert "satsgate-gate.json in the folder your server starts from" in text
-    assert "Do not copy yours: it holds your account key." in text
+    assert "Do not copy yours: it holds your project key." in text
     # Agent/JSON path (_gate): the same words go in action_required. A person reads them in next_steps only.
     assert body["action_required"][0]["reason"] == "origin_check_needed"
     assert body["action_required"][0]["command"].startswith("satsgate init --json --mode gate")

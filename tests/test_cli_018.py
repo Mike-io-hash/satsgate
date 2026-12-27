@@ -234,7 +234,7 @@ def test_status_outside_a_project_is_account_scope(tmp_path: Path) -> None:
 def test_help_lists_project_and_account() -> None:
     names = {entry.name: entry.summary for entry in ENTRIES}
     assert names["project"] == "List, create, configure, rotate keys, or delete projects"
-    assert names["account"] == "View your global account or rotate your account key"
+    assert names["account"] == "Show the account and rotate the account key when account.env is on this machine, or this machine's key on a linked machine without account.env."
 
 
 def test_proxy_stops_cleanly_on_cancelled_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -524,14 +524,13 @@ def test_global_panel_missing_folder_exits_3(tmp_path: Path, monkeypatch: pytest
         StatusOptions(json_mode=False),
         stdout=stdout,
         stderr=stderr,
-        stdin=Buf("1\n", tty=True),
+        stdin=Buf("1\n\n", tty=True),
     )
     text = stdout.getvalue() + stderr.getvalue()
-    assert code == 3, text
-    assert "Project 'ghost' has no folder recorded on this computer." in text
-    assert "cd your-project-folder" in text
+    assert code == 0, text
+    assert "not installed" in text
+    assert "init" in text
     assert "&&" not in text
-    assert "init --project ghost" in text
 
 
 def test_invalid_project_name_is_rejected_before_the_account_key() -> None:

@@ -132,7 +132,7 @@ export function successBlocks(result) {
     const dead = countOf(result, 'usdc_dead_sites')
     if (dead > 0) lines.push(deadSentence(paused, dead))
     if (!result.usdc_blocked && paused > skipped) {
-      lines.push('1. Create a new connect link: POST /v1/client/payee/evm/connect, with your account key.')
+      lines.push('1. Create a new connect link: POST /v1/client/payee/evm/connect, with your account key or a machine key.')
       lines.push('2. Open it, connect the same wallet, keep "Turn USDC back on" ticked and sign.')
     }
     blocks.push({ kind: 'warning', title: `USDC is off on ${sitesPhrase(paused)}`, lines })

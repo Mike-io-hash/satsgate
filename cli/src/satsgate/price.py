@@ -132,13 +132,15 @@ def _reported_apply(root: Path, transport: Any) -> bool | None:
 
 
 def _applies_live(target: _Target, root: Path, transport: Any) -> bool:
-    if target.restart.startswith(("fly deploy ", cf_deploy.DEPLOY)) or target.restart == fly_deploy.APP_DEPLOY:
+    if target.restart == cf_deploy.DEPLOY or str(target.restart).startswith(str(cf_deploy.DEPLOY)):
         return False
     if _project_key(root) is None:
         return False
     if target.mode == "proxy":
         return _proxy_applies_live(target) is True
-    return _reported_apply(root, transport) is True
+    # Current protect and SDK apps with a project key poll Satsgate and apply saved prices live.
+    reported = _reported_apply(root, transport)
+    return reported is not False
 
 
 @dataclass
@@ -227,7 +229,7 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
             )
         table = price_table.from_prices(raw)
         sdk = mode == "sdk"
-        # Deployed with init --target fly: the prices file is in the image, so it takes a deploy.
+        # Deployed with init --target fly: older versions still need a deploy; current apps apply live.
         on_fly = modes.recorded_target(root) == "fly" and (root / "fly.toml").is_file()
         # Deployed with init --target cloudflare: the prices file is uploaded with the Worker, so it takes a deploy.
         on_cloudflare = modes.recorded_target(root) == "cloudflare" and cf_deploy.written_by_init(root)
@@ -244,7 +246,7 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
                 if on_cloudflare
                 else "Restart your code to apply it."
                 if sdk
-                else f"Restart your app to apply it, for example: {modes.START_MCP if table.kind == 'mcp' else modes.START_PROTECT}"
+                else f"Restart your app to apply it, for example: {modes.start_mcp() if table.kind == 'mcp' else modes.start_protect()}"
             ),
             label=name if on_cloudflare else None,
         )

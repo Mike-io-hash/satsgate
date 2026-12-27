@@ -696,9 +696,9 @@ def test_usdc_wiring_and_init_usdc_still_works(tmp_path: Path, monkeypatch: pyte
     args = parser.parse_args(["init", "--usdc"])
     assert args.usdc == "live"
     names = [name for name, _summary in PROJECT_MENU_ROWS]
-    assert names == ["status", "price", "init", "init --target fly", "site", "redetect", "update", "try", "--version"]
-    assert names[-1] == "--version"
-    assert len(PROJECT_MENU_ROWS) == 9
+    assert names == ["status", "price", "init", "init --target fly", "site", "redetect", "update", "try", "--version", "service-url", "rename"]
+    assert names[-1] == "rename"
+    assert len(PROJECT_MENU_ROWS) == 11
 
     folder = tmp_path / "my-api"
     folder.mkdir()
@@ -1008,7 +1008,7 @@ def test_navigation_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     )
     monkeypatch.setattr("satsgate.status._collect", lambda *a, **k: dict(missing))
     monkeypatch.chdir(tmp_path)
-    assert run_status(StatusOptions(), stdout=_TTY(), stderr=_TTY(), stdin=_TTY("1\n")) == 3
+    assert run_status(StatusOptions(), stdout=_TTY(), stderr=_TTY(), stdin=_TTY("1\n\n")) == 0
 
 
 def test_direct_commands_never_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1315,7 +1315,7 @@ def test_one_p_after_init_wallet_wait_returns_to_the_project_menu(
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
     try:
-        _wait_until(lambda: "Choose an option (1-9, command name, d for Dashboard, Enter to exit): " in stderr.getvalue())
+        _wait_until(lambda: "Choose an option (1-11, command name, d for Dashboard, Enter to exit): " in stderr.getvalue())
         stdin.push("3\n")
         _wait_until(lambda: "Choose p (Project Menu), d (Dashboard), or Enter to exit: " in stderr.getvalue())
         stdin.push("p\n")

@@ -322,8 +322,12 @@ def test_account_rotate_machine_key(tmp_path: Path) -> None:
             stdin=Closed(),
         )
         assert rotated == 0, stdout.getvalue()
-        assert machine_store.read_machine()["key"] != old
-        assert machine_store.read_machine()["key"].startswith("sgm_")
+        from satsgate.account_store import read_account_key
+
+        # This machine has account.env, so rotate-key rotates the global sg_ key.
+        assert read_account_key() is not None
+        assert read_account_key().startswith("sg_")
+        assert machine_store.read_machine()["key"] == old
     finally:
         http.__exit__(None, None, None)
         del module

@@ -2,7 +2,7 @@
 
 > Satsgate puts a paywall in front of an HTTP API or a remote MCP server. Buyers and their agents pay per request in Lightning (L402) or USDC on Base (x402), on the same 402. Payments go straight to the seller's wallet. No KYC and non-custodial.
 
-Sellers set up with one command, run in the project folder: `uvx satsgate init` (Option 1, with uv) or `pip install -U satsgate` then `python -m satsgate init` (Option 2, with pip). It opens a free account, asks for a Lightning Address, writes the config and `.env`, and checks that an unpaid request gets a 402. The check pays nothing.
+Sellers set up with one command, run in the project folder: `uvx satsgate init` (Option 1, with uv) or `pip install -U satsgate` then `python -m satsgate init` (Option 2, with pip). It opens a free account, asks for a Lightning Address, writes the config and `.env`, and checks that an unpaid request gets a 402. The check pays nothing. After that, any linked machine opens the complete Project Menu for any project. Entering the project folder is only needed to install with `init`. `--project` selects a project, and `--machine` when it is installed on more than one machine.
 
 Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists. The first 500 paid unlocks per UTC month are free.
 
@@ -43,3 +43,5 @@ Agents setting up for an owner: use `uvx satsgate init --json --lightning-addres
 ## Historical
 
 - [x402 design notes](https://github.com/Mike-io-hash/satsgate/blob/main/docs/x402-design.md): historical document, partly out of date. Use the API reference for current behavior.
+
+If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.

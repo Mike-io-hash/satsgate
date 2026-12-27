@@ -193,7 +193,7 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     init.add_argument(
         "--replace-api-key",
         action="store_true",
-        help="Replace SATSGATE_API_KEY in .env with a key for a new account: with --new-account, or when .env has a key and .satsgate/account.env is missing.",
+        help="Replace SATSGATE_API_KEY in .env with a key for a new account: with --new-account, or when .env has a key and ~/.satsgate/account.env is missing.",
     )
     init.add_argument(
         "--replace-lightning-address",
@@ -226,9 +226,9 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
 
     price = sub.add_parser(
         "price",
-        help="Show or change what a route or MCP tool costs, in the file init wrote.",
-        description="Without changes it shows the table. With changes it saves them and says how to apply them. "
-        "No network and no account needed, except on the hosted gate, where the change goes to your site at once.",
+        help="Show or change the chosen project's prices.",
+        description="Without changes it shows the table. With changes it saves them; they apply automatically when that service is polling. "
+        "No network and no account needed when run inside the project folder. From another linked machine it uses the stored configuration in Satsgate.",
     )
     price.add_argument(
         "change",
@@ -264,11 +264,11 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     )
     referral.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
     referral.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
-    referral.add_argument("--use", default=None, metavar="CODE", help="Add this referral code to the account in this folder.")
+    referral.add_argument("--use", default=None, metavar="CODE", help="Add this referral code to the account.")
     topup = sub.add_parser(
         "topup",
-        help="Add prepaid balance to the account in this folder, by Lightning or USDC.",
-        description="Add prepaid balance to the account in this folder, by Lightning or USDC.",
+        help="Add prepaid balance to the account, by Lightning or USDC.",
+        description="Add prepaid balance to the account, by Lightning or USDC.",
     )
     topup.add_argument("--sats", default=None, help="Amount in sats, paid by Lightning. At least the minimum the API reports.")
     topup.add_argument(
@@ -294,7 +294,7 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     topup.add_argument(
         "--account-env",
         default=None,
-        help="File that holds SATSGATE_ACCOUNT_KEY. Default: .satsgate/account.env in this folder.",
+        help="File that holds SATSGATE_ACCOUNT_KEY. Default: ~/.satsgate/account.env in the user folder.",
     )
     topup.add_argument(
         "--payment-signature-file",
@@ -308,7 +308,7 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     update.add_argument("--dry-run", action="store_true", help="Show the exact commands and file changes, and change nothing.")
     update.add_argument("--yes", action="store_true", help="Update without asking.")
     update.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
-    update.add_argument("--no-files", action="store_true", help="Update only the packages, not the files in this folder.")
+    update.add_argument("--no-files", action="store_true", help="Update only the packages, not the files init wrote for the chosen project.")
     update.add_argument("--finish", action="store_true", help=argparse.SUPPRESS)
     update.add_argument("--stamp", default=None, help=argparse.SUPPRESS)
     help_cmd = sub.add_parser("help", help="List the satsgate commands and where to read more.")
@@ -336,7 +336,10 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     project.add_argument("--yes", action="store_true", help="Confirm rotate-key or delete without asking.")
     project.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
     project.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
-    account = sub.add_parser("account", help="View your global account or rotate your account key.")
+    account = sub.add_parser(
+        "account",
+        help="Show the account and rotate the account key when account.env is on this machine, or this machine's key on a linked machine without account.env.",
+    )
     account.add_argument("action", nargs="?", default=None, help="rotate-key, or omit to show the account.")
     account.add_argument("--yes", action="store_true", help="Rotate without asking.")
     account.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
@@ -363,10 +366,26 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     redetect = sub.add_parser("redetect", help="Detect routes or tools again from the saved service address.")
     redetect.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
     redetect.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
-    for item in (init, trial, price, status, referral, topup, update, help_cmd, email, site, menu, project, account, machines_cmd, usdc, redetect):
+    service_url = sub.add_parser("service-url", help="Change the address where this project's service runs.")
+    service_url.add_argument("url", nargs="?", default=None, help="New service address.")
+    service_url.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    service_url.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    rename = sub.add_parser("rename", help="Rename this project.")
+    rename.add_argument("name", nargs="?", default=None, help="New project name.")
+    rename.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
+    rename.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
+    project_help = (
+        "Select that project, including when its folder is on another linked machine. "
+        "Pass --machine when the project is installed on more than one machine."
+    )
+    for item in (
+        init, trial, price, status, referral, topup, update, help_cmd, email, site, menu, project, account,
+        machines_cmd, usdc, redetect, service_url, rename,
+    ):
         if item is init:
             continue
-        item.add_argument("--project", default=None, help="Run this command in the named project's folder.")
+        item.add_argument("--project", default=None, help=project_help)
+        item.add_argument("--machine", default=None, help="Machine name when --project matches more than one installation.")
     return parser
 
 
@@ -503,6 +522,7 @@ def run(argv: list[str] | None = None) -> int:
             return _open_start_screen()
         return run_help(json_mode=json_mode)
     project_flag = None
+    machine_flag = None
     cleaned: list[str] = []
     skip_next = False
     command_seen = False
@@ -510,17 +530,23 @@ def run(argv: list[str] | None = None) -> int:
         if skip_next:
             skip_next = False
             continue
-        if token == "--project" and index + 1 < len(tokens) and tokens[index + 1] != "init":
+        if token in {"--project", "--machine"} and index + 1 < len(tokens) and tokens[index + 1] != "init":
             # Keep init --project as the project name. Other commands use --project to pick a folder.
             upcoming = tokens[index + 1]
             if "init" in tokens:
                 cleaned.append(token)
                 continue
-            project_flag = upcoming
+            if token == "--project":
+                project_flag = upcoming
+            else:
+                machine_flag = upcoming
             skip_next = True
             continue
         if token.startswith("--project=") and "init" not in tokens:
             project_flag = token.split("=", 1)[1]
+            continue
+        if token.startswith("--machine=") and "init" not in tokens:
+            machine_flag = token.split("=", 1)[1]
             continue
         cleaned.append(token)
         if token and not token.startswith("-"):
@@ -532,13 +558,54 @@ def run(argv: list[str] | None = None) -> int:
     args = parser.parse_args(use)
     if not project_flag:
         project_flag = getattr(args, "project", None)
-    if project_flag and args.command != "init":
+    if (project_flag or machine_flag) and args.command != "init":
+        from satsgate.chosen import Chosen, set_chosen
         from satsgate.context import ContextError, resolve_root
+        from satsgate.remote_project import load_target_installation
         import os
 
+        folder = None
+        load_error = None
         try:
-            folder = resolve_root(Path.cwd(), project_flag)
-        except ContextError as exc:
+            info = load_target_installation(project_flag, machine_flag, api_url=getattr(args, "api_url", None))
+            set_chosen(
+                Chosen(
+                    project=str(info.get("project") or project_flag),
+                    machine=str(info.get("machine_name") or machine_flag or ""),
+                    installation_id=int(info["installation_id"]),
+                    folder=info.get("folder"),
+                    remote=not bool(info.get("this_machine")),
+                    info=info,
+                )
+            )
+            folder = Path(info["folder"]) if info.get("folder") is not None else Path.cwd()
+        except Exception as exc:
+            extra = getattr(exc, "body", None) if hasattr(exc, "body") else None
+            if isinstance(extra, dict) and extra.get("machines") and "--json" in tokens:
+                from satsgate.envelope import finish
+
+                names = extra.get("machines")
+                body = finish(
+                    {
+                        "schema_version": 1,
+                        "ok": False,
+                        "status": "machine_needed",
+                        "exit_code": 2,
+                        "machines": names,
+                        "error": {
+                            "code": "machine_needed",
+                            "message": str(getattr(exc, "message", exc)),
+                            "fix": "Repeat the command with --machine.",
+                        },
+                    }
+                )
+                sys.stdout.write(json.dumps(body) + "\n")
+                return 2
+            try:
+                folder = resolve_root(Path.cwd(), project_flag) if project_flag else Path.cwd()
+            except ContextError as resolve_exc:
+                load_error = resolve_exc
+        if load_error is not None:
             if "--json" in tokens:
                 from satsgate.envelope import finish
 
@@ -546,16 +613,17 @@ def run(argv: list[str] | None = None) -> int:
                     {
                         "schema_version": 1,
                         "ok": False,
-                        "status": exc.code,
-                        "exit_code": exc.exit_code,
-                        "error": {"code": exc.code, "message": exc.message, "fix": exc.fix},
+                        "status": load_error.code,
+                        "exit_code": load_error.exit_code,
+                        "error": {"code": load_error.code, "message": load_error.message, "fix": load_error.fix},
                     }
                 )
                 sys.stdout.write(json.dumps(body) + "\n")
-                return exc.exit_code
-            sys.stderr.write(exc.message + "\n" + exc.fix + "\n")
-            return exc.exit_code
-        os.chdir(folder)
+                return load_error.exit_code
+            sys.stderr.write(load_error.message + "\n" + load_error.fix + "\n")
+            return load_error.exit_code
+        if folder is not None:
+            os.chdir(folder)
     if args.version:
         sys.stdout.write(version_line())
         return 0
@@ -629,6 +697,18 @@ def run(argv: list[str] | None = None) -> int:
     if args.command == "usdc":
         return run_usdc(
             UsdcOptions(check=bool(args.check), replace=bool(args.replace), api_url=args.api_url, json_mode=bool(args.json))
+        )
+    if args.command == "service-url":
+        from satsgate.servicecmd import ServiceUrlOptions, run_service_url
+
+        return run_service_url(
+            ServiceUrlOptions(url=args.url, json_mode=bool(args.json), api_url=args.api_url, project=project_flag, machine=machine_flag)
+        )
+    if args.command == "rename":
+        from satsgate.renamecmd import RenameOptions, run_rename
+
+        return run_rename(
+            RenameOptions(name=args.name, json_mode=bool(args.json), api_url=args.api_url, project=project_flag, machine=machine_flag)
         )
     if args.command is None:
         if not bool(getattr(args, "json", False)) and _streams_are_tty():

@@ -58,6 +58,9 @@ def request_remote_redetect(
     if machines.machine_is_online(info.get("last_seen_at")):
         return (
             "online",
-            f"Detection requested on {machine}. The result appears here when that machine reports it.",
+            f"Detection requested on {machine}. The result appears here when that service reports it.",
         )
-    return ("offline", f"{machine} is offline. Detection will run when it reconnects.")
+    return (
+        "offline",
+        f"Detection request saved in Satsgate for {info.get('project') or 'this project'} on {machine}. It will run when that service starts.",
+    )

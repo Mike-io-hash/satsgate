@@ -78,8 +78,11 @@ def _navigate(
     project_path: Path | None,
 ) -> Exit | Goto:
     ui = Ui.for_streams(stdout, stderr, human=True)
-    if ran.origin == "project":
-        name = _project_name(project_path or Path.cwd())
+    if ran.origin in {"project", "remote_project"}:
+        from satsgate import chosen
+
+        managed = chosen.current()
+        name = (managed.project if managed and managed.project else None) or _project_name(project_path or Path.cwd())
         cards = [
             (f"p) Return to Project Menu ({name})", "cyan"),
             (DASHBOARD_NAV_TEXT, "orange"),
@@ -195,6 +198,9 @@ def run_session(
                     current_machine = int(str(outcome.path))
                     screen = "machine"
                 elif outcome.kind == "remote_project" and outcome.path is not None:
+                    current_installation = int(str(outcome.path))
+                    screen = "remote_project"
+                elif outcome.kind == "project_menu" and outcome.path is not None:
                     current_installation = int(str(outcome.path))
                     screen = "remote_project"
                 else:

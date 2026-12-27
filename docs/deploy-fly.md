@@ -54,11 +54,11 @@ With `--mode protect` or `--mode sdk` there is no proxy: your own app charges. R
     grep -E '^SATSGATE_API_KEY=' .env | fly secrets import --stage
     fly deploy --ha=false --depot=false
 
-`fly launch` reads your code and writes a `Dockerfile` and `fly.toml`. It can rewrite `.dockerignore`, so the second command puts `.env`, `.env.*` and `.satsgate/` back: your account key must not be uploaded. `--app-name` picks the name. Fly bills the app to your Fly account, with the size `fly launch` chose.
+`fly launch` reads your code and writes a `Dockerfile` and `fly.toml`. It can rewrite `.dockerignore`, so the second command puts `.env`, `.env.*` and `.satsgate/` back: your project key must not be uploaded. `--app-name` picks the name. Fly bills the app to your Fly account, with the size `fly launch` chose.
 
 If a `fly.toml` is already in the folder, `init` prints only the last two commands and does not touch the file. If your app already runs on Fly from somewhere else, skip the first two commands and add `-a <your-app>` to the last two.
 
-Your prices are in `satsgate-prices.json`, inside the image. After `satsgate price`, deploy again with `fly deploy --ha=false --depot=false`.
+Your prices are in `satsgate-prices.json`, inside the image. With the current version and project key (`sgp_`), saved prices apply live in memory. Redeploy with `fly deploy --ha=false --depot=false` only for an older version or a manual file edit.
 
 ## Which apps `fly launch` can start by itself
 

@@ -196,7 +196,7 @@ describe('errors and public words', () => {
   test('payee_not_allowed and the connect link error name the next step', () => {
     assert.match(ERROR_MESSAGES.payee_not_allowed, /cannot be used with Satsgate/)
     assert.match(ERROR_MESSAGES.payee_not_allowed, /SUPPORT\.md/)
-    assert.match(ERROR_MESSAGES.connect_link_invalid, /using your account key\.$/)
+    assert.match(ERROR_MESSAGES.connect_link_invalid, /using your account key or a machine key\.$/)
   })
 
   test('a listed address at connect uses the paused seller message', () => {

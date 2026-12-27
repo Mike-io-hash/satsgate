@@ -322,11 +322,11 @@ def test_dashboard_opens_project_menu_and_missing_folder(monkeypatch: pytest.Mon
     )
     monkeypatch.setattr("satsgate.status._collect", lambda *args, **kwargs: dict(missing))
     stdout = _TTY()
-    code = run_status(StatusOptions(json_mode=False), stdout=stdout, stderr=_TTY(), stdin=_TTY("1\n"))
+    code = run_status(StatusOptions(json_mode=False), stdout=stdout, stderr=_TTY(), stdin=_TTY("1\n\n"))
     text = stdout.getvalue()
-    assert code == 3, text
-    assert "cd your-project-folder" in text
-    assert "init --project ghost" in text
+    assert code == 0, text
+    assert "not installed" in text
+    assert "init" in text
     assert "&&" not in text
 
 
@@ -384,6 +384,8 @@ def test_project_menu_is_eight_cyan_options(monkeypatch: pytest.MonkeyPatch, tmp
             "update",
             "try",
             "--version",
+            "service-url",
+            "rename",
         ]
         assert "Edit this project's paywall" in text
         assert "files init wrote in this project" in text
@@ -391,7 +393,7 @@ def test_project_menu_is_eight_cyan_options(monkeypatch: pytest.MonkeyPatch, tmp
             assert f") python -m satsgate {banned}" not in text
         assert "d) Go to Satsgate Dashboard" in text
         assert "--help" in text
-        assert "Choose an option (1-9, command name, d for Dashboard, Enter to exit): " in stderr.getvalue()
+        assert "Choose an option (1-11, command name, d for Dashboard, Enter to exit): " in stderr.getvalue()
         _color(monkeypatch)
         colored = _TTY()
         assert run_menu(stdin=_TTY("\n"), stdout=colored, stderr=_TTY()) == 0
@@ -399,7 +401,7 @@ def test_project_menu_is_eight_cyan_options(monkeypatch: pytest.MonkeyPatch, tmp
         assert "1;36" in rendered
         assert "1;38;5;208" in rendered  # the Dashboard shortcut
         visible = strip_ansi("\n".join(rich_project_menu(Ui(color=True, width=80), project_name="freight-api", mode_label="proxy (API)", preview="sg_…test")))
-        assert visible.count(") python -m satsgate") == 9
+        assert visible.count(") python -m satsgate") == 11
     finally:
         invocation.set_style(None)
 

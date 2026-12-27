@@ -729,7 +729,7 @@ def test_core_limit_and_merchant_error(tmp_path: Path, monkeypatch: pytest.Monke
     assert "api_key_revoked" not in revoked.text
     logged = [record.getMessage() for record in caplog.records if record.name == "satsgate_proxy"]
     assert any(
-        "buyers get a 502 because the restricted key in SATSGATE_API_KEY does not work. "
+        "buyers get a 502 because the project key (sgp_), or a restricted key (sgr_) in an old installation, in SATSGATE_API_KEY does not work. "
         "Create a new one and set it in SATSGATE_API_KEY. "
         'error=api_key_revoked fix="satsgate init --replace-api-key"' in line
         for line in logged

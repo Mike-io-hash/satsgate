@@ -87,7 +87,7 @@ def seller_fix(error: str | None, *, key_env: str = "SATSGATE_API_KEY", key_from
     if code in {"invalid_api_key", "api_key_revoked"}:
         where = f"{key_env} (read from ./.env)" if key_from_dotenv else key_env
         action = "Create a new one" if key_from_dotenv else f"Create a new one and set it in {key_env}"
-        return f"buyers get a 502 because the restricted key in {where} does not work. {action}"
+        return f"buyers get a 502 because the project key (sgp_), or a restricted key (sgr_) in an old installation, in {where} does not work. {action}"
     if code == "payee_evm_not_verified":
         return "USDC is on but this account has no verified USDC wallet, so buyers are offered Lightning only"
     if code == "payee_flagged":

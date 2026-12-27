@@ -154,6 +154,9 @@ def test_init_and_try_do_not_upgrade_an_account_that_already_charges(tmp_path: P
         try_root = tmp_path / "trial"
         try_root.mkdir()
         _account(core, try_root)
+        machine = Path.home() / ".satsgate" / "machine.env"
+        if machine.exists():
+            machine.unlink()
         core.transport.requests.clear()
         tcode, _tbody, tout, terr = run_try(try_root, core, accept_terms=True, no_wait=True)
         assert tcode == 0, tout + terr

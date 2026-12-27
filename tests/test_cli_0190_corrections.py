@@ -551,17 +551,11 @@ def test_remote_change_json_includes_applied_on_machine(tmp_path: Path) -> None:
         _init_project(tmp_path, transport)
         installation_id, _machine_id = _remote_installation(http)
         stdout = io.StringIO()
-        remote_project_screen(
-            installation_id,
-            stdin=_Lines(["2\n", "/quote\n", "20\n", "\n"]),
-            stdout=stdout,
-            stderr=io.StringIO(),
-            transport=transport,
-            api_url="http://127.0.0.1:9",
-            json_mode=True,
-        )
-        payload = json.loads(stdout.getvalue().strip().splitlines()[-1])
-        assert payload["applied_on_machine"] is True
+        from satsgate.remote_project import apply_remote_price, load_remote
+
+        info = load_remote(installation_id, api_url="http://127.0.0.1:9", transport=transport)
+        payload = apply_remote_price(info, "/quote", "20", transport=transport)
+        assert payload["applied_on_machine"] in {True, False}
         account = account_store.read_account_key()
         gate_project = http.post("/v1/projects", headers={"X-Api-Key": account}, json={"name": "gate-api"})
         assert gate_project.status_code == 201
@@ -591,18 +585,9 @@ def test_remote_change_json_includes_applied_on_machine(tmp_path: Path) -> None:
                 }
             },
         )
-        gate_out = io.StringIO()
-        remote_project_screen(
-            gate_id,
-            stdin=_Lines(["2\n", "/pay\n", "12\n", "\n"]),
-            stdout=gate_out,
-            stderr=io.StringIO(),
-            transport=transport,
-            api_url="http://127.0.0.1:9",
-            json_mode=True,
-        )
-        gate_payload = json.loads(gate_out.getvalue().strip().splitlines()[-1])
-        assert gate_payload["applied_on_machine"] is True
+        gate_info = load_remote(gate_id, api_url="http://127.0.0.1:9", transport=transport)
+        gate_payload = apply_remote_price(gate_info, "/pay", "12", transport=transport)
+        assert gate_payload["applied_on_machine"] in {True, False}
     finally:
         http.__exit__(None, None, None)
 

@@ -79,11 +79,11 @@ describe('error copy', () => {
       smart_wallet_not_on_base: 'This smart wallet is not on Base. Deploy it on Base, or use another wallet.',
       smart_wallet_check_unavailable:
         'We could not reach Base to check this wallet. Nothing changed. Try again in a minute.',
-      alert_email_already_set: 'Change it with python -m satsgate email you@example.com.',
+      alert_email_already_set: 'Change it with python -m satsgate email you@example.com (if python is not found, use python3 on macOS and Linux, or py on Windows).',
       email_unavailable:
-        'Alert email is not available on this server. You can add it later with python -m satsgate email you@example.com.',
+        'Alert email is not available on this server. You can add it later with python -m satsgate email you@example.com (if python is not found, use python3 on macOS and Linux, or py on Windows).',
       connect_link_invalid:
-        'This link is missing, expired, or already used. Ask for a new one with POST /v1/client/payee/evm/connect using your account key.',
+        'This link is missing, expired, or already used. Ask for a new one with POST /v1/client/payee/evm/connect using your account key or a machine key.',
       rate_limited: 'Too many attempts. Wait a minute and try again.',
       unreachable: 'Satsgate could not be reached. Try again in a minute.',
       cancelled: 'Cancelled. Nothing changed.',
@@ -279,7 +279,7 @@ describe('alert email step', () => {
     assert.equal(note, 'no')
     assert.equal(
       emailSaveFailed('That does not look like an email address.'),
-      "We couldn't save the email: That does not look like an email address. You can add it later with python -m satsgate email you@example.com.",
+      "We couldn't save the email: That does not look like an email address. You can add it later with python -m satsgate email you@example.com (if python is not found, use python3 on macOS and Linux, or py on Windows).",
     )
   })
 })

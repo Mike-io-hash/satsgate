@@ -6,7 +6,7 @@
 
 Satsgate is a paywall for an HTTP API or a remote MCP server. The buyer pays the seller's wallet directly, in Lightning or in USDC on Base, on the same 402. Satsgate keeps a prepaid service balance for the seller and debits a fee after the free quota.
 
-Fastest path: run `init` in your project folder. Pick one option and stay with it.
+Fastest path: run `init` in your project folder. Pick one option and stay with it. After that, any linked machine opens the complete Project Menu for any project. Entering the project folder is only needed to install with `init`. `--project` selects a project, and `--machine` when it is installed on more than one machine.
 
 Option 1 (`uv`):
 
@@ -129,7 +129,7 @@ def deep_search(q: str) -> str:
 app = protect(mcp.streamable_http_app())
 ```
 
-`protect` reads `SATSGATE_API_KEY`, the restricted key that `satsgate init` writes to `.env`, from the environment or from `./.env`, and stops the app at startup when it is missing, with an `ERROR` line that says what to do: start it from that folder with `uvicorn app:app` (or `python -m uvicorn app:app`). To price every route from one file instead, run `satsgate init --mode protect` and use `protect(app, prices="satsgate-prices.json")`. Put `@paid` or `@paid_tool` directly above the function. Buyers get the same 402 as from the proxy, and a payment is charged only after the route returns 2xx or the tool succeeds. Routes and tools without a decorator are not touched. To offer USDC too: `protect(app, usdc="test", public_url="https://api.example.com")`. See [proxy/README.md](proxy/README.md#charge-from-inside-a-python-app).
+`protect` reads `SATSGATE_API_KEY`, the project key that `satsgate init` writes to `.env`, from the environment or from `./.env`, and stops the app at startup when it is missing, with an `ERROR` line that says what to do: start it from that folder with `uvicorn app:app` (or `python -m uvicorn app:app`). To price every route from one file instead, run `satsgate init --mode protect` and use `protect(app, prices="satsgate-prices.json")`. Put `@paid` or `@paid_tool` directly above the function. Buyers get the same 402 as from the proxy, and a payment is charged only after the route returns 2xx or the tool succeeds. Routes and tools without a decorator are not touched. To offer USDC too: `protect(app, usdc="test", public_url="https://api.example.com")`. See [proxy/README.md](proxy/README.md#charge-from-inside-a-python-app).
 
 ## How it works
 
@@ -166,7 +166,7 @@ The buyer pays the seller's wallet directly. The seller loads a prepaid service 
 - The first 500 paid unlocks per UTC month are free for each account, across all of its projects.
 - After that, the fee applies. Fee per paid request, from your prepaid sats balance: 2 sats, or 10% of the price if lower. Requests paid in USDC: at least US$0.001, until batch settlement exists.
 - The USDC floor covers the facilitator's per-transaction cost only.
-- Top up from 1,000 sats or US$1: run `satsgate topup` (a QR for a person, `--json` for an agent; USDC with `--usd` for agents that sign x402 payments). The API is the alternative: `POST /v1/topup/lightning` with `{"sats": 1000}` or `POST /v1/topup/usdc` with `{"usd": "1.00"}`, with your account key in `X-Api-Key`. Steps: [CUSTOMER_QUICKSTART.md](CUSTOMER_QUICKSTART.md#top-up). `satsgate status` shows your balance and warns when it is low.
+- Top up from 1,000 sats or US$1: run `satsgate topup` (a QR for a person, `--json` for an agent; USDC with `--usd` for agents that sign x402 payments). The API is the alternative: `POST /v1/topup/lightning` with `{"sats": 1000}` or `POST /v1/topup/usdc` with `{"usd": "1.00"}`, with your account key or a machine key in `X-Api-Key`. Steps: [CUSTOMER_QUICKSTART.md](CUSTOMER_QUICKSTART.md#top-up). `satsgate status` shows your balance and warns when it is low.
 - Loading the balance adds 10% from 100,000 sats, and 20% from 1,000,000 sats.
 - If the free quota and the balance are both empty, buyers get `502 paywall_unavailable`.
 ## USDC payments: Base network only
@@ -198,7 +198,7 @@ Option 1 (`uv`): no install; your agent client starts it with `uvx satsgate-mcp`
 }
 ```
 
-That form needs the `satsgate-mcp` command on your `PATH`. Without `PATH` setup (for example `pip` on Windows), use `"command": "python", "args": ["-m", "satsgate_mcp"]` (`py` on Windows if `python` is not found). With `uv`, use `"command": "uvx", "args": ["satsgate-mcp"]`. The `env` block is the same. The full configs are in [mcp/README.md](mcp/README.md#install).
+That form needs the `satsgate-mcp` command on your `PATH`. Without `PATH` setup (for example `pip` on Windows), use `"command": "python", "args": ["-m", "satsgate_mcp"]` (`py` on Windows or `python3` on macOS and Linux if `python` is not found). With `uv`, use `"command": "uvx", "args": ["satsgate-mcp"]`. The `env` block is the same. The full configs are in [mcp/README.md](mcp/README.md#install).
 
 Paying also needs `SATSGATE_MCP_NWC_URI` or the USD caps in that env block. Wallet setup is in [mcp/README.md](mcp/README.md).
 
@@ -259,3 +259,5 @@ Support: [SUPPORT.md](SUPPORT.md). Development setup: [CONTRIBUTING.md](CONTRIBU
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.
