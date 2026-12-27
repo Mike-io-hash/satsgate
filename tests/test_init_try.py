@@ -9,13 +9,6 @@ import stat
 import time
 from pathlib import Path
 
-
-def _try_pending(work: Path) -> Path:
-    local = work / ".satsgate" / "try.json"
-    if local.exists():
-        return local
-    return Path.home() / ".satsgate" / "try.json"
-
 import httpx
 import pytest
 import segno
@@ -25,6 +18,13 @@ from init_harness import Closed
 from satsgate import guide
 from satsgate.qr import invoice_blocks
 from try_harness import ADDRESS, Answers, Core, run
+
+
+def _try_pending(work: Path) -> Path:
+    local = work / ".satsgate" / "try.json"
+    if local.exists():
+        return local
+    return Path.home() / ".satsgate" / "try.json"
 
 _BLOCKS = set("█▀▄ \n")
 

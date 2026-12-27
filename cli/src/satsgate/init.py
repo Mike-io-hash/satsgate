@@ -3336,7 +3336,6 @@ def _fill_actions(run: _Run, options: InitOptions, *, human: bool) -> None:
 
 
 def _price_summary(table: price_table.Catalog, options: InitOptions) -> str:
-    config = options.yaml_out or "satsgate-proxy.yaml"
     default = table.find(table.default_target)
     default_value = price_table.effective(table, default) if default else price_table.DEFAULT_SATS
     rows = [row for row in table.rows if row is not default]
@@ -3352,7 +3351,7 @@ def _price_summary(table: price_table.Catalog, options: InitOptions) -> str:
             text += f" Listed tools: {len(priced)}."
         if free:
             text += " Free tools: " + ", ".join(free[:10]) + (" and more." if len(free) > 10 else ".")
-        return text + f" initialize, tools/list, and other MCP messages stay free. Change prices with satsgate price."
+        return text + " initialize, tools/list, and other MCP messages stay free. Change prices with satsgate price."
     if not priced and not chosen_free:
         if (table.detection or {}).get("source") == "kept":
             lead = "Prices: no routes are listed in the table"
@@ -3364,7 +3363,7 @@ def _price_summary(table: price_table.Catalog, options: InitOptions) -> str:
             text += " Free: " + ", ".join(free[:10]) + (" and more." if len(free) > 10 else ".")
         return text + (
             " To price one route, run satsgate init again and type /route SATS on the price table, "
-            f"or run satsgate init --price /route=SATS. Change prices with satsgate price."
+            "or run satsgate init --price /route=SATS. Change prices with satsgate price."
         )
     free_names = list(dict.fromkeys([*chosen_free, *default_free]))
     free_count = len(free_names)

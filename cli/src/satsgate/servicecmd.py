@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
-from satsgate import chosen, invocation
+from satsgate import invocation
 from satsgate.envelope import finish
 from satsgate.init import _Console, _tty
 from satsgate.ui import Ui
@@ -69,5 +69,4 @@ def run_service_url(
     from satsgate.remote_project import print_saved_notice
 
     print_saved_notice(console, info)
-    del chosen
     return 0

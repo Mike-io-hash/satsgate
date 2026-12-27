@@ -275,8 +275,8 @@ def _pending_path(root: Path) -> Path:
     return user_dir() / _PENDING_FILE
 
 
-def _save_pending(run: _Run, root: Path, data: dict[str, Any]) -> None:
-    path = _pending_path(root)
+def _save_pending(run: _Run, root: Path, data: dict[str, Any], path: Path | None = None) -> None:
+    path = path or _pending_path(root)
     if path.parent == __import__("satsgate.account_store", fromlist=["user_dir"]).user_dir():
         from satsgate.account_store import ensure_user_dir
 
@@ -856,7 +856,7 @@ def _check(
 
     candidates = [_pending_path(root), root / ".satsgate" / _PENDING_FILE, user_dir() / _PENDING_FILE]
     pending = None
-    path = candidates[0]
+    found: Path | None = None
     for candidate in candidates:
         try:
             loaded = json.loads(files.read_text(candidate)) if candidate.exists() else None
@@ -864,7 +864,7 @@ def _check(
             loaded = None
         if isinstance(loaded, dict) and str(loaded.get("payment_hash", "")).lower() == wanted:
             pending = loaded
-            path = candidate
+            found = candidate
             break
     if not isinstance(pending, dict) or str(pending.get("payment_hash", "")).lower() != wanted:
         _fail(
@@ -914,7 +914,7 @@ def _check(
         if _unlocked_record(pending):
             _already_unlocked(run, state, console, pending, "token_used_up")
             return
-        _check_unlock(run, state, console, root, pending, key, authorization, transport, proxy_transport)
+        _check_unlock(run, state, console, root, pending, key, authorization, transport, proxy_transport, pending_path=found)
         return
     code = str(body.get("error") or "")
     if response.status_code == 401 and code in {"token_used_up", "token_expired"} and body.get("settled") is True:
@@ -1009,6 +1009,7 @@ def _check_unlock(
     authorization: str,
     transport: Any,
     proxy_transport: Any,
+    pending_path: Path | None = None,
 ) -> None:
     """Paid: finish like interactive mode. One request through the in-process proxy, one free unlock."""
     started = time.monotonic()
@@ -1081,7 +1082,7 @@ def _check_unlock(
         run.status = "paid"
         saved = dict(pending)
         saved["unlocked"] = {"origin_response": origin, "free_unlocks_left": left, "unlocked_at": int(time.time())}
-        _save_pending(run, root, saved)
+        _save_pending(run, root, saved, path=pending_path)
         _say_unlocked(console, state, run, origin, left)
         run.next_steps.append(_NEXT_API)
     finally:

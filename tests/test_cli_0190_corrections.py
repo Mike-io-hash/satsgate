@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import importlib
 import io
-import json
 import os
 import pty
 import select
@@ -550,7 +549,6 @@ def test_remote_change_json_includes_applied_on_machine(tmp_path: Path) -> None:
     try:
         _init_project(tmp_path, transport)
         installation_id, _machine_id = _remote_installation(http)
-        stdout = io.StringIO()
         from satsgate.remote_project import apply_remote_price, load_remote
 
         info = load_remote(installation_id, api_url="http://127.0.0.1:9", transport=transport)

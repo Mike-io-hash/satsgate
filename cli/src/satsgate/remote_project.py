@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, TextIO
 
-from satsgate import account_store, catalog as price_table, chosen, invocation, machine_store, machines
+from satsgate import account_store, catalog as price_table, chosen, machine_store, machines
 from satsgate.context import require_account_key
 from satsgate.coreapi import ApiError
 from satsgate.coreurl import resolve_core_url
@@ -431,8 +431,6 @@ def _run_remote_price(console: _Console, info: dict[str, Any], *, transport: Any
 
 
 def _run_remote_status(console: _Console, info: dict[str, Any], *, stdout: TextIO, json_mode: bool, transport: Any = None) -> None:
-    from satsgate.status import StatusOptions, run_status
-
     if json_mode:
         stdout.write(json.dumps(change_result(info, status="ok")) + "\n")
         return

@@ -25,7 +25,7 @@ def menu_text() -> str:
     except Exception:
         inside = False
     if inside:
-        return f"Go to Satsgate Dashboard: press d from the Project Menu."
+        return "Go to Satsgate Dashboard: press d from the Project Menu."
     return f"Go to Satsgate Dashboard: {cli}"
 
 
