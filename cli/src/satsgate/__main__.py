@@ -308,7 +308,7 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     update.add_argument("--dry-run", action="store_true", help="Show the exact commands and file changes, and change nothing.")
     update.add_argument("--yes", action="store_true", help="Update without asking.")
     update.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
-    update.add_argument("--no-files", action="store_true", help="Update only the packages, not the files init wrote for the chosen project.")
+    update.add_argument("--no-files", action="store_true", help="Update only the packages, not the files init wrote for the project.")
     update.add_argument("--finish", action="store_true", help=argparse.SUPPRESS)
     update.add_argument("--stamp", default=None, help=argparse.SUPPRESS)
     help_cmd = sub.add_parser("help", help="List the satsgate commands and where to read more.")
@@ -332,7 +332,7 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     project.add_argument("--lightning", default=None, help="Lightning Address for this project.")
     project.add_argument("--inherit", action="store_true", help="Clear the project Lightning Address and inherit the account address.")
     project.add_argument("--usdc", action="store_true", help="Open the connect page for this project's USDC wallet.")
-    project.add_argument("--write-env", action="store_true", help="Write the project key to this folder.")
+    project.add_argument("--write-env", action="store_true", help="Write the project key only when the current folder is that project's folder.")
     project.add_argument("--yes", action="store_true", help="Confirm rotate-key or delete without asking.")
     project.add_argument("--json", action="store_true", help="Print one JSON object and do not prompt.")
     project.add_argument("--api-url", default=None, help="Core API URL. Defaults to SATSGATE_API_URL or the public API.")
@@ -666,6 +666,7 @@ def run(argv: list[str] | None = None) -> int:
                 yes=bool(args.yes),
                 json_mode=bool(args.json),
                 api_url=args.api_url,
+                machine=getattr(args, "machine", None),
             )
         )
     if args.command == "account":

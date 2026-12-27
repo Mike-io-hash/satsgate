@@ -159,6 +159,7 @@ def powered_by_block(client_id: int, *, suspended: bool, flagged: bool) -> dict 
         "url": link_for(code),
         "install": install_for(code),
         "install_pip": install_pip_for(code),
+        "install_pip_human": install_pip_human(code),
         "run_in": "Run in your project folder, on your own computer or on the server where your project lives. Agents: add --json.",
         "referral_bonus": (
             "Installing with this --ref command adds matching prepaid service credit on your first paid top-up "
@@ -1181,6 +1182,7 @@ def summary(client_id: int) -> dict | None:
         "link": link_for(code),
         "install": install_for(code),
         "install_pip": install_pip_for(code),
+        "install_pip_human": install_pip_human(code),
         "referred_by_status": status,
         "rewards_count": count,
         "rewarded_msat": msat,
@@ -1290,6 +1292,7 @@ def detail(client_id: int) -> dict:
         "link": link_for(code or ""),
         "install": install_for(code or ""),
         "install_pip": install_pip_for(code or ""),
+        "install_pip_human": install_pip_human(code or ""),
         "eligible_to_refer": eligible,
         "referred": [_list_entry(row, int(row["referred_created"])) for row in rows],
         "referred_total": int(total["n"]),

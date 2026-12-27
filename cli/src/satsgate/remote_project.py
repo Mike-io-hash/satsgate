@@ -651,6 +651,21 @@ def _dispatch_chosen(
         from satsgate.redetect import request_remote_redetect
 
         kind, message = request_remote_redetect(info, transport=transport)
+        status = "requested" if kind == "online" else "service_not_running"
+        if json_mode:
+            stdout.write(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "status": status,
+                        "project": info.get("project"),
+                        "machine": info.get("machine_name"),
+                        "message": message,
+                    }
+                )
+                + "\n"
+            )
+            return
         title = "Redetection requested" if kind == "online" else "! Service not running"
         tone = "cyan" if kind == "online" else "yellow"
         if console.ui.rich:
@@ -717,10 +732,13 @@ def _dispatch_chosen(
     if command in {"init", "try", "site", "--version"}:
         if command == "--version":
             versions = info.get("versions") if isinstance(info.get("versions"), dict) else None
-            if versions and not info.get("this_machine"):
-                for name in ("satsgate", "satsgate-sdk", "satsgate-proxy", "satsgate-mcp"):
-                    if versions.get(name):
-                        console.say(f"{name} {versions[name]}")
+            if not info.get("this_machine"):
+                if versions:
+                    for name in ("satsgate", "satsgate-sdk", "satsgate-proxy", "satsgate-mcp"):
+                        if versions.get(name):
+                            console.say(f"{name} {versions[name]}")
+                    return
+                console.say(f"{info['machine_name']} has not reported its installed Satsgate versions yet.")
                 return
             from satsgate.__main__ import version_line
 
@@ -752,19 +770,46 @@ def _dispatch_chosen(
     console.say(f"Unknown option {command}.")
 
 
+def _generated_deploy_files(info: dict[str, Any], target: str) -> list[tuple[str, str]]:
+    from satsgate import cloudflare_target as cf
+    from satsgate import fly as fly_deploy
+    from satsgate import __version__ as cli_version
+
+    project = str(info.get("project") or "project")
+    config = info.get("config") if isinstance(info.get("config"), dict) else {}
+    mode = str((config or {}).get("mode") or info.get("mode") or "proxy")
+    kind = str((config or {}).get("kind") or info.get("kind") or "api")
+    if target == "cloudflare":
+        worker = cf.worker_name_from(project) if hasattr(cf, "worker_name_from") else f"{project}-satsgate"
+        return [
+            ("wrangler.jsonc", cf.render_wrangler(worker)),
+            ("src/worker.py", cf.render_worker()),
+            ("pyproject.toml", cf.render_pyproject(worker, kind)),
+        ]
+    app = project
+    files = [("fly.toml", fly_deploy.render_fly_toml(app, cli_version))]
+    if mode in {"protect", "sdk"}:
+        files.append(("Dockerfile", "# Add a Dockerfile that starts your app, then deploy from the project folder.\n"))
+    return files
+
+
 def _print_deploy_preview(console: _Console, info: dict[str, Any], target: str) -> None:
     folder = info.get("folder")
-    if folder is None:
-        console.say(f"Deployment is run in the {info['project']} folder on {info['machine_name']}.")
-        return
-    from pathlib import Path
+    printed = False
+    if folder is not None:
+        from pathlib import Path
 
-    names = ["fly.toml", "Dockerfile"] if target == "fly" else ["wrangler.jsonc", "src/worker.py"]
-    for name in names:
-        path = Path(folder) / name
-        if path.is_file():
+        names = ["fly.toml", "Dockerfile"] if target == "fly" else ["wrangler.jsonc", "src/worker.py", "pyproject.toml"]
+        for name in names:
+            path = Path(folder) / name
+            if path.is_file():
+                console.say(f"--- {name} ---")
+                console.say(path.read_text(encoding="utf-8"))
+                printed = True
+    if not printed:
+        for name, text in _generated_deploy_files(info, target):
             console.say(f"--- {name} ---")
-            console.say(path.read_text(encoding="utf-8"))
+            console.say(text)
     console.say(f"Deployment is run in the {info['project']} folder on {info['machine_name']}.")
 
 

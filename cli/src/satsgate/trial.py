@@ -269,7 +269,11 @@ def _account_summary(run: _Run) -> None:
 
 def _pending_path(root: Path) -> Path:
     from satsgate.account_store import is_project, user_dir
+    from satsgate.chosen import away_from_folder, current
 
+    chosen = current()
+    if chosen is not None and away_from_folder(root):
+        return user_dir() / _PENDING_FILE
     if is_project(root):
         return root / ".satsgate" / _PENDING_FILE
     return user_dir() / _PENDING_FILE

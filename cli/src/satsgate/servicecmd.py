@@ -61,7 +61,11 @@ def run_service_url(
     try:
         saved = change_service_url(info, typed, transport=transport)
     except Exception as exc:
-        console.show_error(str(getattr(exc, "message", exc)))
+        message = str(getattr(exc, "message", exc))
+        if options.json_mode:
+            stdout.write(json.dumps(finish({"ok": False, "exit_code": 1, "status": "error", "error": {"code": "service_url", "message": message}})) + "\n")
+            return 1
+        console.show_error(message)
         return 1
     if options.json_mode:
         stdout.write(json.dumps(saved) + "\n")

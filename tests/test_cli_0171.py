@@ -360,7 +360,9 @@ def test_lud21_proxy_dates_terms_and_glyphs(monkeypatch: pytest.MonkeyPatch) -> 
         down_text = _flat(_paint_status(monkeypatch, down, "module"))
         assert down_text.count("The proxy is not answering") == 0
         assert down_text.count("The proxy is not running") == 1
-        assert "! Status: not charging. The proxy is not running. Start it: python -m satsgate_proxy --config satsgate-proxy.yaml" in down_text
+        assert "! Status: not charging. The proxy is not running yet." in down_text
+        assert "Open a separate terminal window (not this menu)" in down_text
+        assert "python -m satsgate_proxy --config satsgate-proxy.yaml" in down_text
         assert "! !" not in down_text
 
         warned = _render_status(

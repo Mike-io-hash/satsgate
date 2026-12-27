@@ -251,6 +251,13 @@ def maybe_register_existing(
         except Exception:
             pass
         return existing
+    if account_store.read_account_key():
+        try:
+            from satsgate.machinesync import report
+
+            report(api_url, transport=transport)
+        except Exception:
+            pass
     account_key = account_store.read_account_key()
     if not account_key or not account_key.startswith("sg_"):
         return None

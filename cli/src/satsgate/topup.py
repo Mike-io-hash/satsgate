@@ -723,8 +723,16 @@ def _validate_client(result: _Outcome, console: _Console, transport: Any, api_ur
             result,
             console,
             code="key_rejected",
-            message="The account key was rejected, so nothing was created.",
-            fix="Check the key in ~/.satsgate/account.env, or run satsgate init to open an account.",
+            message=(
+                "This machine's key was rejected, so nothing was created."
+                if str(key).startswith("sgm_")
+                else "The account key was rejected, so nothing was created."
+            ),
+            fix=(
+                "Link this machine again, or run satsgate machines."
+                if str(key).startswith("sgm_")
+                else "Check the key in ~/.satsgate/account.env, or run satsgate init to open an account."
+            ),
             exit_code=3,
         )
     if response.status_code != 200 or not isinstance(body, dict):
@@ -929,8 +937,16 @@ def _map_create_error(
             result,
             console,
             code="key_rejected",
-            message="The account key was rejected, so nothing was created.",
-            fix="Check the key in ~/.satsgate/account.env, or run satsgate init to open an account.",
+            message=(
+                "This machine's key was rejected, so nothing was created."
+                if str(result.account_key).startswith("sgm_")
+                else "The account key was rejected, so nothing was created."
+            ),
+            fix=(
+                "Link this machine again, or run satsgate machines."
+                if str(result.account_key).startswith("sgm_")
+                else "Check the key in ~/.satsgate/account.env, or run satsgate init to open an account."
+            ),
             exit_code=3,
         )
     exit_code = 1 if status >= 500 else 3

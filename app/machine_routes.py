@@ -355,10 +355,22 @@ def v1_machines_self_sync(
         return auth
     machine_id = auth.machine_id
     if machine_id is None:
-        return JSONResponse(
-            status_code=403,
-            content={"ok": False, "error": "machine_key_required", "detail": "This call needs this machine's key."},
-        )
+        if not (body.account_env_path or body.account_env_machine):
+            return JSONResponse(
+                status_code=403,
+                content={"ok": False, "error": "machine_key_required", "detail": "This call needs this machine's key."},
+            )
+        try:
+            db_machines.save_account_env_location(
+                config.DB_PATH,
+                client_id=auth.client.id,
+                machine_name=body.account_env_machine,
+                path=body.account_env_path,
+            )
+            location = db_machines.account_env_location(config.DB_PATH, client_id=auth.client.id)
+        except MachineError as exc:
+            return _error(exc)
+        return {"ok": True, "pending": [], **location}
     try:
         db_machines.save_machine_meta(
             config.DB_PATH,
@@ -388,9 +400,12 @@ def v1_machines_self_sync(
             config.DB_PATH, client_id=auth.client.id, machine_id=int(machine_id)
         )
         location = db_machines.account_env_location(config.DB_PATH, client_id=auth.client.id)
+        listed = db_machines.list_installations(
+            config.DB_PATH, client_id=auth.client.id, project=None, machine_id=int(machine_id)
+        )
     except MachineError as exc:
         return _error(exc)
-    return {"ok": True, "pending": pending, **location}
+    return {"ok": True, "pending": pending, "installations": listed.get("installations") or [], **location}
 
 
 @router.get("/v1/machines")

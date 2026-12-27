@@ -1043,7 +1043,17 @@ def _show_check(console: Console, install: Install, packages: list[dict[str, Any
         lines = [_file_line(item) for item in edits]
         lines.append(f"A copy of each goes to .satsgate/backups/update-{stamp}/")
         lines.append("Your keys, .env and satsgate-proxy.yaml are not touched.")
-        console.card("Files in this folder", lines)
+        from satsgate.chosen import away_from_folder, current
+
+        chosen = current()
+        if chosen is not None and away_from_folder():
+            where = chosen.machine or "this machine"
+            console.say(
+                f"Satsgate and the files init wrote for {chosen.project} will be updated"
+                + (f" on {where}." if chosen.remote else f" in {chosen.folder}.")
+            )
+        else:
+            console.card("Files in this folder", lines)
     shown: list[str] = []
     for item in files:
         sentence = _file_sentence(item)
@@ -1403,7 +1413,7 @@ def finish_payload(root: Path, *, no_files: bool, fetch, stamp: str) -> dict[str
             "warnings": ["files_not_updated"],
             "error": {
                 "code": "files_not_updated",
-                "message": "The files in this folder were not updated.",
+                "message": _files_not_updated_message(),
                 "fix": "satsgate update",
             },
         }
@@ -1483,10 +1493,28 @@ def _next_for_files(files: list[dict[str, Any]]) -> list[str]:
         elif warning == "image_check_failed":
             add(f"Could not check the satsgate-proxy {target} image on GHCR. Run satsgate update again later.")
         elif warning == "files_not_updated":
-            add("Run satsgate update again to update the files in this folder.")
+            add(_files_not_updated_retry())
         elif warning == "file_not_recognized":
             add(_file_sentence(item))
     return steps
+
+
+def _files_not_updated_message() -> str:
+    from satsgate.chosen import away_from_folder, current
+
+    chosen = current()
+    if chosen is not None and away_from_folder() and chosen.project:
+        return f"The files init wrote for {chosen.project} were not updated."
+    return "The files in this folder were not updated."
+
+
+def _files_not_updated_retry() -> str:
+    from satsgate.chosen import away_from_folder, current
+
+    chosen = current()
+    if chosen is not None and away_from_folder() and chosen.project:
+        return f"Run satsgate update again to update the files init wrote for {chosen.project}."
+    return "Run satsgate update again to update the files in this folder."
 
 
 def _update_command() -> str:
@@ -1761,8 +1789,9 @@ def _close(console, stdout, install, packages, files, versions, latest, warnings
         proxy_up = False
     card, steps, action = redeploy(files, rollback_packages, local_proxy=proxy_up)
     steps = [*steps, *_next_for_files(files)]
-    if "files_not_updated" in warnings and not any("update the files in this folder" in step for step in steps):
-        steps.append("Run satsgate update again to update the files in this folder.")
+    retry = _files_not_updated_retry()
+    if "files_not_updated" in warnings and retry not in steps:
+        steps.append(retry)
     if card:
         console.card("Deploy the new version", card)
     body = _body(

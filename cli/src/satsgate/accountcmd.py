@@ -31,16 +31,53 @@ def _account_env_location(api_url: str, key: str, transport: Any) -> dict[str, A
     try:
         status, data = request(api_url, "GET", "/v1/client", key=key, transport=transport)
         if status < 400 and isinstance(data, dict):
-            return {
+            location = {
                 "account_env_machine": data.get("account_env_machine"),
                 "account_env_path": data.get("account_env_path"),
             }
+            location.update(_account_env_machine_prefix(api_url, key, location.get("account_env_machine"), transport))
+            return location
     except Exception:
         return {}
     return {}
 
 
-def _location_card_lines(location: dict[str, Any], prefix: str) -> list[str]:
+def _account_env_machine_prefix(api_url: str, key: str, machine_name: Any, transport: Any) -> dict[str, Any]:
+    if not machine_name:
+        return {}
+    try:
+        status, data = request(api_url, "GET", "/v1/machines", key=key, transport=transport)
+    except Exception:
+        return {}
+    if status >= 400 or not isinstance(data, dict):
+        return {}
+    wanted = str(machine_name)
+    for item in data.get("machines") or []:
+        if isinstance(item, dict) and str(item.get("name") or "") == wanted:
+            return {
+                "invocation_style": item.get("invocation_style"),
+                "python_command": item.get("python_command"),
+            }
+    return {}
+
+
+def _rotate_command_lines(location: dict[str, Any]) -> list[str]:
+    style = location.get("invocation_style")
+    python_command = location.get("python_command")
+    prefix = invocation.cli_for_machine(style, python_command, fallback_both=not style)
+    if isinstance(prefix, list):
+        py = python_command or "python"
+        return [
+            "  With uvx:",
+            "    uvx satsgate account rotate-key",
+            "  With pip (use python3 if python is not found):",
+            f"    {py} -m satsgate account rotate-key",
+        ]
+    return [f"  {prefix} account rotate-key"]
+
+
+def _location_card_lines(location: dict[str, Any], prefix: str | None = None) -> list[str]:
+    del prefix
     machine = location.get("account_env_machine")
     folder = location.get("account_env_path")
     lines = [
@@ -48,6 +85,7 @@ def _location_card_lines(location: dict[str, Any], prefix: str) -> list[str]:
         "which is not on this machine.",
         "",
     ]
+    commands = _rotate_command_lines(location)
     if machine and folder:
         path = str(folder).rstrip("/\\")
         lines.extend(
@@ -58,17 +96,28 @@ def _location_card_lines(location: dict[str, Any], prefix: str) -> list[str]:
                 f"  File:    {path}/account.env" if "\\" not in path else f"  File:    {path}\\account.env",
                 "",
                 f"Run this command on {machine}:",
-                f"  {prefix} account rotate-key",
+                *commands,
             ]
         )
     else:
-        lines.extend(
-            [
-                f"Run {prefix} account rotate-key on the machine that holds",
-                "~/.satsgate/account.env. Once that machine connects to Satsgate, its",
-                "name and folder path will appear here automatically.",
-            ]
-        )
+        shown = commands[0].strip() if len(commands) == 1 else None
+        if shown:
+            lines.extend(
+                [
+                    f"Run {shown} on the machine that holds",
+                    "~/.satsgate/account.env. Once that machine connects to Satsgate, its",
+                    "name and folder path will appear here automatically.",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "Run one of these on the machine that holds ~/.satsgate/account.env:",
+                    *commands,
+                    "Once that machine connects to Satsgate, its name and folder path",
+                    "will appear here automatically.",
+                ]
+            )
     return lines
 
 
@@ -192,9 +241,10 @@ def run_account(
             if not isinstance(new_key, str) or not new_key.startswith("sgm_"):
                 return _emit(console, _fail("bad_api_key", "The core did not return a machine key.", f"{prefix} account", 1), human=human, stdout=stdout)
             update_machine_key(new_key)
-            location = _account_env_location(api_url, key, transport)
+            location = _account_env_location(api_url, new_key, transport)
             lines = ["Only this machine's key was rotated. Your other machines keep working."]
-            lines.extend(_location_card_lines(location, prefix))
+            if not (human and console.ui.rich):
+                lines.extend(_location_card_lines(location))
             body = _body(
                 ok=True,
                 exit_code=0,
@@ -204,7 +254,10 @@ def run_account(
                 _lines=lines,
             )
             if human and console.ui.rich:
-                console._write(console.stdout, console.ui.card("Global account key (sg_) required", _location_card_lines(location, prefix), tone="orange"))
+                console.say(lines[0])
+                console._write(console.stdout, console.ui.card("Global account key (sg_) required", _location_card_lines(location), tone="orange"))
+                emit_menu(console)
+                return 0
             return _emit(console, body, human=human, stdout=stdout)
         try:
             status, data = request(api_url, "POST", "/v1/client/api-key/rotate", key=key, transport=transport)
@@ -265,7 +318,9 @@ def run_account(
             "account_env_machine": info.get("account_env_machine"),
             "account_env_path": info.get("account_env_path"),
         }
-        lines.extend(_location_card_lines(location, prefix))
+        location.update(_account_env_machine_prefix(api_url, key, location.get("account_env_machine"), transport))
+        if not (human and console.ui.rich):
+            lines.extend(_location_card_lines(location))
     body = _body(
         ok=True,
         exit_code=0,
@@ -293,7 +348,7 @@ def run_account(
             if location:
                 console._write(
                     console.stdout,
-                    console.ui.card("Global account key (sg_) required", _location_card_lines(location, prefix), tone="orange"),
+                    console.ui.card("Global account key (sg_) required", _location_card_lines(location), tone="orange"),
                 )
             emit_menu(console)
             return 0

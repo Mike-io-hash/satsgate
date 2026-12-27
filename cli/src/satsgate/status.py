@@ -1267,6 +1267,21 @@ def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) 
             add([ui.paint("yellow", ui.warn) + " " + ui.inline(status)])
         else:
             add(ui.line(status))
+    proxy = body.get("proxy") if isinstance(body.get("proxy"), dict) else None
+    if body.get("mode") not in {"protect", "sdk", "gate"} and proxy is not None and proxy.get("running") is False:
+        from satsgate.startcard import proxy_run_location_lines
+
+        config = body.get("_config") or "satsgate-proxy.yaml"
+        add(
+            ui.card(
+                "To start charging",
+                [
+                    "Proxy is not running yet.",
+                    *proxy_run_location_lines(f"{invocation.proxy()} --config {config}"),
+                ],
+                tone="cyan",
+            )
+        )
     return rows
 
 
@@ -1493,7 +1508,12 @@ def _status_line(body: dict[str, Any]) -> str:
     proxy = body.get("proxy") if isinstance(body.get("proxy"), dict) else None
     if mode not in {"protect", "sdk", "gate"} and proxy is not None and proxy.get("running") is False:
         config = body.get("_config") or "satsgate-proxy.yaml"
-        return f"! Status: not charging. The proxy is not running. Start it: {invocation.proxy()} --config {config}"
+        command = f"{invocation.proxy()} --config {config}"
+        return (
+            "! Status: not charging. The proxy is not running yet. "
+            "Open a separate terminal window (not this menu), go to the project folder, and run: "
+            f"{command}"
+        )
     if mode in {"protect", "sdk"}:
         return "! Status: app not checked"
     sites = body.get("sites") if isinstance(body.get("sites"), dict) else None

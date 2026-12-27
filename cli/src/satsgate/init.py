@@ -877,7 +877,16 @@ def _flush_closing(console: _Console, run: _Run) -> None:
     emit_card("Where your service runs", _where_service_runs_lines(run), tone="cyan")
     emit_lines(buckets.get("plain") or [])
     if run.mode == "proxy":
-        emit_card("To start charging", buckets.get("start") or [])
+        start_lines = list(buckets.get("start") or [])
+        command = str(run.start_command or start_command())
+        from satsgate.startcard import proxy_run_location_lines
+
+        start_lines = [
+            "Proxy is not running yet.",
+            *proxy_run_location_lines(command),
+            *start_lines,
+        ]
+        emit_card("To start charging", start_lines)
         emit_card("Optional", buckets.get("opt") or [])
     elif run.mode != "gate":
         emit_lines(buckets.get("steps") or [])
@@ -1231,7 +1240,11 @@ def _validate_saved_key(run: _Run, api_url: str, key: str, transport: Any) -> di
                 run,
                 code="account_key_rejected",
                 step="read_account",
-                message="The saved account key was rejected. Refusing to open another account.",
+                message=(
+                    "This machine's key was rejected. Refusing to open another account."
+                    if str(key).startswith("sgm_")
+                    else "The saved account key was rejected. Refusing to open another account."
+                ),
                 exit_code=3,
                 status="account_key_rejected",
             )
@@ -3653,9 +3666,14 @@ def _where_service_runs_lines(run: _Run) -> list[str]:
     else:
         first = "On this machine: start the proxy here."
         command = run.start_command or start_command()
+    from satsgate.startcard import proxy_run_location_lines
+
+    proxy_here = run.mode not in {"protect", "sdk", "gate"} and not (
+        getattr(options, "target", None) in {"fly", "cloudflare"} or run.on_fly or run.on_cloudflare
+    )
     lines = [
         first,
-        f"  {command}",
+        *(proxy_run_location_lines(str(command)) if proxy_here else [f"  {command}"]),
         "",
         "On another server: run init in the project folder on that server.",
         "If you already have a Satsgate account, init will show a code to link that",
@@ -5203,11 +5221,16 @@ def _note_running_price(run: _Run, console: _Console, settings: Settings, transp
         return
 
 
+def _session_or_account_key(root: Path) -> str:
+    from satsgate.machine_store import read_session_key
+
+    return read_session_key() or _read_account_key(_account_path(root)) or ""
+
+
 def _folder_configured(root: Path, options: InitOptions, existing: _Existing) -> bool:
     if not account_store.is_project(root):
         return False
-    account = _account_path(root)
-    if not account.is_file() or account.is_symlink() or not _read_account_key(account):
+    if not _session_or_account_key(root):
         return False
     mode = options.mode or "proxy"
     if mode == "gate":
@@ -5267,7 +5290,7 @@ def _focused_address(
 ) -> bool:
     run.focused = "address"
     sdk_transport, _proxy = _split_transport(transport)
-    key = _read_account_key(_account_path(root)) or ""
+    key = _session_or_account_key(root)
     info = _validate_saved_key(run, run.api_url, key, sdk_transport)
     if run.exit_code != 0 or not isinstance(info, dict):
         return True
@@ -5441,7 +5464,7 @@ def _focused_usdc(
 ) -> bool:
     run.focused = "usdc"
     sdk_transport, _proxy = _split_transport(transport)
-    key = _read_account_key(_account_path(root)) or ""
+    key = _session_or_account_key(root)
     info = _validate_saved_key(run, run.api_url, key, sdk_transport)
     if run.exit_code != 0 or not isinstance(info, dict):
         return True
@@ -5523,7 +5546,7 @@ def _focused_summary(
 ) -> bool:
     run.focused = "summary"
     sdk_transport, _proxy = _split_transport(transport)
-    key = _read_account_key(_account_path(root)) or ""
+    key = _session_or_account_key(root)
     info = _validate_saved_key(run, run.api_url, key, sdk_transport)
     if run.exit_code != 0 or not isinstance(info, dict):
         return True
@@ -5772,9 +5795,17 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.kind_locked = True
     if _in_home(root) and not account_store.is_project(root):
         prefix = invocation.cli()
-        if account_store.read_account_key():
+        from satsgate.machine_store import read_machine_key
+
+        linked = bool(read_machine_key()) and not account_store.read_account_key()
+        if account_store.read_account_key() or linked:
+            saved = (
+                "Satsgate files are saved in ~/.satsgate, so this folder cannot also be a project."
+                if linked
+                else "Your Satsgate account is saved here, so this folder cannot also be a project."
+            )
             human_message = (
-                "! You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project.\n"
+                f"! You are in your home folder. {saved}\n"
                 "To manage your existing projects, open the SATSGATE DASHBOARD:\n"
                 f"  {prefix}\n"
                 "To add a new project, open its folder and run init there:\n"
@@ -5790,8 +5821,13 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 "  satsgate init"
             )
         json_message = (
-            "You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project. "
-            "Open your project folder and run init there."
+            "You are in your home folder. "
+            + (
+                "Satsgate files are saved in ~/.satsgate, so this folder cannot also be a project. "
+                if linked
+                else "Your Satsgate account is saved here, so this folder cannot also be a project. "
+            )
+            + "Open your project folder and run init there."
         )
         _fail(
             run,

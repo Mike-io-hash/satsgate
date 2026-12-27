@@ -409,9 +409,12 @@ def _project_menu_rows(info: dict | None = None) -> tuple[tuple[str, str], ...]:
             service = f" [{url}]"
     for name, summary in PROJECT_MENU_ROWS:
         if name == "redetect":
-            rows.append((name, _redetect_summary() + (service if service and "[" not in _redetect_summary() else "")))
-            if service and "[" not in rows[-1][1]:
-                rows[-1] = (name, rows[-1][1] + service)
+            if isinstance(info, dict):
+                kind = str(info.get("kind") or ((info.get("config") or {}) if isinstance(info.get("config"), dict) else {}).get("kind") or "")
+                verb = "Detect tools again" if kind == "mcp" else "Detect routes again"
+                rows.append((name, f"{verb}{service}"))
+            else:
+                rows.append((name, _redetect_summary()))
         elif name == "service-url":
             rows.append((name, f"Change service address{service}"))
         else:

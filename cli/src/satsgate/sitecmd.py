@@ -228,7 +228,7 @@ def run_site(
     if response.status_code in {401, 403}:
         return _emit(
             console,
-            _body(status="attention", exit_code=3, error={"code": "account_key_rejected", "message": "The saved account key was rejected.", "fix": f"{invocation.cli()} init --mode gate"}),
+            _body(status="attention", exit_code=3, error={"code": "account_key_rejected", "message": __import__("satsgate.keylabel", fromlist=["rejected_message"]).rejected_message(key, saved=True), "fix": f"{invocation.cli()} init --mode gate"}),
             human=human,
             stdout=stdout,
         )

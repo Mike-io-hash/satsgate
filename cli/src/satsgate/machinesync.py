@@ -27,7 +27,7 @@ def installed_versions() -> dict[str, str]:
     return found
 
 
-def local_docker_flags() -> list[dict[str, Any]]:
+def local_docker_flags(*, transport: Any = None) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     machine = machine_store.read_machine()
     machine_id = int(machine["id"]) if machine and machine.get("id") is not None else None
@@ -40,7 +40,7 @@ def local_docker_flags() -> list[dict[str, Any]]:
         if not path.is_dir():
             continue
         installation_id = machines._installation_id_for(
-            api_url, key, project=name, machine_id=machine_id
+            api_url, key, project=name, machine_id=machine_id, transport=transport
         )
         if installation_id is None:
             continue
@@ -55,7 +55,7 @@ def local_docker_flags() -> list[dict[str, Any]]:
 
 def report(api_url: str | None = None, *, transport: Any = None) -> dict[str, Any] | None:
     """Tell Satsgate how this machine runs commands. Older cores that lack the route are ignored."""
-    key = machine_store.read_machine_key()
+    key = machine_store.read_machine_key() or account_store.read_account_key()
     if not key:
         return None
     url = resolve_core_url(api_url)
@@ -63,7 +63,7 @@ def report(api_url: str | None = None, *, transport: Any = None) -> dict[str, An
         "invocation_style": invocation.style() or invocation.detect(),
         "python_command": invocation.python_bin(),
         "versions": installed_versions(),
-        "installations": local_docker_flags(),
+        "installations": local_docker_flags(transport=transport),
     }
     account_path = account_store.account_path()
     if account_path.is_file() and not account_path.is_symlink():
@@ -78,29 +78,70 @@ def report(api_url: str | None = None, *, transport: Any = None) -> dict[str, An
         return None
     if status >= 400:
         return None
-    apply_pending(url, key, data, transport=transport)
-    apply_remote_renames()
+    if machine_store.read_machine_key():
+        apply_pending(url, key, data, transport=transport)
+        apply_remote_renames(data, api_url=url, key=key, transport=transport)
     return data
 
 
-def apply_remote_renames() -> None:
+def apply_remote_renames(payload: dict[str, Any] | None = None, *, api_url: str | None = None, key: str | None = None, transport: Any = None) -> None:
     """Keep local projects.json and .satsgate/project.json aligned with Satsgate after a remote rename."""
     mapping = account_store.read_projects()
     if not mapping:
         return
-    # Local folder names stay; the saved project name inside each folder is updated from the folder record.
+    server_names: dict[str, str] = {}
+    installations = []
+    if isinstance(payload, dict) and isinstance(payload.get("installations"), list):
+        installations = payload["installations"]
+    elif key:
+        try:
+            status, body = machines.keyed(
+                resolve_core_url(api_url), "GET", "/v1/installations", key=key, transport=transport
+            )
+            if status < 400 and isinstance(body, dict):
+                installations = body.get("installations") or []
+        except Exception:
+            installations = []
+    machine = machine_store.read_machine() or {}
+    machine_id = machine.get("id")
+    by_id: dict[int, str] = {}
+    for item in installations:
+        if not isinstance(item, dict):
+            continue
+        if machine_id is not None and item.get("machine_id") not in {None, machine_id}:
+            continue
+        project = str(item.get("project") or "")
+        if project:
+            server_names[project] = project
+        if item.get("project_id") is not None and project:
+            by_id[int(item["project_id"])] = project
+    updated: dict[str, str] = {}
     for name, folder in list(mapping.items()):
         path = Path(folder)
         if not path.is_dir():
+            updated[name] = folder
             continue
         recorded = account_store.read_project(path) or {}
-        saved = str(recorded.get("name") or "")
-        if saved and saved != name:
-            recorded["name"] = name
+        saved = str(recorded.get("name") or name)
+        current = None
+        if recorded.get("id") is not None:
+            try:
+                current = by_id.get(int(recorded["id"]))
+            except (TypeError, ValueError):
+                current = None
+        current = current or server_names.get(saved) or server_names.get(name) or name
+        if current != saved:
+            recorded["name"] = current
             try:
                 account_store.write_project(path, recorded)
             except Exception:
-                continue
+                pass
+        updated[current] = folder
+    if updated != mapping:
+        try:
+            account_store.write_projects(updated)
+        except Exception:
+            return
 
 
 def apply_pending(api_url: str, key: str, payload: dict[str, Any] | None, *, transport: Any = None) -> None:

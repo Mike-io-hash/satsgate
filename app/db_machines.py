@@ -1654,6 +1654,7 @@ def list_installations(db_path: str, *, client_id: int, project: str | None, mac
                 {
                     "id": int(row["id"]),
                     "project": row["project_name"],
+                    "project_id": int(row["project_id"]),
                     "machine_id": int(row["machine_id"]),
                     "machine_name": row["machine_name"],
                     "config_revision": 0 if stored is None else int(stored["revision"]),

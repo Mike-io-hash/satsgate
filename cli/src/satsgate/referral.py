@@ -324,6 +324,7 @@ def share_command_lines(body: dict) -> list[str]:
         if not inserted:
             shown.append("cd your-project-folder")
         lines.extend(f"  {part}" for part in shown)
+        lines.append("  If python is not found, use python3 on macOS and Linux, or py on Windows.")
         return lines
     install = body.get("install")
     if isinstance(install, str) and install:
@@ -457,10 +458,10 @@ def _use(console: _Console, api_url: str, key: str, code: str, transport: Any) -
     except httpx.HTTPError as exc:
         return _network(console, exc, api_url)
     except SatsgateError as exc:
-        return _rejected_or_error(console, exc)
+        return _rejected_or_error(console, exc, key)
     status_code = int(outcome.get("status_code") or 0)
     if status_code == 401:
-        return _rejected(console, outcome.get("body") or {})
+        return _rejected(console, outcome.get("body") or {}, key)
     if status_code == 403:
         data = outcome.get("body") or {}
         error = data.get("error") if isinstance(data.get("error"), str) else "request_failed"
@@ -505,7 +506,7 @@ def _show(console: _Console, api_url: str, key: str, transport: Any) -> int:
         return _network(console, exc, api_url)
     data = _read_json(response)
     if response.status_code in {401, 403}:
-        return _rejected(console, data)
+        return _rejected(console, data, key)
     if _old_core(response, data):
         return _emit(console, human_lines_out=[DISABLED_DETAIL, DISABLED_FIX], payload=_disabled_error(), exit_code=1)
     if response.status_code == 200 and data.get("ok") is True:
@@ -537,19 +538,22 @@ def _network(console: _Console, exc: BaseException, api_url: str) -> int:
     )
 
 
-def _rejected(console: _Console, data: dict) -> int:
+def _rejected(console: _Console, data: dict, key: str | None = None) -> int:
+    from satsgate.keylabel import rejected_message
+
     error = data.get("error") if isinstance(data.get("error"), str) else "request_failed"
+    detail = rejected_message(key) if key else REJECTED_DETAIL
     return _emit(
         console,
-        human_lines_out=[REJECTED_DETAIL],
-        payload=_error_body(exit_code=3, error=error, detail=REJECTED_DETAIL, fix=REJECTED_FIX),
+        human_lines_out=[detail],
+        payload=_error_body(exit_code=3, error=error, detail=detail, fix=REJECTED_FIX),
         exit_code=3,
     )
 
 
-def _rejected_or_error(console: _Console, exc: SatsgateError) -> int:
+def _rejected_or_error(console: _Console, exc: SatsgateError, key: str | None = None) -> int:
     if exc.status_code in {401, 403}:
-        return _rejected(console, exc.data or {})
+        return _rejected(console, exc.data or {}, key)
     return _emit(
         console,
         human_lines_out=[str(exc)],
