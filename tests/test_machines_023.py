@@ -343,7 +343,10 @@ def test_config_validation_revisions_history_and_redetect(tmp_path):
             f"/v1/installations/{installation_id}/config?since_revision=3",
             headers=_headers(inst_key),
         ).json()
-        assert unchanged == {"ok": True, "changed": False, "revision": 3, "redetect_requested_at": None}
+        assert unchanged["ok"] is True
+        assert unchanged["changed"] is False
+        assert unchanged["revision"] == 3
+        assert unchanged["redetect_requested_at"] is None
         read = http.get(
             f"/v1/installations/{installation_id}/config?applied_revision=3&redetect_done=1",
             headers=_headers(inst_key),

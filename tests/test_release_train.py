@@ -34,10 +34,10 @@ def _check_tag():
 def test_rl_1_1_release_tags_match_the_tree() -> None:
     check_tag = _check_tag()
     expected = {
-        "proxy-v0.22.0": ("satsgate-proxy", "0.22.0"),
-        "mcp-v0.15.1": ("satsgate-mcp", "0.15.1"),
-        "satsgate-v0.19.1": ("satsgate", "0.19.1"),
-        "sdk-v0.12.0": ("satsgate-sdk", "0.12.0"),
+        "proxy-v0.22.1": ("satsgate-proxy", "0.22.1"),
+        "mcp-v0.15.2": ("satsgate-mcp", "0.15.2"),
+        "satsgate-v0.19.2": ("satsgate", "0.19.2"),
+        "sdk-v0.12.1": ("satsgate-sdk", "0.12.1"),
     }
     for tag, (dist, version) in expected.items():
         fields = check_tag.evaluate(tag, ROOT)
@@ -65,13 +65,19 @@ def test_rl_1_4_changelog_promotes_the_unreleased_entry() -> None:
     unreleased = text.split("## [Unreleased]\n", 1)[1]
     rest = unreleased.lstrip("\n")
     heading, after = rest.split("\n", 1)
-    assert heading == "## [0.23.2] - 2026-12-24"
-    core, after = after.split("## [Package release] - 2026-12-24\n", 1)
-    assert "GET /" in core
+    assert heading == "## [0.23.3] - 2026-12-27"
+    core, after = after.split("## [Package release] - 2026-12-27\n", 1)
+    assert "account.env" in core
     assert "## [" not in core
-    cli, after = after.split("## [Landing page] - 2026-12-24\n", 1)
-    assert "0.19.1" in cli
+    cli, after = after.split("## [0.23.2] - 2026-12-24\n", 1)
+    assert "0.19.2" in cli
     assert "## [" not in cli
+    previous_core, after = after.split("## [Package release] - 2026-12-24\n", 1)
+    assert "GET /" in previous_core
+    assert "## [" not in previous_core
+    previous_cli, after = after.split("## [Landing page] - 2026-12-24\n", 1)
+    assert "0.19.1" in previous_cli
+    assert "## [" not in previous_cli
     landing_now, after = after.split("## [0.23.1] - 2026-12-23\n", 1)
     assert "run `init` on the machine where the project runs" in landing_now
     assert "## [" not in landing_now

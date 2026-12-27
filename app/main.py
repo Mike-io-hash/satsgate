@@ -759,6 +759,9 @@ def v1_client(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
         "terms_url": config.TERMS_URL or None,
         **terms_mod.standing(client.id),
     }
+    from . import db_machines
+
+    body.update(db_machines.account_env_location(config.DB_PATH, client_id=client.id))
     from .db_projects import list_projects
 
     body["projects"] = list_projects(config.DB_PATH, client_id=client.id)

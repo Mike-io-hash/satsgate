@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.3] - 2026-12-27
+
+Core 0.23.3. Per-machine invocation metadata, per-installation Docker and pending requests, and the saved `account.env` location (machine name and folder path only). Additive database migration. No new environment variables.
+
+### Added
+- Machines may report how Satsgate is invoked (`uvx`, `module`, or `script`), whether `python` exists, and installed package versions. Older clients that omit these fields keep working.
+- Each installation may report whether it uses Docker Compose. `GET /v1/installations` includes saved `mode`, `kind`, `uses_docker`, and the installation `last_seen_at`.
+- Pending `update`, Fly/Cloudflare deploy-file, and project-key rotation requests are stored per installation and applied when that machine next runs Satsgate or when that installation polls.
+- The account stores the machine name and folder path of `~/.satsgate/account.env`. The `sg_` key itself is never stored or returned. Existing accounts backfill this the next time the machine that holds `account.env` talks to Satsgate.
+- `GET /v1/client` includes `account_env_machine` and `account_env_path` when they have been saved.
+
+## [Package release] - 2026-12-27
+
+CLI `satsgate` 0.19.2, `satsgate-proxy` 0.22.1, `satsgate-sdk` 0.12.1, and `satsgate-mcp` 0.15.2. Unified 11-option Project Menu from any linked machine, per-machine command prefixes, machine-key commands, and the `account.env` location card. Hosted gate stays at 0.15.9.
+
+### Added
+- The complete Project Menu has 11 options. Options 1–9 keep their numbers; 10 is `service-url` and 11 is `rename`. Any linked machine opens that menu for any project without entering the project folder.
+- A cyan Start Card explains how to start a stopped service. Docker Compose installations show the compose command. `gate` mode omits the card.
+- `satsgate rename` and `satsgate service-url` are first-class commands and accept `--project` and `--machine`.
+- Commands that run on a project's machine use that machine's saved prefix, including `python3` when `python` is not installed there.
+- Linked machines can run `email`, `referral`, `topup`, `site`, `try`, and `try --check` with the machine key (`sgm_`) when `account.env` is absent.
+- On a machine without `account.env`, the `a) account` screen and `account rotate-key` show where the global `account.env` is saved.
+
+### Changed
+- Price, `service-url`, and `rename` notices follow this installation's last polling signal. A stopped service is never described as the machine being offline.
+- Current proxy, `protect`, and SDK apps apply saved prices while they run. Restart or redeploy is reserved for an older version or a manual file edit.
+- Unpaid `topup` invoices are saved in `~/.satsgate`. `try` pending payments away from the project folder are saved there too.
+- Dashboard project rows are one per machine. Mode and kind come from the saved installation config.
+
 ## [0.23.2] - 2026-12-24
 
 Core 0.23.2. `GET /` returns a short JSON guide, and the 402 `powered_by` block adds `run_in`, `referral_bonus`, and `agent_docs`. No database schema change and no new environment variables.

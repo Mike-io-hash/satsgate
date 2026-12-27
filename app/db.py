@@ -1121,6 +1121,23 @@ def _migrate_machines(conn: sqlite3.Connection) -> None:
     _add_column(conn, "api_keys", "installation_id", "ALTER TABLE api_keys ADD COLUMN installation_id INTEGER")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_machine ON api_keys(machine_id, revoked_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_installation ON api_keys(installation_id, revoked_at)")
+    # 0.23.3: per-machine invocation, per-installation Docker/pending requests, account.env location.
+    # Additive and nullable. Older clients that omit the new fields keep working.
+    _add_column(conn, "machines", "invocation_style", "ALTER TABLE machines ADD COLUMN invocation_style TEXT")
+    _add_column(conn, "machines", "python_command", "ALTER TABLE machines ADD COLUMN python_command TEXT")
+    _add_column(conn, "machines", "versions_json", "ALTER TABLE machines ADD COLUMN versions_json TEXT")
+    _add_column(conn, "installations", "uses_docker", "ALTER TABLE installations ADD COLUMN uses_docker INTEGER")
+    _add_column(conn, "installations", "update_requested_at", "ALTER TABLE installations ADD COLUMN update_requested_at INTEGER")
+    _add_column(conn, "installations", "update_no_files", "ALTER TABLE installations ADD COLUMN update_no_files INTEGER")
+    _add_column(conn, "installations", "deploy_target", "ALTER TABLE installations ADD COLUMN deploy_target TEXT")
+    _add_column(
+        conn,
+        "installations",
+        "rotate_key_requested_at",
+        "ALTER TABLE installations ADD COLUMN rotate_key_requested_at INTEGER",
+    )
+    _add_column(conn, "clients", "account_env_machine", "ALTER TABLE clients ADD COLUMN account_env_machine TEXT")
+    _add_column(conn, "clients", "account_env_path", "ALTER TABLE clients ADD COLUMN account_env_path TEXT")
 
 
 def hash_api_key(api_key: str) -> str:
