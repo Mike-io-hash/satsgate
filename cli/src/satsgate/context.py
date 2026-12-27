@@ -63,8 +63,8 @@ def require_account_key() -> str:
     raise ContextError(
         3,
         "account_key_needed",
-        "This command needs your Satsgate account key, which is not on this computer.",
-        "Run it on the computer that has your Satsgate account.",
+        "This command needs your Satsgate account key or a linked machine, and neither is on this computer.",
+        "Link this machine, or run it where ~/.satsgate is saved.",
     )
 
 

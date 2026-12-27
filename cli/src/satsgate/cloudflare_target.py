@@ -353,9 +353,18 @@ def person_lines(
 
 
 def price_step(step: str) -> str:
-    """The closing price line says redeploy, not restart: the prices file is uploaded with the Worker."""
+    """The closing price line says redeploy: the prices file is uploaded with the Worker."""
+    if "satsgate price" not in step:
+        return step
+    live_bits = (
+        " With a project key (sgp_) and the prices file, current protect and SDK apps apply saved prices live without a restart. Restart only for an older version or a manual file edit.",
+        " With a project key (sgp_), current SDK apps apply saved prices live without a restart. Restart only for an older version or a manual file edit.",
+    )
+    for bit in live_bits:
+        if bit in step:
+            return step.replace(bit, f" then redeploy with {DEPLOY}.")
     for ending in ("then restart your app.", "then restart your code."):
-        if "satsgate price" in step and step.endswith(ending):
+        if step.endswith(ending):
             return step[: -len(ending)] + f"then redeploy with {DEPLOY}."
     return step
 

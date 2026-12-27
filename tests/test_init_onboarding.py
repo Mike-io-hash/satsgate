@@ -271,7 +271,7 @@ def test_6c_12_status_lud21_is_a_warning_and_ends_with_a_summary_line(tmp_path: 
         status_core.close()
     assert code == 0 and body["status"] == "ok" and "lud21_not_supported" in body["warnings"]
     lines = _human_lines(body)
-    assert lines[0].startswith("Account ") and "(fingerprint " in lines[0]
+    assert (lines[0].startswith("Account ") or lines[0].startswith("This machine ")) and "(fingerprint " in lines[0]
     assert lines[-1] == "Status: OK."
     assert "lud21_not_supported" not in "\n".join(lines)
     assert any("LUD-21" in line for line in lines)

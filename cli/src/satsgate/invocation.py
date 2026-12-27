@@ -18,19 +18,72 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence, TextIO
 
 STYLES = ("uvx", "module", "script")
-CLI = {"uvx": "uvx satsgate", "module": "python -m satsgate", "script": "satsgate"}
-PROXY = {"uvx": "uvx satsgate-proxy", "module": "python -m satsgate_proxy", "script": "satsgate-proxy"}
 
-_SUBCOMMANDS = "init|try|topup|status|price|referral|help|update|email|site|menu|project|account|usdc"
+_SUBCOMMANDS = (
+    "init|try|topup|status|price|referral|help|update|email|site|menu|project|account|usdc|"
+    "machines|redetect|rename|service-url"
+)
 # "satsgate init", "uvx satsgate init", "python -m satsgate init". Not "pip install satsgate", satsgate.org, a path,
 # or the "python -m satsgate init" that follows "pip install satsgate &&" (that pair is spelled out on purpose).
-_CLI_RE = re.compile(r"(?<![\w./@-])(?<!-m )(?<!&& )(?:uvx |python3? -m )?satsgate(?= (?:" + _SUBCOMMANDS + r")\b)")
+_CLI_RE = re.compile(r"(?<![\w./@-])(?<!-m )(?<!&& )(?:uvx |python3? -m |py -m )?satsgate(?= (?:" + _SUBCOMMANDS + r")\b)")
 _PROXY_RE = re.compile(
     r"(?<![\w./@-])(?<!-m )(?<!&& )(?:uvx (?:--env-file \.env )?)?satsgate-proxy(?= --(?:config|help|version)\b)"
 )
-_PROXY_MODULE_RE = re.compile(r"(?<![\w./@-])(?<!&& )python3? -m satsgate_proxy(?= --)")
+_PROXY_MODULE_RE = re.compile(r"(?<![\w./@-])(?<!&& )(?:python3?|py) -m satsgate_proxy(?= --)")
+_MODULE_RE = re.compile(r"(?<![\w./@-])(?:python3?|py) -m ")
 
 _style: str | None = None
+_python_override: str | None = None
+
+
+def python_bin(
+    *,
+    which: Callable[[str], str | None] | None = None,
+    os_name: str | None = None,
+) -> str:
+    """python when it exists; otherwise python3, or py on Windows."""
+    if _python_override:
+        return _python_override
+    which = shutil.which if which is None else which
+    os_name = os.name if os_name is None else os_name
+    if which("python"):
+        return "python"
+    if which("python3"):
+        return "python3"
+    if os_name == "nt" and which("py"):
+        return "py"
+    return "python3" if os_name != "nt" else "py"
+
+
+def set_python_bin(value: str | None) -> None:
+    global _python_override
+    _python_override = value
+
+
+def module_prefix(python: str | None = None) -> str:
+    return f"{python or python_bin()} -m"
+
+
+def _cli_map(python: str | None = None) -> dict[str, str]:
+    prefix = module_prefix(python)
+    return {"uvx": "uvx satsgate", "module": f"{prefix} satsgate", "script": "satsgate"}
+
+
+def _proxy_map(python: str | None = None) -> dict[str, str]:
+    prefix = module_prefix(python)
+    return {"uvx": "uvx satsgate-proxy", "module": f"{prefix} satsgate_proxy", "script": "satsgate-proxy"}
+
+
+# Historical names kept for tests that read the dicts. Values follow this machine's python.
+CLI = _cli_map()
+PROXY = _proxy_map()
+
+
+def _refresh_maps() -> None:
+    CLI.clear()
+    CLI.update(_cli_map())
+    PROXY.clear()
+    PROXY.update(_proxy_map())
 
 
 def _same_file(a: str, b: str) -> bool:
@@ -76,29 +129,69 @@ def set_style(style: str | None) -> None:
     if style is not None and style not in STYLES:
         raise ValueError(f"unknown invocation style {style!r}")
     _style = style
+    _refresh_maps()
 
 
 def style() -> str | None:
     return _style
 
 
-def cli(style_: str | None = None) -> str:
+def cli(style_: str | None = None, *, python: str | None = None) -> str:
     """The command that starts this CLI. Without a style: uvx satsgate (the documented default)."""
-    return CLI[style_ or _style or "uvx"]
+    return _cli_map(python)[style_ or _style or "uvx"]
 
 
-def proxy(style_: str | None = None) -> str:
-    return PROXY[style_ or _style or "uvx"]
+def proxy(style_: str | None = None, *, python: str | None = None) -> str:
+    return _proxy_map(python)[style_ or _style or "uvx"]
+
+
+def cli_for_machine(
+    invocation_style: str | None,
+    python_command: str | None,
+    *,
+    fallback_both: bool = False,
+) -> str | list[str]:
+    """Prefix for a command that will run on the named machine."""
+    if not invocation_style:
+        if fallback_both:
+            py = python_command or "python"
+            return ["uvx satsgate", f"{py} -m satsgate"]
+        return cli()
+    return cli(invocation_style, python=python_command or python_bin())
+
+
+def proxy_for_machine(
+    invocation_style: str | None,
+    python_command: str | None,
+    *,
+    fallback_both: bool = False,
+) -> str | list[str]:
+    if not invocation_style:
+        if fallback_both:
+            py = python_command or "python"
+            return ["uvx satsgate-proxy", f"{py} -m satsgate_proxy"]
+        return proxy()
+    return proxy(invocation_style, python=python_command or python_bin())
+
+
+def rewrite_python(text: str, python: str | None = None) -> str:
+    chosen = python or python_bin()
+    if chosen == "python":
+        return text
+    return _MODULE_RE.sub(f"{chosen} -m ", text)
 
 
 def localize(text: str, style_: str | None = None) -> str:
     """Every satsgate and satsgate-proxy command in text, spelled the way this CLI was started."""
     chosen = style_ or _style
     if chosen is None or "satsgate" not in text:
-        return text
-    text = _CLI_RE.sub(CLI[chosen], text)
-    text = _PROXY_RE.sub(PROXY[chosen], text)
-    return _PROXY_MODULE_RE.sub(PROXY[chosen], text)
+        return rewrite_python(text) if chosen is not None else text
+    maps_cli = _cli_map()
+    maps_proxy = _proxy_map()
+    text = _CLI_RE.sub(maps_cli[chosen], text)
+    text = _PROXY_RE.sub(maps_proxy[chosen], text)
+    text = _PROXY_MODULE_RE.sub(maps_proxy[chosen], text)
+    return rewrite_python(text)
 
 
 class _Localized:

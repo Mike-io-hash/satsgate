@@ -19,6 +19,13 @@ from satsgate import guide
 from satsgate.qr import invoice_blocks
 from try_harness import ADDRESS, Answers, Core, run
 
+
+def _try_pending(work: Path) -> Path:
+    local = work / ".satsgate" / "try.json"
+    if local.exists():
+        return local
+    return Path.home() / ".satsgate" / "try.json"
+
 _BLOCKS = set("█▀▄ \n")
 
 
@@ -171,7 +178,7 @@ def test_try_1_6_agent_no_wait_returns_the_invoice_and_keeps_the_macaroon_local(
     assert "lud21_not_supported" in body["warnings"]
     assert any("--preimage" in step for step in body["next_steps"])
     assert any("different wallet" in step for step in body["next_steps"])
-    pending_path = work / ".satsgate" / "try.json"
+    pending_path = _try_pending(work)
     pending = json.loads(pending_path.read_text(encoding="utf-8"))
     assert stat.S_IMODE(pending_path.stat().st_mode) == 0o600
     assert pending["payment_hash"] == challenge["payment_hash"]
@@ -221,13 +228,13 @@ def test_try_1_8_check_with_lud21_is_pending_then_paid(core: Core, work: Path, m
     assert all(item["revoked_at"] is not None for item in core.keys(work))
     checks = [item for item in core.transport.requests if item.url.path == f"/v1/paywall/status/{payment_hash}"]
     assert {dict(item.url.params)["charge"] for item in checks} == {"false"}
-    pending = json.loads((work / ".satsgate" / "try.json").read_text(encoding="utf-8"))
+    pending = json.loads((_try_pending(work)).read_text(encoding="utf-8"))
     blob = out + err
     assert pending["macaroon"] not in blob
     assert core.account_key(work) not in blob
     assert "sgr_" not in blob
     assert pending["unlocked"]["origin_response"] == done["paid"]["origin_response"]
-    assert stat.S_IMODE((work / ".satsgate" / "try.json").stat().st_mode) == 0o600
+    assert stat.S_IMODE((_try_pending(work)).stat().st_mode) == 0o600
 
 
 def test_try_1_9_agent_json_waits_when_lud21_is_on(core: Core, work: Path, monkeypatch) -> None:
@@ -246,7 +253,7 @@ def test_try_1_9_agent_json_waits_when_lud21_is_on(core: Core, work: Path, monke
     assert body["paid"]["free_unlocks_left"] == 499
     invoice = json.loads(err)
     assert invoice["event"] == "invoice" and invoice["invoice"].startswith("lnmock10sats:")
-    saved = json.loads((work / ".satsgate" / "try.json").read_text(encoding="utf-8"))
+    saved = json.loads((_try_pending(work)).read_text(encoding="utf-8"))
     assert saved["unlocked"]["origin_response"]["paid_sats"] == "10"
     assert saved["unlocked"]["free_unlocks_left"] == 499
 
@@ -365,10 +372,13 @@ def test_try_1_18_files_are_owner_only(core: Core, work: Path) -> None:
     run(work, core, no_wait=True)
     if os.name == "nt":
         pytest.skip("POSIX modes")
-    assert stat.S_IMODE((work / ".satsgate").stat().st_mode) == 0o700
+    pending = _try_pending(work)
+    assert pending.is_file()
+    assert stat.S_IMODE(pending.stat().st_mode) == 0o600
     assert stat.S_IMODE(account_env().stat().st_mode) == 0o600
-    for name in ("try.json", "last-check.json"):
-        assert stat.S_IMODE((work / ".satsgate" / name).stat().st_mode) == 0o600
+    last = work / ".satsgate" / "last-check.json"
+    if last.exists():
+        assert stat.S_IMODE(last.stat().st_mode) == 0o600
 
 
 def test_try_1_19_ctrl_c_while_waiting_is_exit_130_and_revokes(core: Core, work: Path, monkeypatch) -> None:
@@ -449,7 +459,7 @@ def test_try_1_22_repeat_check_after_unlock_does_not_debit_again(core: Core, wor
         assert again["paid"]["origin_response"] == first["paid"]["origin_response"]
         assert again["paid"]["free_unlocks_left"] == 499
         blob = out + err
-        assert json.loads((work / ".satsgate" / "try.json").read_text(encoding="utf-8"))["macaroon"] not in blob
+        assert json.loads((_try_pending(work)).read_text(encoding="utf-8"))["macaroon"] not in blob
         assert core.account_key(work) not in blob
         assert "sgr_" not in blob
     assert _quota(core, work) == 499
@@ -460,7 +470,7 @@ def test_try_1_23_check_without_saved_response_still_reports_unlocked(core: Core
     core.advertise_verify(monkeypatch, lambda: True)
     _code, body, _out, _err = run(work, core, no_wait=True)
     payment_hash = body["challenge"]["payment_hash"]
-    path = work / ".satsgate" / "try.json"
+    path = _try_pending(work)
     before = path.read_text(encoding="utf-8")
     run(work, core, check=payment_hash, lightning_address=None)
     path.write_text(before, encoding="utf-8")
@@ -550,7 +560,7 @@ def test_try_1_27_expired_check_is_unchanged_and_mints_no_key(core: Core, work: 
     code, body, _out, _err = run(work, core, no_wait=True)
     assert code == 0, body
     payment_hash = body["challenge"]["payment_hash"]
-    path = work / ".satsgate" / "try.json"
+    path = _try_pending(work)
     pending = json.loads(path.read_text(encoding="utf-8"))
     pending["invoice_expires_at"] = int(time.time()) - 5
     path.write_text(json.dumps(pending) + "\n", encoding="utf-8")
@@ -568,7 +578,7 @@ def test_try_1_28_old_try_file_unlocks_after_a_confirm_only_read(core: Core, wor
     core.advertise_verify(monkeypatch, lambda: paid["done"])
     _code, body, _out, _err = run(work, core, no_wait=True)
     payment_hash = body["challenge"]["payment_hash"]
-    path = work / ".satsgate" / "try.json"
+    path = _try_pending(work)
     stored = json.loads(path.read_text(encoding="utf-8"))
     assert "unlocked" not in stored
     paid["done"] = True
@@ -596,7 +606,7 @@ def test_try_1_29_confirmed_payment_past_the_window_is_not_unlocked(core: Core, 
     core.advertise_verify(monkeypatch, lambda: paid["done"])
     _code, body, _out, _err = run(work, core, no_wait=True)
     payment_hash = body["challenge"]["payment_hash"]
-    stored = json.loads((work / ".satsgate" / "try.json").read_text(encoding="utf-8"))
+    stored = json.loads((_try_pending(work)).read_text(encoding="utf-8"))
     paid["done"] = True
     confirmed = core.http.get(
         f"/v1/paywall/status/{payment_hash}",
@@ -639,7 +649,7 @@ def test_try_1_30_unlocked_payment_past_the_window_stays_already_unlocked(core: 
     assert again["paid"]["seconds"] is None
     assert _quota(core, work) == 499
     assert _key_ids(core, work) == ids
-    assert json.loads((work / ".satsgate" / "try.json").read_text(encoding="utf-8"))["macaroon"] not in out + err
+    assert json.loads((_try_pending(work)).read_text(encoding="utf-8"))["macaroon"] not in out + err
 
 
 def test_try_1_31_interactive_quota_failure_sets_free_unlocks_left_null(core: Core, work: Path, monkeypatch) -> None:

@@ -56,7 +56,7 @@ export const COPY = {
   confirmedEmail:
     "✓ Email confirmed. You'll get an email about low or zero balance, payout address changes, account key rotation, alert email changes, referral rewards and webhook problems.",
   emailLinkInvalid: 'This link is missing, expired, or already used.',
-  emailLinkNext: 'To get a new one, run: python -m satsgate email you@example.com',
+  emailLinkNext: 'To get a new one, run: python -m satsgate email you@example.com (if python is not found, use python3 on macOS and Linux, or py on Windows)',
   emailConfirmHeading: 'Confirm your alert email',
   emailConfirmButton: 'Confirm email',
   emailConfirmNote: 'If you did not ask for this, close this page. Nothing changes until you confirm.',
@@ -66,7 +66,7 @@ export const COPY = {
 
 export function emailSaveFailed(reason) {
   const text = String(reason || '').replace(/[.。]+$/u, '')
-  return `We couldn't save the email: ${text}. You can add it later with python -m satsgate email you@example.com.`
+  return `We couldn't save the email: ${text}. You can add it later with python -m satsgate email you@example.com (if python is not found, use python3 on macOS and Linux, or py on Windows).`
 }
 
 export function confirmEmailSentence(masked, clientId) {
@@ -80,10 +80,10 @@ export const ERROR_MESSAGES = {
   smart_wallet_not_supported: 'Smart-contract wallets are turned off on this server. Use a regular wallet address you control.',
   smart_wallet_not_on_base: 'This smart wallet is not on Base. Deploy it on Base, or use another wallet.',
   smart_wallet_check_unavailable: 'We could not reach Base to check this wallet. Nothing changed. Try again in a minute.',
-  alert_email_already_set: 'Change it with python -m satsgate email you@example.com.',
-  email_unavailable: 'Alert email is not available on this server. You can add it later with python -m satsgate email you@example.com.',
+  alert_email_already_set: 'Change it with python -m satsgate email you@example.com (if python is not found, use python3 on macOS and Linux, or py on Windows).',
+  email_unavailable: 'Alert email is not available on this server. You can add it later with python -m satsgate email you@example.com (if python is not found, use python3 on macOS and Linux, or py on Windows).',
   invalid_email: 'That does not look like an email address.',
-  connect_link_invalid: 'This link is missing, expired, or already used. Ask for a new one with POST /v1/client/payee/evm/connect using your account key.',
+  connect_link_invalid: 'This link is missing, expired, or already used. Ask for a new one with POST /v1/client/payee/evm/connect using your account key or a machine key.',
   payee_not_allowed: 'This address cannot be used with Satsgate. Use a different wallet address. If you think this is a mistake, write to Satsgate support (see SUPPORT.md in the repository).',
   paid_service_paused: COPY.blockedBefore,
   region_unavailable: "Requests from this region or from Tor aren't accepted. Nothing changed. See https://satsgate.org/terms",

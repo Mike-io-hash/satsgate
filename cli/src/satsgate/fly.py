@@ -506,7 +506,7 @@ def app_known_errors(
 
 APP_NOTES_TAIL = [
     "A DNS warning about AAAA records during fly deploy is harmless: the app uses a shared IPv4 address and is deployed.",
-    ".dockerignore lists .env, .env.* and .satsgate/ so the account key is not uploaded.",
+    ".dockerignore lists .env, .env.* and .satsgate/ so the project key is not uploaded.",
 ]
 
 
@@ -531,7 +531,7 @@ def protect_target(
     if app:
         notes = [
             "Run the commands in this order: fly launch creates the app, the second command keeps your keys out of the build, then the secret, then the deploy.",
-            "fly launch can rewrite .dockerignore. The second command puts .env, .env.* and .satsgate/ back so the account key is not uploaded.",
+            "fly launch can rewrite .dockerignore. The second command puts .env, .env.* and .satsgate/ back so the project key is not uploaded.",
             APP_NOTES_TAIL[0],
             "Your app already runs on Fly? Skip the first two commands and add -a <your-app> to the last two.",
             DEPOT_NOTE,

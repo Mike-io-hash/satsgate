@@ -159,6 +159,38 @@ def hash_poll_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _optional_text(row, name: str) -> str | None:
+    try:
+        value = row[name]
+    except (IndexError, KeyError):
+        return None
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _optional_int(row, name: str) -> int | None:
+    try:
+        value = row[name]
+    except (IndexError, KeyError):
+        return None
+    if value is None:
+        return None
+    return int(value)
+
+
+def _versions_of(row) -> dict | None:
+    raw = _optional_text(row, "versions_json")
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def _machine_view(row) -> dict:
     last_seen = row["last_seen_at"]
     return {
@@ -167,6 +199,9 @@ def _machine_view(row) -> dict:
         "name": row["name"],
         "created_at": int(row["created_at"]),
         "last_seen_at": None if last_seen is None else int(last_seen),
+        "invocation_style": _optional_text(row, "invocation_style"),
+        "python_command": _optional_text(row, "python_command"),
+        "versions": _versions_of(row),
     }
 
 
@@ -1605,14 +1640,34 @@ def list_installations(db_path: str, *, client_id: int, project: str | None, mac
         items = []
         for row in rows:
             stored = _config_row(conn, int(row["id"]))
+            mode = None
+            kind = None
+            if stored is not None:
+                try:
+                    document = json.loads(stored["config_json"])
+                except json.JSONDecodeError:
+                    document = None
+                if isinstance(document, dict):
+                    mode = document.get("mode")
+                    kind = document.get("kind")
             items.append(
                 {
                     "id": int(row["id"]),
                     "project": row["project_name"],
+                    "project_id": int(row["project_id"]),
                     "machine_id": int(row["machine_id"]),
                     "machine_name": row["machine_name"],
                     "config_revision": 0 if stored is None else int(stored["revision"]),
                     "last_seen_at": None if row["last_seen_at"] is None else int(row["last_seen_at"]),
+                    "last_applied_revision": _optional_int(row, "last_applied_revision"),
+                    "mode": mode,
+                    "kind": kind,
+                    "uses_docker": None
+                    if _optional_int(row, "uses_docker") is None
+                    else bool(_optional_int(row, "uses_docker")),
+                    "update_requested_at": _optional_int(row, "update_requested_at"),
+                    "deploy_target": _optional_text(row, "deploy_target"),
+                    "rotate_key_requested_at": _optional_int(row, "rotate_key_requested_at"),
                 }
             )
     return {"ok": True, "installations": items}
@@ -1786,6 +1841,7 @@ def read_config(
                     (int(installation_id),),
                 )
             row = _installation_for_account(conn, client_id, installation_id)
+        pending = _pending_fields(row)
         if since_revision is not None and int(since_revision) == revision:
             return {
                 "ok": True,
@@ -1794,6 +1850,7 @@ def read_config(
                 "redetect_requested_at": None
                 if row["redetect_requested_at"] is None
                 else int(row["redetect_requested_at"]),
+                **pending,
             }
         if stored is None:
             return {
@@ -1807,6 +1864,7 @@ def read_config(
                 "redetect_requested_at": None
                 if row["redetect_requested_at"] is None
                 else int(row["redetect_requested_at"]),
+                **pending,
             }
         return {
             "ok": True,
@@ -1821,6 +1879,7 @@ def read_config(
             "redetect_requested_at": None
             if row["redetect_requested_at"] is None
             else int(row["redetect_requested_at"]),
+            **pending,
         }
 
 
@@ -1945,6 +2004,218 @@ def list_changes(db_path: str, *, client_id: int, installation_id: int) -> dict:
             for item in changes
         ],
     }
+
+
+_STYLES = frozenset({"uvx", "module", "script"})
+_PYTHON_COMMANDS = frozenset({"python", "python3", "py"})
+_DEPLOY_TARGETS = frozenset({"fly", "cloudflare"})
+_REQUEST_KINDS = frozenset({"update", "deploy", "rotate_key"})
+
+
+def _pending_fields(row) -> dict:
+    docker = _optional_int(row, "uses_docker")
+    return {
+        "uses_docker": None if docker is None else bool(docker),
+        "update_requested_at": _optional_int(row, "update_requested_at"),
+        "update_no_files": bool(_optional_int(row, "update_no_files") or 0),
+        "deploy_target": _optional_text(row, "deploy_target"),
+        "rotate_key_requested_at": _optional_int(row, "rotate_key_requested_at"),
+        "last_seen_at": _optional_int(row, "last_seen_at"),
+    }
+
+
+def account_env_location(db_path: str, *, client_id: int) -> dict:
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT account_env_machine, account_env_path FROM clients WHERE id = ?",
+            (int(client_id),),
+        ).fetchone()
+    if row is None:
+        return {"account_env_machine": None, "account_env_path": None}
+    return {
+        "account_env_machine": _optional_text(row, "account_env_machine"),
+        "account_env_path": _optional_text(row, "account_env_path"),
+    }
+
+
+def save_account_env_location(
+    db_path: str,
+    *,
+    client_id: int,
+    machine_name: str | None,
+    path: str | None,
+) -> None:
+    name = (machine_name or "").strip() or None
+    folder = (path or "").strip() or None
+    if name is None and folder is None:
+        return
+    if name is not None and (len(name) > 40 or _reject_controls(name)):
+        raise MachineError("invalid_machine", 400, "Machine name is not valid.", "Send a short machine name.")
+    if folder is not None and (len(folder) > 500 or _reject_controls(folder)):
+        raise MachineError("invalid_path", 400, "Folder path is not valid.", "Send the account.env folder path.")
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            UPDATE clients
+            SET account_env_machine = COALESCE(?, account_env_machine),
+                account_env_path = COALESCE(?, account_env_path)
+            WHERE id = ?
+            """,
+            (name, folder, int(client_id)),
+        )
+
+
+def save_machine_meta(
+    db_path: str,
+    *,
+    client_id: int,
+    machine_id: int,
+    invocation_style: str | None = None,
+    python_command: str | None = None,
+    versions: dict | None = None,
+) -> None:
+    style = (invocation_style or "").strip() or None
+    python = (python_command or "").strip() or None
+    if style is not None and style not in _STYLES:
+        raise MachineError("invalid_invocation", 400, "invocation_style must be uvx, module, or script.", "Send a known invocation style.")
+    if python is not None and python not in _PYTHON_COMMANDS:
+        raise MachineError("invalid_python", 400, "python_command must be python, python3, or py.", "Send python, python3, or py.")
+    versions_json = None
+    if isinstance(versions, dict):
+        cleaned = {}
+        for key, value in versions.items():
+            if isinstance(key, str) and isinstance(value, str) and len(key) <= 40 and len(value) <= 40:
+                cleaned[key] = value
+        versions_json = json.dumps(cleaned, sort_keys=True) if cleaned else None
+    with _connect(db_path) as conn:
+        row = _active_machine(conn, client_id, machine_id)
+        if row is None:
+            raise _machine_missing()
+        conn.execute(
+            """
+            UPDATE machines
+            SET invocation_style = COALESCE(?, invocation_style),
+                python_command = COALESCE(?, python_command),
+                versions_json = COALESCE(?, versions_json)
+            WHERE id = ?
+            """,
+            (style, python, versions_json, int(machine_id)),
+        )
+
+
+def save_installation_docker(
+    db_path: str,
+    *,
+    client_id: int,
+    installation_id: int,
+    uses_docker: bool,
+) -> None:
+    with _connect(db_path) as conn:
+        row = _installation_for_account(conn, client_id, installation_id)
+        if row is None:
+            raise _installation_missing()
+        conn.execute(
+            "UPDATE installations SET uses_docker = ? WHERE id = ?",
+            (1 if uses_docker else 0, int(installation_id)),
+        )
+
+
+def request_installation_action(
+    db_path: str,
+    *,
+    client_id: int,
+    installation_id: int,
+    kind: str,
+    no_files: bool = False,
+    deploy_target: str | None = None,
+) -> dict:
+    if kind not in _REQUEST_KINDS:
+        raise MachineError("invalid_request", 400, "Unknown installation request.", "Use update, deploy, or rotate_key.")
+    if kind == "deploy" and deploy_target not in _DEPLOY_TARGETS:
+        raise MachineError("invalid_request", 400, "deploy_target must be fly or cloudflare.", "Pass fly or cloudflare.")
+    now = _now()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _installation_for_account(conn, client_id, installation_id)
+        if row is None:
+            conn.execute("ROLLBACK")
+            raise _installation_missing()
+        if kind == "update":
+            conn.execute(
+                "UPDATE installations SET update_requested_at = ?, update_no_files = ? WHERE id = ?",
+                (now, 1 if no_files else 0, int(installation_id)),
+            )
+        elif kind == "deploy":
+            conn.execute(
+                "UPDATE installations SET deploy_target = ? WHERE id = ?",
+                (deploy_target, int(installation_id)),
+            )
+        else:
+            conn.execute(
+                "UPDATE installations SET rotate_key_requested_at = ? WHERE id = ?",
+                (now, int(installation_id)),
+            )
+        conn.execute("COMMIT")
+        refreshed = _installation_for_account(conn, client_id, installation_id)
+    return {"ok": True, **_pending_fields(refreshed), "installation_id": int(installation_id), "kind": kind}
+
+
+def clear_installation_action(
+    db_path: str,
+    *,
+    client_id: int,
+    installation_id: int,
+    kind: str,
+) -> dict:
+    if kind not in _REQUEST_KINDS:
+        raise MachineError("invalid_request", 400, "Unknown installation request.", "Use update, deploy, or rotate_key.")
+    with _connect(db_path) as conn:
+        row = _installation_for_account(conn, client_id, installation_id)
+        if row is None:
+            raise _installation_missing()
+        if kind == "update":
+            conn.execute(
+                "UPDATE installations SET update_requested_at = NULL, update_no_files = NULL WHERE id = ?",
+                (int(installation_id),),
+            )
+        elif kind == "deploy":
+            conn.execute("UPDATE installations SET deploy_target = NULL WHERE id = ?", (int(installation_id),))
+        else:
+            conn.execute(
+                "UPDATE installations SET rotate_key_requested_at = NULL WHERE id = ?",
+                (int(installation_id),),
+            )
+    return {"ok": True, "installation_id": int(installation_id), "kind": kind, "cleared": True}
+
+
+def pending_for_machine(db_path: str, *, client_id: int, machine_id: int) -> list[dict]:
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT i.*, p.name AS project_name
+            FROM installations i
+            JOIN projects p ON p.id = i.project_id
+            WHERE i.client_id = ? AND i.machine_id = ? AND i.deleted_at IS NULL
+            ORDER BY i.id ASC
+            """,
+            (int(client_id), int(machine_id)),
+        ).fetchall()
+    pending = []
+    for row in rows:
+        item = {
+            "installation_id": int(row["id"]),
+            "project": row["project_name"],
+            "update_requested_at": _optional_int(row, "update_requested_at"),
+            "update_no_files": bool(_optional_int(row, "update_no_files") or 0),
+            "deploy_target": _optional_text(row, "deploy_target"),
+            "rotate_key_requested_at": _optional_int(row, "rotate_key_requested_at"),
+            "uses_docker": None
+            if _optional_int(row, "uses_docker") is None
+            else bool(_optional_int(row, "uses_docker")),
+        }
+        if item["update_requested_at"] or item["deploy_target"] or item["rotate_key_requested_at"]:
+            pending.append(item)
+    return pending
 
 
 def installation_machine(db_path: str, installation_id: int) -> tuple[int | None, str | None]:

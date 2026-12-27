@@ -273,7 +273,7 @@ _CORE_FIXES = {
         None,
     ),
     "invalid_origin": ("The core refused that URL. Use the https address where buyers reach your API, with no query.", None),
-    "insufficient_scope": ("The saved key cannot manage sites. init uses the account key in .satsgate/account.env.", None),
+    "insufficient_scope": ("The saved key cannot manage sites. init uses the account key or a machine key in ~/.satsgate.", None),
     "rate_limited": (
         "The origin check ran 5 times in the last hour for this site. Wait an hour, then run satsgate init --mode gate again.",
         "satsgate init --mode gate",
@@ -1075,7 +1075,7 @@ def closing_lines(gate: dict, *, human: bool, found_free: int = 0) -> list[str]:
             "",
             "Deploy it with two things: satsgate-gate.json in the folder your server starts from, and SATSGATE_ORIGIN_SECRET "
             "(the value in .env) in its environment; started from this folder, gate_receipts also reads it from ./.env. Your server makes its own .satsgate/ folder there for receipts. "
-            "Do not copy yours: it holds your account key. Then run satsgate init --mode gate again. "
+            "Do not copy yours: it holds your project key. Then run satsgate init --mode gate again. "
             "It checks your server and turns the site on.",
         ]
         return lines

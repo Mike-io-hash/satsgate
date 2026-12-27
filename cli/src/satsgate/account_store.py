@@ -334,5 +334,13 @@ def project_header(root: Path, account_key: str | None = None) -> str | None:
     if recorded:
         mode = str(recorded.get("mode") or mode)
         kind = str(recorded.get("kind") or "api")
+    if not account_key:
+        try:
+            from satsgate.machine_store import read_session_key
+
+            account_key = read_session_key()
+        except Exception:
+            account_key = None
     preview = key_preview(account_key) if account_key else "sg_…"
-    return f"Project {name} · account {preview} · Mode {mode_label(mode, kind)}"
+    label = "this machine" if account_key and str(account_key).startswith("sgm_") else "account"
+    return f"Project {name} · {label} {preview} · Mode {mode_label(mode, kind)}"

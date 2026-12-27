@@ -53,7 +53,7 @@ offer = sg.topup_usdc(usd="1.00")
 
 ## Terms
 
-On a server that asks for it, a new account cannot charge buyers until its owner accepts the Satsgate terms: `paywall_challenge` raises `SatsgateError` 403 `terms_not_accepted`, and the message says what to do. Read the terms at `terms_url` first, because accepting includes the vendor declaration. Then accept once with the account key (since 0.10.3):
+On a server that asks for it, a new account cannot charge buyers until its owner accepts the Satsgate terms: `paywall_challenge` raises `SatsgateError` 403 `terms_not_accepted`, and the message says what to do. Read the terms at `terms_url` first, because accepting includes the vendor declaration. Then accept once with the account key or a machine key (since 0.10.3):
 
 ```python
 print(sg.terms())  # terms_version, terms_accepted, terms_can_charge, terms_grace_until, terms_next_step, terms_url
@@ -104,7 +104,7 @@ print(sg.usage_forecast(lookback_hours=24, buffer_days=7, trigger_hours=24))
 print(sg.usage_daily(days=30))
 print(sg.ledger(limit=50))
 
-# 5) Restricted key for a proxy or MCP server (account key only).
+# 5) Restricted key for a proxy or MCP server (account key or machine key).
 # The secret is in created["api_key"] and is not shown again.
 # created = sg.create_api_key(label="blog-proxy", resource_prefix="blog/")
 # proxy = SatsgateClient(base_url="https://api.satsgate.org", api_key=created["api_key"])
@@ -118,7 +118,7 @@ print(sg.ledger(limit=50))
 from satsgate_sdk import PriceList, SatsgateClient
 
 prices = PriceList.load("satsgate-prices.json")  # written by satsgate init
-sg = SatsgateClient(base_url="https://api.satsgate.org", api_key="sgr_...")
+sg = SatsgateClient(base_url="https://api.satsgate.org", api_key="sgp_...")  # sgr_ in old installations
 
 price = prices.lookup("GET", "/weather")  # None when the request is free
 if price is not None:
@@ -152,13 +152,13 @@ Pass the end buyer's address on every call: `paywall_challenge`, `paywall_verify
 
 ## Restricted keys
 
-`create_api_key`, `list_api_keys`, and `revoke_api_key` talk to `/v1/api-keys` with the account key (`sg_...`).
+`create_api_key`, `list_api_keys`, and `revoke_api_key` talk to `/v1/api-keys` with the account key (`sg_...`) or a machine key (`sgm_...`).
 
 A restricted key starts with `sgr_`. It can call `paywall_challenge`, `paywall_verify`, `poll_paywall`, and `balance` (including `balance_msat` and `estimated_unlocks_remaining`). It cannot open an account or top up. Payee changes, key management, and other account writes return HTTP 403 `insufficient_scope`. `resource_prefix` limits the paywall calls to resources that start with that prefix (HTTP 403 `resource_not_allowed`). A revoked key returns HTTP 401 `api_key_revoked`.
 
 ## Receipts (0.7.0)
 
-`satsgate_sdk.receipts` checks a hosted-gate receipt without calling Satsgate. The secret is the site `origin_secret`. `verify_receipt` checks the HS256 signature, `aud`, `sub`, `iss`, `exp`, and `uses`. `MemoryReceiptStore` and `SqliteReceiptStore` reserve a use and commit it on a 2xx. `SatsgateReceiptMiddleware` is the ASGI wrapper. `python -m satsgate_sdk.receipts verify` checks one token. Vectors shared with the Express snippet are `tests/fixtures/receipt_vectors.json`.
+`satsgate_sdk.receipts` checks a hosted-gate receipt without calling Satsgate. The secret is the site `origin_secret`. `verify_receipt` checks the HS256 signature, `aud`, `sub`, `iss`, `exp`, and `uses`. `MemoryReceiptStore` and `SqliteReceiptStore` reserve a use and commit it on a 2xx. `SatsgateReceiptMiddleware` is the ASGI wrapper. `python -m satsgate_sdk.receipts verify` checks one token. If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows. Vectors shared with the Express snippet are `tests/fixtures/receipt_vectors.json`.
 
 ```python
 import os
@@ -183,3 +183,5 @@ Older servers only return `valid_until`, and the SDK falls back to that. The cac
 ## Contributors' note
 
 From a checkout: `pip install -e sdk/python`.
+
+If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.

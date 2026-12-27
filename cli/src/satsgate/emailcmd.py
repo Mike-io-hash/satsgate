@@ -1,4 +1,4 @@
-"""`satsgate email`: an optional alert address on the account in this folder."""
+"""`satsgate email`: an optional alert address on the account."""
 
 from __future__ import annotations
 
@@ -83,9 +83,9 @@ def _emit(console: _Console, body: dict[str, Any], *, human: bool, stdout: TextI
 
 def _account_key(root: Path) -> str | None:
     del root
-    from satsgate.account_store import read_account_key
+    from satsgate.machine_store import read_session_key
 
-    return read_account_key()
+    return read_session_key()
 
 
 def run_email(
@@ -118,15 +118,15 @@ def run_email(
                 exit_code=3,
                 error={
                     "code": "account_key_needed",
-                    "message": "This command needs your Satsgate account key, which is not on this computer.",
-                    "fix": "Run it on the computer that has your Satsgate account.",
+                    "message": "This command needs your Satsgate account key or a linked machine, and neither is on this computer.",
+                    "fix": "Link this machine, or run it where ~/.satsgate is saved.",
                 },
             )
             return _emit(console, body, human=human, stdout=stdout)
         body = _body(
             status="not_set_up",
             exit_code=3,
-            error={"code": "no_account", "message": "There is no saved account in .satsgate/account.env.", "fix": f"{invocation.cli()} init"},
+            error={"code": "no_account", "message": "There is no key saved in ~/.satsgate.", "fix": f"{invocation.cli()} init"},
         )
         return _emit(console, body, human=human, stdout=stdout)
     address = (options.address or "").strip()
@@ -187,7 +187,7 @@ def run_email(
         body = _body(
             status="attention",
             exit_code=3,
-            error={"code": "account_key_rejected", "message": "The saved account key was rejected.", "fix": f"{invocation.cli()} init"},
+            error={"code": "account_key_rejected", "message": __import__("satsgate.keylabel", fromlist=["rejected_message"]).rejected_message(key, saved=True), "fix": f"{invocation.cli()} init"},
         )
         return _emit(console, body, human=human, stdout=stdout)
     if response.status_code >= 400:

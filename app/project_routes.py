@@ -149,7 +149,7 @@ def v1_projects_create(
     request: Request,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
-    """Create a project and its first project API key. Account key only."""
+    """Create a project and its first project API key. Account key or machine key."""
     client = _account(x_api_key)
     if isinstance(client, JSONResponse):
         return client
@@ -188,7 +188,7 @@ def v1_projects_create(
 
 @router.get("/v1/projects")
 def v1_projects_list(x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
-    """Active projects for this account, oldest first. Account key only."""
+    """Active projects for this account, oldest first. Account key or machine key."""
     client = _account(x_api_key)
     if isinstance(client, JSONResponse):
         return client
@@ -244,7 +244,7 @@ def v1_projects_rename(
 
 @router.delete("/v1/projects/{name}")
 def v1_projects_delete(name: str, x_api_key: str | None = Header(default=None, alias="X-Api-Key")):
-    """Soft-delete a project, revoke its keys, and disable its sites. Account key only."""
+    """Soft-delete a project, revoke its keys, and disable its sites. Account key or machine key."""
     client = _account(x_api_key)
     if isinstance(client, JSONResponse):
         return client
@@ -260,7 +260,7 @@ def v1_projects_rotate(
     request: Request,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
-    """Replace this project's API key. Other keys are left in place. Account key only."""
+    """Replace this project's API key. Other keys are left in place. Account key or machine key."""
     client = _account(x_api_key)
     if isinstance(client, JSONResponse):
         return client
@@ -415,7 +415,7 @@ def v1_projects_evm_connect(
     request: Request,
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
-    """Mint a one-time browser link for this project's payout address. Account key only."""
+    """Mint a one-time browser link for this project's payout address. Account key or machine key."""
     client = _account(x_api_key)
     if isinstance(client, JSONResponse):
         return client

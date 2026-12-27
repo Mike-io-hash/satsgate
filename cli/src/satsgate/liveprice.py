@@ -42,9 +42,14 @@ def probe_live_sats(host: str, port: int, path: str, *, transport: Any = None) -
     return live
 
 
-def mismatch_sentence(path: str, live_sats: int, file_sats: int) -> str:
+def mismatch_sentence(path: str, live_sats: int, file_sats: int, *, older: bool = False) -> str:
+    if older:
+        return (
+            f"! The running proxy still charges {live_sats} sats for {path}; the file says {file_sats}. Restart it to apply."
+        )
     return (
-        f"! The running proxy still charges {live_sats} sats for {path}; the file says {file_sats}. Restart it to apply."
+        f"! The running proxy still charges {live_sats} sats for {path}; the file says {file_sats}. "
+        "The current proxy applies the saved price automatically."
     )
 
 
@@ -57,6 +62,27 @@ def note_mismatch(warnings: list[str], routes: list[dict[str, Any]] | None, host
     live = probe_live_sats(host, port, path, transport=transport)
     if live is None or live == file_sats:
         return None
-    if "restart_to_apply" not in warnings:
+    older = _proxy_is_older(host, port, transport=transport)
+    if older and "restart_to_apply" not in warnings:
         warnings.append("restart_to_apply")
-    return mismatch_sentence(path, live, file_sats)
+    return mismatch_sentence(path, live, file_sats, older=older)
+
+
+def _proxy_is_older(host: str, port: int, *, transport: Any = None) -> bool:
+    shown = f"[{host}]" if ":" in host else host
+    try:
+        with httpx.Client(timeout=1.5, transport=transport) as http:
+            response = http.get(f"http://{shown}:{port}/healthz")
+        body = response.json()
+    except (httpx.HTTPError, ValueError, OSError, TypeError):
+        return False
+    version = str(body.get("version") or "") if isinstance(body, dict) else ""
+    parts = []
+    for piece in version.split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        if not digits:
+            break
+        parts.append(int(digits))
+    if not parts:
+        return False
+    return tuple(parts) < (0, 22, 0)

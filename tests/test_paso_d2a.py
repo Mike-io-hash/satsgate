@@ -203,11 +203,11 @@ def test_d2a_uncaught_startup_error_prints_the_error_line_and_no_traceback(tmp_p
 
 def test_d2a_key_error_names_the_variable_when_the_key_is_in_the_environment() -> None:
     assert seller_line("invalid_api_key") == (
-        "buyers get a 502 because the restricted key in SATSGATE_API_KEY does not work. Create a new one and set it "
+        "buyers get a 502 because the project key (sgp_), or a restricted key (sgr_) in an old installation, in SATSGATE_API_KEY does not work. Create a new one and set it "
         'in SATSGATE_API_KEY. error=invalid_api_key fix="satsgate init --replace-api-key"'
     )
     assert seller_line("api_key_revoked", key_env="SHOP_KEY").startswith(
-        "buyers get a 502 because the restricted key in SHOP_KEY does not work. Create a new one and set it in SHOP_KEY."
+        "buyers get a 502 because the project key (sgp_), or a restricted key (sgr_) in an old installation, in SHOP_KEY does not work. Create a new one and set it in SHOP_KEY."
     )
 
 
@@ -227,7 +227,7 @@ def test_d2a_key_error_says_read_from_dotenv_when_protect_read_it_there(monkeypa
     with caplog.at_level(logging.WARNING, logger="satsgate_proxy"), client(app) as http:
         assert http.get("/weather").status_code == 502
     assert (
-        "Satsgate: buyers get a 502 because the restricted key in SATSGATE_API_KEY (read from ./.env) does not work. "
+        "Satsgate: buyers get a 502 because the project key (sgp_), or a restricted key (sgr_) in an old installation, in SATSGATE_API_KEY (read from ./.env) does not work. "
         'Create a new one. error=invalid_api_key fix="satsgate init --replace-api-key"'
     ) in caplog.text
     assert KEY not in caplog.text

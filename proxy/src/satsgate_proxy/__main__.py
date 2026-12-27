@@ -129,12 +129,16 @@ def proxy_program(
     which = shutil.which if which is None else which
     for index, item in enumerate(orig[:-1]):
         if item == "-m" and orig[index + 1] == "satsgate_proxy":
-            return "python -m satsgate_proxy"
+            from satsgate_proxy.pythoncmd import module_proxy
+
+            return module_proxy()
     path = Path(argv0) if argv0 else Path()
     # `python -m satsgate_proxy` is already caught from orig_argv. This covers a direct run of this package's
     # __main__.py. Another tool's __main__.py (a test runner) is not this proxy.
     if path.name.lower() == "__main__.py" and "satsgate_proxy" in path.parts:
-        return "python -m satsgate_proxy"
+        from satsgate_proxy.pythoncmd import module_proxy
+
+        return module_proxy()
     if "archive-v0" in Path(prefix).parts:
         return "uvx satsgate-proxy"
     found = which("satsgate-proxy")
@@ -148,7 +152,9 @@ def proxy_program(
         return "uvx satsgate-proxy"
     if found:
         return "satsgate-proxy"
-    return "python -m satsgate_proxy"
+    from satsgate_proxy.pythoncmd import module_proxy
+
+    return module_proxy()
 
 
 def alternate_listen_command(

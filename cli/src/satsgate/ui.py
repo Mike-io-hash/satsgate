@@ -28,8 +28,8 @@ _VALUE_FLAG_NAMES = (
 _VALUE_FLAGS = rf"(?:--(?:{_VALUE_FLAG_NAMES})(?:=| ){_VAL})"
 _COMMAND = re.compile(
     r"(?<![\w./@-])(?:"
-    r"(?:(?:uvx |python3? -m )?satsgate(?:-proxy|_proxy)?|uvx satsgate-proxy|python3? -m satsgate_proxy)"
-    r" (?:init|try|topup|status|price|referral|help|update|email|site|menu|project|account|usdc|machines|redetect|--version|<command>|--config(?:=| )" + _VAL + r")"
+    r"(?:(?:uvx |python3? -m |py -m )?satsgate(?:-proxy|_proxy)?|uvx satsgate-proxy|(?:python3?|py) -m satsgate_proxy)"
+    r" (?:init|try|topup|status|price|referral|help|update|email|site|menu|project|account|usdc|machines|redetect|rename|service-url|--version|<command>|--config(?:=| )" + _VAL + r")"
     r"(?: (?:--[\w-]+=[^\s,;)]*[^\s.,;)]|" + _VALUE_FLAGS + r"|--[\w-]+))*"
     r"|(?<=Go to Satsgate Dashboard: )(?:uvx satsgate|python3? -m satsgate|satsgate)(?![\w./-])"
     r"|(?<=Go to Satsgate Dashboard: run )(?:uvx satsgate|python3? -m satsgate|satsgate)(?![\w./-])"

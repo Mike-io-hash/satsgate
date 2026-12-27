@@ -537,5 +537,5 @@ def test_6b_12c_price_summary_names_the_config_file(core, work: Path) -> None:
     code, body, _out, _err = _run(work, transport, upstream)
     assert code == 0, body
     line = _price_line(body)
-    assert "Prices live in satsgate-proxy.yaml; you can also edit them there and restart the proxy." in line
+    assert "Change prices with satsgate price." in line
     assert "{config}" not in line

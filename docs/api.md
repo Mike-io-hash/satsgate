@@ -35,7 +35,7 @@ No LLM in the hot path: Satsgate is a lightweight, low-latency “cashier/turnst
 Off unless `SATSGATE_REFERRALS=1`. The full field list, statuses, reasons, and errors are in [referrals.md](referrals.md).
 
 - `POST /v1/accounts` may include `referral_code`. The account is still created. The response adds `referral` only when the field was sent.
-- `PUT /v1/client/referral` adds one code for an account created on or after 2026-12-10, before its first paid top-up. Account key only.
+- `PUT /v1/client/referral` adds one code for an account created on or after 2026-12-10, before its first paid top-up. The account key or a machine key.
 - `GET /v1/client/referral` returns the code, the link, the install command, and the referring account's shares. It also returns `referred_counts` (those accounts by status) and `referrer_rewarded_msat` (credit received as the referring account). No other account's id, address, email, or name.
 - `GET /v1/client` and `GET /v1/balance` add a `referral` block when the program is on.
 - `GET /v1/plans` adds `referral_program` when the program is on.
@@ -70,14 +70,14 @@ Endpoints:
 - `POST /v1/topup/lightning` with `{"sats": N}` → 402 invoice for exactly N sats (minimum 1,000).
 - `POST /v1/topup/usdc` with `{"usd": "1.00"}` → 402 USDC payment for a free amount (minimum US$1), when the treasury address is set.
 - `GET /v1/topup/status/{payment_hash}` with `Authorization: L402 <macaroon>` → poll until the invoice settles, then add the settled amount to `balance_msat`.
-- The CLI does these calls for you: `satsgate topup` (see [`cli/README.md`](../cli/README.md#top-up)). It saves the unpaid invoice in `.satsgate/topup.json` and prints one JSON object with `--json`.
+- The CLI does these calls for you: `satsgate topup` (see [`cli/README.md`](../cli/README.md#top-up)). It saves the unpaid invoice in `~/.satsgate/topup.json` and prints one JSON object with `--json`.
 - `GET /v1/balance` with `X-Api-Key: ...` → `balance_msat`, `balance_sats`, and the unlock estimate. An `sgr_` key can read this.
 - `GET /v1/client` with `X-Api-Key: ...` → client info (Lightning payee, and `payee_evm_address` / `payee_evm_verified` when set)
 - `POST /v1/client/terms` with `X-Api-Key: ...` and `{"accept_terms": "<terms_version>"}` → accept the current terms for the account (see Terms acceptance below)
 - `POST /v1/client/payee` with `X-Api-Key: ...` → register client payee (Lightning Address)
-- `POST /v1/client/payee/evm/challenge` then `POST /v1/client/payee/evm` with the account key → prove an EVM address with an EIP-191 signature (x402 `payTo`; nothing is written on chain)
+- `POST /v1/client/payee/evm/challenge` then `POST /v1/client/payee/evm` with the account key or a machine key → prove an EVM address with an EIP-191 signature (x402 `payTo`; nothing is written on chain)
 
-Restricted keys (account key only):
+Restricted keys (account key or machine key):
 
 - `POST /v1/api-keys` with `X-Api-Key: sg_...` → create a restricted key (`sgr_...`, shown once)
 - `GET /v1/api-keys` → list restricted keys (no secrets). `include_revoked=true` includes revoked rows
@@ -103,13 +103,13 @@ Reporting:
 
 One account can hold many projects. The free monthly quota is shared by every project of that account (`500` unlocks). A Lightning Address or a verified EVM payout address belongs to one account. Projects in the same account may share it. A project may set its own payout address or inherit the account address.
 
-Create a project with the account key (`sg_`). The response includes the project and a project key (`sgp_`), shown once.
+Create a project with the account key (`sg_`) or a machine key (`sgm_`). The response includes the project and a project key (`sgp_`), shown once.
 
 - `POST /v1/projects` with `{"name": "freight-api"}` and an optional `payee_lightning_address`
 - `GET /v1/projects` lists active projects
 - `GET /v1/projects/{name}` reads one project. A project key can read only its own name
-- `PATCH /v1/projects/{name}` with `{"name": "quotes-api"}` renames an active project. Installation rows keep the same project id. The account key (`sg_`) and a machine key (`sgm_`) may rename a project of that account. A project key (`sgp_`) or a restricted key (`sgr_`) gets `403 insufficient_scope`. Another account's project, or an unknown name, is `404 project_not_found`. No key is `401 invalid_api_key`. An extra JSON field is `422`. A name already used by this account is `409 project_exists`. An invalid name is `400 invalid_project_name`. The response is the project object (`id`, `name`, payout fields, `usage`, `created_at`). After a remote rename, the owner machine keeps the old name in its local `projects.json` and `.satsgate/project.json` until that machine updates those files.
-- `GET /v1/project` is the project key's own status. An account key uses `GET /v1/projects`
+- `PATCH /v1/projects/{name}` with `{"name": "quotes-api"}` renames an active project. Installation rows keep the same project id. The account key (`sg_`) and a machine key (`sgm_`) may rename a project of that account. A project key (`sgp_`) or a restricted key (`sgr_`) gets `403 insufficient_scope`. Another account's project, or an unknown name, is `404 project_not_found`. No key is `401 invalid_api_key`. An extra JSON field is `422`. A name already used by this account is `409 project_exists`. An invalid name is `400 invalid_project_name`. The response is the project object (`id`, `name`, payout fields, `usage`, `created_at`). After a remote rename, the owner machine also updates the saved name in its local `projects.json` and `.satsgate/project.json` when it syncs.
+- `GET /v1/project` is the project key's own status. An account key or a machine key uses `GET /v1/projects`
 - `DELETE /v1/projects/{name}` revokes that project's keys, including installation keys, marks its installations deleted, and disables its sites. The name can be used again
 - `POST /v1/projects/{name}/rotate-key` replaces that project's legacy key and leaves installation keys in place. The response includes `kept_installation_keys`
 - `POST /v1/projects/{name}/payee` sets or clears the project's Lightning Address. An empty value inherits the account address
@@ -127,7 +127,7 @@ A project key (`sgp_`) can:
 
 A project key cannot read `GET /v1/balance`, `GET /v1/client`, `GET /v1/ledger`, or `GET /v1/usage/*`. It cannot create, list, or delete projects, rotate keys, change any payout address, accept terms, set an alert email, manage referrals, webhooks, or `/v1/api-keys`. Another project's site is `404 site_not_found`. Another project's status is `404 project_not_found`. `POST /v1/accounts` with a project key is `403 insufficient_scope` and creates no account.
 
-`POST /v1/client/payee/check` accepts the account key or a project key. The body may include `lightning_address`. When it is omitted, the call checks the caller's effective Lightning Address. A successful result is cached per address for `SATSGATE_PAYEE_CHECK_CACHE_SECONDS` (600 seconds by default). A failure is not cached. Buyer challenges still mint a fresh invoice.
+`POST /v1/client/payee/check` accepts the account key, a machine key, or a project key. The body may include `lightning_address`. When it is omitted, the call checks the caller's effective Lightning Address. A successful result is cached per address for `SATSGATE_PAYEE_CHECK_CACHE_SECONDS` (600 seconds by default). A failure is not cached. Buyer challenges still mint a fresh invoice.
 
 Project names are 1 to 64 characters: lowercase letters, digits, hyphens, underscores, or dots, starting and ending with a letter or digit, without `..`.
 
@@ -259,7 +259,7 @@ The Docker Caddyfile deletes `X-Satsgate-Buyer-Ip` from public requests, because
 
 The key from `POST /v1/accounts` (or from `satsgate init`) is the account key (`sg_...`). It can top up, change the payee, read the ledger, and mint other keys. A proxy or MCP server that only needs to sell access should not hold that key: if it leaked, the holder could point payouts at another Lightning Address.
 
-Create a restricted key with the account key. The full secret starts with `sgr_` and is returned once. Store only its hash. Up to 50 active restricted keys per client. Revoked keys stay in the list when you ask for them, so ledger rows can still name them.
+Create a restricted key with the account key or a machine key. The full secret starts with `sgr_` and is returned once. Store only its hash. Up to 50 active restricted keys per client. Revoked keys stay in the list when you ask for them, so ledger rows can still name them.
 
 ```bash
 curl -s -X POST https://api.satsgate.org/v1/api-keys \
@@ -282,13 +282,13 @@ Omit `scope` and the key stays `paywall`, which is the row above. `{"scope":"sit
 
 A restricted key is still the same client. It spends that client's prepaid service balance, and a challenge minted by one key can be unlocked by another key of that client when the resource is allowed. The paywall debit records which key did it.
 
-Set the payee with the account key before the proxy creates challenges. There is nothing new to configure.
+Set the payee with the account key or a machine key before the proxy creates challenges. There is nothing new to configure.
 
 ### Terms acceptance
 
 When `SATSGATE_TERMS_GRACE_UNTIL` is set, each account accepts the current terms once. `GET /v1/client` returns `terms_version`, `terms_accepted`, `terms_accepted_at`, `terms_grace_until`, `terms_can_charge`, and `terms_next_step`. All are null, and `terms_can_charge` is true, on a server that does not ask.
 
-- `POST /v1/client/terms` with the account key and `{"accept_terms": "<terms_version>"}` records acceptance. The same version again is a no-op. Another version is 400 `terms_version_mismatch` with the current one. This call is not region-blocked. `satsgate status --accept-terms` does the same.
+- `POST /v1/client/terms` with the account key or a machine key and `{"accept_terms": "<terms_version>"}` records acceptance. The same version again is a no-op. Another version is 400 `terms_version_mismatch` with the current one. This call is not region-blocked. `satsgate status --accept-terms` does the same.
 - An account opened on or after the effective date cannot charge until it accepts, in live or test mode. An account opened before it may keep charging through the end of `terms_grace_until` (UTC); after that, charging pauses until it accepts, and acceptance turns it back on at once.
 - Only new charges stop: `POST /v1/paywall/challenge` and x402 verify and settle answer 403 `terms_not_accepted` with `detail`, `hint`, `terms_version`, and `terms_url`. A Lightning invoice already issued still unlocks when it is paid. The proxy and the hosted gate show their buyer the usual 502 `paywall_unavailable`.
 - One acceptance covers the account and its sites. `accept_terms` on `POST /v1/sites` or `PATCH /v1/sites/{slug}` with the current version also records it for the account, and a site can be created without `accept_terms` once the account accepted.
@@ -296,7 +296,7 @@ When `SATSGATE_TERMS_GRACE_UNTIL` is set, each account accepts the current terms
 
 ## Hosted sites
 
-Core stores the site. `satsgate-gate` (version 0.15.9, in [`gate/`](../gate/README.md)) charges at `https://gate.satsgate.org/<slug>/<path>` and returns a signed receipt. It does not call, relay, or serve the origin. The buyer repeats the request at `redeem_url` with the header `Satsgate-Receipt`. Works with core 0.20.3 or later. satsgate-mcp is 0.15.1 and follows that receipt when the host is allowed. The connect page is 0.18.2. Lightning goes to the merchant's Lightning Address. USDC goes to the merchant's verified address on the one network that site is in: Base Sepolia in test mode, Base when the site is live (on by default on api.satsgate.org). On this gate, the prepaid balance is debited when the receipt is issued. Test mode stores the receipt and does not debit. Self-hosted `/v1/paywall/*` still debits on settle and still forwards from the proxy. Satsgate does not hold the sats or the USDC and does not refund buyers.
+Core stores the site. `satsgate-gate` (version 0.15.9, in [`gate/`](../gate/README.md)) charges at `https://gate.satsgate.org/<slug>/<path>` and returns a signed receipt. It does not call, relay, or serve the origin. The buyer repeats the request at `redeem_url` with the header `Satsgate-Receipt`. Works with core 0.20.3 or later. satsgate-mcp is 0.15.2 and follows that receipt when the host is allowed. The connect page is 0.18.2. Lightning goes to the merchant's Lightning Address. USDC goes to the merchant's verified address on the one network that site is in: Base Sepolia in test mode, Base when the site is live (on by default on api.satsgate.org). On this gate, the prepaid balance is debited when the receipt is issued. Test mode stores the receipt and does not debit. Self-hosted `/v1/paywall/*` still debits on settle and still forwards from the proxy. Satsgate does not hold the sats or the USDC and does not refund buyers.
 
 ```bash
 curl -sI https://gate.satsgate.org/my-shop/blog/post
@@ -426,7 +426,7 @@ Every error of `/v1/sites`, `/v1/sites/{slug}`, and `/v1/sites/{slug}/routes` ke
 
 A site can take USDC on Base as well as Lightning. x402 is off until the merchant turns it on. Core builds the `PAYMENT-REQUIRED` document, checks a `PAYMENT-SIGNATURE`, and asks the facilitator to verify and settle. The gate does not call the facilitator and does not hold a key. Satsgate never signs or broadcasts a transaction. On x402, the unlock fee is debited from the prepaid service balance only after the origin returns 2xx and the facilitator settles. On the hosted gate, Lightning debits when the receipt is issued. The proxy debits the unlock fee only after the origin returns 2xx. Buyer sats go to the merchant's Lightning Address when the invoice is paid. Any remedy for a failed origin is between the buyer and the merchant. Satsgate does not custody those sats and does not refund buyers.
 
-The account key sets the receiving address. `POST /v1/client/payee/evm/challenge` with `{"address":"0x..."}` returns a message. The merchant signs that exact text (EIP-191, `personal_sign`) and posts `{"address","signature"}` to `POST /v1/client/payee/evm`. A wrong signature does not replace a stored address. `PATCH /v1/sites/{slug}` with `{"rail_x402": true}` is account-key only and requires that verified address. `{"rail_lightning": false, "rail_x402": false}` is rejected.
+The account key or a machine key sets the receiving address. `POST /v1/client/payee/evm/challenge` with `{"address":"0x..."}` returns a message. The merchant signs that exact text (EIP-191, `personal_sign`) and posts `{"address","signature"}` to `POST /v1/client/payee/evm`. A wrong signature does not replace a stored address. `PATCH /v1/sites/{slug}` with `{"rail_x402": true}` needs the account key or a machine key and requires that verified address. `{"rail_lightning": false, "rail_x402": false}` is rejected.
 
 A route has one price. `{"path":"/blog/post","price_sats":21}` stays Lightning. `{"path":"/blog/post","price_currency":"usd","price_usd_atomic":10000}` is 0.01 USDC (6 decimals). A sats price can also be offered as USDC when the quote is fresh. Sending both amounts is `400 price_conflict`.
 
@@ -472,7 +472,7 @@ The gate offers Lightning, x402, or both, matching the site. A Lightning-only 40
 
 `PAYMENT-SIGNATURE` is checked by core: it verifies the payment and settles it with the facilitator, then stores a `Satsgate-Receipt`. The gate does not call your origin. The buyer repeats the request at your server with the receipt, and your server checks it. Both payment headers on one request is `400 one_rail_only`. The origin does not see `PAYMENT-SIGNATURE`. A USDC payment is signed with `X-Satsgate-Paid-Usd-Atomic`. The payment-hash header is the EIP-3009 nonce, because the transaction id does not exist until settle, and settle runs when core issues the receipt.
 
-Enable it with the account key, not a restricted `sgr_` key. Set `payTo` to an address you control on Base. Gate 0.12.0 offered Base Sepolia. Current mode choice is in [USDC payments: Base network only](#usdc-payments-base-network-only).
+Enable it with the account key or a machine key, not a restricted `sgr_` key. Set `payTo` to an address you control on Base. Gate 0.12.0 offered Base Sepolia. Current mode choice is in [USDC payments: Base network only](#usdc-payments-base-network-only).
 
 1. `POST /v1/client/payee/evm/challenge` with `{"address":"0x..."}`. The response is an EIP-191 message. Nothing is written on chain.
 2. Sign that exact text with `personal_sign` and `POST /v1/client/payee/evm` with `{"address","signature"}`. A bad signature does not replace a stored address.
@@ -500,7 +500,7 @@ Leave `SATSGATE_X402_NETWORK` at `eip155:84532`. That variable is the public fac
 
 Rollback: set `SATSGATE_X402_CDP=0` and restart core. Live sites stop offering USDC. If Lightning is also on, the 402 is Lightning only. If x402 is the only rail, the challenge is `400 x402_mainnet_disabled`. Test mode and Lightning keep working. USDC top-up follows the mode that is still enabled. The column stays.
 
-A site chooses one mode with the account key (not an `sgr_` key):
+A site chooses one mode with the account key or a machine key (not an `sgr_` key):
 
 ```bash
 curl -s -X PATCH https://api.satsgate.org/v1/sites/SLUG \
@@ -536,7 +536,7 @@ The gate resource string is `gate:<slug>:<path>` and must be at most 200 charact
 
 ### USDC top-up
 
-`POST /v1/topup/lightning` sells any amount of sats. `POST /v1/topup/usdc` sells a free USDC amount, paid to Satsgate, minimum US$1. The account key (`sg_...`) is required. A restricted `sgr_` key is rejected. The prepaid balance is closed-loop: it is not transferable and it is not redeemable for sats or USDC.
+`POST /v1/topup/lightning` sells any amount of sats. `POST /v1/topup/usdc` sells a free USDC amount, paid to Satsgate, minimum US$1. The account key (`sg_...`) or a machine key (`sgm_...`) is required. A restricted `sgr_` key is rejected. The prepaid balance is closed-loop: it is not transferable and it is not redeemable for sats or USDC.
 
 The credited millisatoshis are the USDC amount converted at the accounting rate and locked on the offer, then the per-top-up bonus. A missing or stale accounting rate is `503 rate_unavailable` on this route only. Lightning top-up still works.
 
@@ -554,11 +554,11 @@ Startup adds columns. It does not add a table. Copy `satsgate.sqlite3` before re
 
 ## No-code proxy
 
-`satsgate-proxy` (in [`proxy/`](../proxy/README.md)) sits in front of an HTTP API you already run. The default `mode: paywall` is unchanged: buyers talk to the proxy, the proxy calls this core with a restricted `sgr_` key, and the origin checks an HMAC. `mode: receipt` does not call core and does not need an `sgr_` key. The buyer pays the hosted gate, then calls the proxy with `Satsgate-Receipt`. The proxy checks the receipt and forwards a 2xx to the origin with the same HMAC.
+`satsgate-proxy` (in [`proxy/`](../proxy/README.md)) sits in front of an HTTP API you already run. The default `mode: paywall` is unchanged: buyers talk to the proxy, the proxy calls this core with the project key (`sgp_`), or a restricted key (`sgr_`) in an old installation, and the origin checks an HMAC. `mode: receipt` does not call core and does not need a project key. The buyer pays the hosted gate, then calls the proxy with `Satsgate-Receipt`. The proxy checks the receipt and forwards a 2xx to the origin with the same HMAC.
 
 An unpaid request is **402** with `WWW-Authenticate: L402 macaroon="...", invoice="..."` (macaroon before invoice, standard base64), which lnget and Alby `fetch402` already parse. The JSON body carries `amount_sats`, `payment_hash`, `invoice_expires_at`, and a hint for wallets that do not return a preimage. A route with `x402: true` adds `PAYMENT-REQUIRED` on that same 402. `Authorization: L402 <macaroon>:<preimage>` confirms the payment. `Authorization: L402 <macaroon>` polls status. The unlock fee is debited after the origin returns 2xx. Pending stays on that invoice (`402 payment_pending`, `Retry-After`). A used, expired, or wrong-route token is a fresh 402, not 401.
 
-`GET /healthz` on the proxy returns `{"ok": true, "component": "satsgate-proxy", "version": "<proxy version>"}`. It is not forwarded to your API. `GET /health` on core returns the core version. In `mode: paywall` the proxy confirms payment, calls the origin, and debits only after a 2xx, on Lightning and on x402. A failed origin reports no debit. The same `PAYMENT-SIGNATURE` can be retried after that failure. Set `x402: true` on a route, and `server.public_base` to the URL buyers pay, to offer USDC as well. `x402: true` without `x402_mode` is test (Base Sepolia). `x402_mode: live` is Base (on by default on api.satsgate.org; a self-hosted core needs `SATSGATE_X402_CDP=1`, see [self-hosting](self-hosting.md)). Try on Base Sepolia with your agent first, then switch the site to live. Startup logs `key fp` and a SHA-256 fingerprint of the restricted key, not any part of the key. An x402 settle through this proxy records that key's id on the ledger debit. The proxy does not sell prepaid balance. Top up on the core, with Lightning or with `POST /v1/topup/usdc`.
+`GET /healthz` on the proxy returns `{"ok": true, "component": "satsgate-proxy", "version": "<proxy version>"}`. It is not forwarded to your API. `GET /health` on core returns the core version. In `mode: paywall` the proxy confirms payment, calls the origin, and debits only after a 2xx, on Lightning and on x402. A failed origin reports no debit. The same `PAYMENT-SIGNATURE` can be retried after that failure. Set `x402: true` on a route, and `server.public_base` to the URL buyers pay, to offer USDC as well. `x402: true` without `x402_mode` is test (Base Sepolia). `x402_mode: live` is Base (on by default on api.satsgate.org; a self-hosted core needs `SATSGATE_X402_CDP=1`, see [self-hosting](self-hosting.md)). Try on Base Sepolia with your agent first, then switch the site to live. Startup logs `key fp` and a SHA-256 fingerprint of the project key (`sgp_`), or a restricted key (`sgr_`) in an old installation, not any part of the key. An x402 settle through this proxy records that key's id on the ledger debit. The proxy does not sell prepaid balance. Top up on the core, with Lightning or with `POST /v1/topup/usdc`.
 
 Config is YAML: upstream base URL, routes (`per_request`, `uses:N`, `pass:<seconds>`, scope `route` or `site`), free paths, body limits, and an origin secret from the environment. `pricing.sats_per_credit` in an old file is ignored. Cheap calls should be bundles or passes.
 
@@ -567,7 +567,7 @@ The proxy sends `X-Satsgate-Buyer-Ip` when it has a real buyer address. Hosted `
 The proxy signs `X-Satsgate-Signature: t=<unix>, v1=<hmac-sha256>` over `{unix}|{METHOD}|{raw path and query}|{payment_hash}` on the request to the origin. Snippets for FastAPI, Express, nginx, and a Caddy network gate are in `proxy/snippets/`. The unlock fee and the use are taken only after that response is 2xx. For USDC, settle runs after that 2xx. If the origin fails, nothing is taken, and the buyer retries the same macaroon or signature. Lightning sats already reached the merchant when the invoice was paid. Any remedy for that failed origin is between the buyer and the merchant. Satsgate does not refund buyers.
 
 ```bash
-export SATSGATE_API_KEY='sgr_...'
+export SATSGATE_API_KEY='sgp_...'
 export SATSGATE_ORIGIN_SECRET="$(openssl rand -hex 32)"
 see CONTRIBUTING.md to build the proxy from a checkout
 ```
@@ -576,13 +576,13 @@ Full steps, the signature, and a mainnet checklist are in [`proxy/README.md`](..
 
 ## Buyer MCP
 
-`satsgate-mcp` (version 0.15.1, in [`mcp/`](https://github.com/Mike-io-hash/satsgate/blob/main/mcp/README.md)) is a separate process an agent runs over stdio. Works with core 0.20.3 or later. It is a client. It does not change the core.
+`satsgate-mcp` (version 0.15.2, in [`mcp/`](https://github.com/Mike-io-hash/satsgate/blob/main/mcp/README.md)) is a separate process an agent runs over stdio. Works with core 0.20.3 or later. It is a client. It does not change the core.
 
 `discover` and `quote` request a URL and read the 402. Lightning still returns the price in sats, `max_uses`, `access_seconds`, and expiry. An x402 offer adds the `PAYMENT-REQUIRED` accepts: network, asset, atomic amount, human USDC, `payTo`, resource, scheme, and expiry. The amount is whatever the 402 locked. This process does not recompute it. `pay_and_fetch` with mode `human` returns the invoice and a QR when Lightning is offered, including when x402 is on the same 402. With no Lightning wallet connected, a person can pay that invoice from a phone and the agent continues through `check_payment`. Mode `nwc` pays Lightning from `SATSGATE_MCP_NWC_URI` in the environment, never from a tool argument, and only inside `SATSGATE_MCP_MAX_PAYMENT_SATS` and `SATSGATE_MCP_DAILY_MAX_SATS`. USDC uses a separate pair, `SATSGATE_MCP_MAX_PAYMENT_USD` and `SATSGATE_MCP_DAILY_MAX_USD`. Both must be set before a `PAYMENT-SIGNATURE` is forwarded. This process holds no buyer key and does not sign. The agent retries `pay_and_fetch` with `payment_signature` from an external wallet. A token with uses or time left is reused. `token_used_up` comes back as a new quote unless `SATSGATE_MCP_AUTO_PAY` is on and the new invoice is inside the budget.
 
 An optional `sgr_` key enables read-only `challenge_status` and `credits_balance`. The key cannot top up or change the payee. Nothing in the x402 path asks for an account key. `list_sites` reads `GET /v1/sites` on the core URL: approved, listed sites, each with a gate URL and route prices. A USD-only route is included, with `price_currency` and `price_usd_atomic`. Set `SATSGATE_MCP_REGISTRY` to a JSON file or another URL only when that directory should be replaced.
 
-`GET /health` on core returns the core version. The MCP package is 0.15.1. Works with core 0.20.3 or later and gate 0.15.2 or later. It still cannot top up. Buying prepaid balance with USDC is `POST /v1/topup/usdc` on the core with the account key, not an MCP tool. While `SATSGATE_X402_CDP` is on, that top-up is Base mainnet USDC only. While it is off, it stays on Base Sepolia.
+`GET /health` on core returns the core version. The MCP package is 0.15.2. Works with core 0.20.3 or later and gate 0.15.2 or later. It still cannot top up. Buying prepaid balance with USDC is `POST /v1/topup/usdc` on the core with the account key or a machine key, not an MCP tool. While `SATSGATE_X402_CDP` is on, that top-up is Base mainnet USDC only. While it is off, it stays on Base Sepolia.
 
 ```bash
 pip install -U satsgate-mcp

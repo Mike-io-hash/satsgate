@@ -21,7 +21,7 @@ API = "http://127.0.0.1:9"
 PRICES = [("/weather", 15), ("/forecast/*", 12)]
 SERVER = 'from fastapi import FastAPI\nfrom satsgate import protect\n\napp = FastAPI()\napp = protect(app, prices="satsgate-prices.json")\n'
 STOP_TAIL = "To open a new account and replace the key in .env, run:"
-RESTORE = "restore its account key (the sg_ key that was in .satsgate/account.env) as SATSGATE_ACCOUNT_KEY=... in .satsgate/account.env"
+RESTORE = "restore its account key (the sg_ key that was in ~/.satsgate/account.env) as SATSGATE_ACCOUNT_KEY=... in ~/.satsgate/account.env"
 
 
 @pytest.fixture(autouse=True)
@@ -143,7 +143,7 @@ def test_person_is_asked_and_no_is_the_default(tmp_path: Path, core: Core, first
     posts = _account_posts(core)
     code, _body, out, err = _protect(work, core, json_mode=False, accept_terms=False, stdin=Scripted([answer], tty=True))
     assert code == 3, out + err
-    assert f"Account: SATSGATE_API_KEY in .env belongs to Satsgate account {first[1]}, but .satsgate/account.env is not in this folder" in out
+    assert f"Account: SATSGATE_API_KEY in .env belongs to Satsgate account {first[1]}, but ~/.satsgate/account.env is not in the user folder" in out
     assert "Open a NEW account and replace SATSGATE_API_KEY in .env with a key for it? [y/N] " in err
     lines = out.rstrip().splitlines()
     assert lines[-3].startswith("No account was opened and nothing was changed.") and lines[-3].endswith(STOP_TAIL)
@@ -330,7 +330,7 @@ def test_replace_api_key_help_covers_the_missing_account_file() -> None:
     )
     assert (
         "Replace SATSGATE_API_KEY in .env with a key for a new account: with --new-account, or when .env has a key "
-        "and .satsgate/account.env is missing." in text
+        "and ~/.satsgate/account.env is missing." in text
     )
 
 

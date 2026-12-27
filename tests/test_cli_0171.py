@@ -1,4 +1,4 @@
-"""CLI 0.18.1, proxy 0.22.0, core 0.23.2, connect page 0.18.5.
+"""CLI 0.18.1, proxy 0.22.1, core 0.23.3, connect page 0.18.5.
 
 Color screens, invocation prefixes, human dates, the proxy listen command, and a
 re-run of init in a folder that is already set up.
@@ -117,12 +117,12 @@ def test_dependency_floors_are_not_behind_the_tree() -> None:
 
     assert floor("satsgate-sdk") >= version(sdk)
     assert floor("satsgate-proxy") >= version(proxy)
-    assert cli["project"]["version"] == __version__ == "0.19.1"
-    assert proxy == "0.22.0"
+    assert cli["project"]["version"] == __version__ == "0.19.2"
+    assert proxy == "0.22.1"
     connect = json.loads((ROOT / "web" / "connect" / "package.json").read_text(encoding="utf-8"))
     assert connect["version"] == "0.18.5"
     core = (ROOT / "app" / "config.py").read_text(encoding="utf-8")
-    assert 'APP_VERSION = "0.23.2"' in core
+    assert 'APP_VERSION = "0.23.3"' in core
 
 
 # --- menu ------------------------------------------------------------------
@@ -228,7 +228,7 @@ def test_status_color_commands_use_the_invocation_prefix(monkeypatch: pytest.Mon
             ok=False,
             status="usage",
             exit_code=2,
-            error={"code": "missing_account", "message": "No account in .satsgate/. Open your project folder (cd your-project-folder) and run satsgate init, or run satsgate try to test first."},
+            error={"code": "missing_account", "message": "No account in ~/.satsgate. Open your project folder (cd your-project-folder) and run satsgate init, or run satsgate try to test first."},
             account=None,
         ),
         _status_body(
@@ -360,7 +360,9 @@ def test_lud21_proxy_dates_terms_and_glyphs(monkeypatch: pytest.MonkeyPatch) -> 
         down_text = _flat(_paint_status(monkeypatch, down, "module"))
         assert down_text.count("The proxy is not answering") == 0
         assert down_text.count("The proxy is not running") == 1
-        assert "! Status: not charging. The proxy is not running. Start it: python -m satsgate_proxy --config satsgate-proxy.yaml" in down_text
+        assert "! Status: not charging. The proxy is not running yet." in down_text
+        assert "Open a separate terminal window (not this menu)" in down_text
+        assert "python -m satsgate_proxy --config satsgate-proxy.yaml" in down_text
         assert "! !" not in down_text
 
         warned = _render_status(
@@ -398,7 +400,10 @@ def test_proxy_port_command_follows_how_it_was_started() -> None:
     from satsgate_proxy.__main__ import alternate_listen_command, proxy_program
 
     module = ["python", "-m", "satsgate_proxy"]
-    assert proxy_program(orig_argv=module, which=lambda _name: None) == "python -m satsgate_proxy"
+    from satsgate_proxy.pythoncmd import module_proxy
+
+    shown = module_proxy()
+    assert proxy_program(orig_argv=module, which=lambda _name: None) == shown
     assert (
         alternate_listen_command(
             "127.0.0.1:8081",
@@ -406,7 +411,7 @@ def test_proxy_port_command_follows_how_it_was_started() -> None:
             orig_argv=module,
             which=lambda _name: None,
         )
-        == "python -m satsgate_proxy --config satsgate-proxy.yaml --listen 127.0.0.1:8081"
+        == f"{shown} --config satsgate-proxy.yaml --listen 127.0.0.1:8081"
     )
     assert (
         alternate_listen_command(
@@ -415,11 +420,11 @@ def test_proxy_port_command_follows_how_it_was_started() -> None:
             orig_argv=module,
             which=lambda _name: None,
         )
-        == "python -m satsgate_proxy --listen 127.0.0.1:8082 --config satsgate-proxy.yaml"
+        == f"{shown} --listen 127.0.0.1:8082 --config satsgate-proxy.yaml"
     )
     assert (
         alternate_listen_command("[::1]:8082", ["--listen", "[::1]:8081"], orig_argv=module, which=lambda _name: None)
-        == "python -m satsgate_proxy --listen [::1]:8082"
+        == f"{shown} --listen [::1]:8082"
     )
     assert (
         alternate_listen_command(
@@ -747,7 +752,8 @@ def test_init_rerun_in_a_configured_proxy_folder_finishes(tmp_path: Path, monkey
         assert "The running proxy still charges 21 sats for /weather; the file says 10." in text
         code, mismatched, raw = _json_init(work, transport, _Health(price=21), path="/weather")
         assert code == 0, raw
-        assert "restart_to_apply" in (mismatched or {}).get("warnings", [])
+        assert "restart_to_apply" not in (mismatched or {}).get("warnings", [])
+        assert "The running proxy still charges 21 sats for /weather; the file says 10." in text
 
         from satsgate.helpcmd import _dispatch
 
@@ -872,7 +878,7 @@ def test_human_screens_use_the_visual_identity(monkeypatch: pytest.MonkeyPatch, 
             stderr=_TTY(),
             root=tmp_path,
             fetch=lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("offline")),
-            versions={"satsgate": "0.18.2", "satsgate-sdk": "0.12.0", "satsgate-proxy": "0.22.0"},
+            versions={"satsgate": "0.18.2", "satsgate-sdk": "0.12.0", "satsgate-proxy": "0.22.1"},
         )
         return stdout.getvalue()
 

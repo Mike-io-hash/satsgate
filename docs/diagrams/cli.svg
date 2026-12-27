@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 1164" width="640" height="1164" role="img" aria-labelledby="ttl dsc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
   <title id="ttl">satsgate init: from zero to a running paywall</title>
-  <desc id="dsc">Animated diagram of satsgate init in proxy mode, as a person runs it. Optionally, before init, you can pay a demo paywall yourself: one real 10-sat payment to your own address. You run uvx satsgate init, choose how to charge, add your Lightning Address, and init opens a free account saved in .satsgate/. You confirm the prices in one table, init checks that an unpaid request gets a 402 and nothing is paid, writes the config with secrets in .env, and you start the proxy behind your public URL.</desc>
+  <desc id="dsc">Animated diagram of satsgate init in proxy mode, as a person runs it. Optionally, before init, you can pay a demo paywall yourself: one real 10-sat payment to your own address. You run uvx satsgate init, choose how to charge, add your Lightning Address, and init opens a free account saved in ~/.satsgate/. You confirm the prices in one table, init checks that an unpaid request gets a 402 and nothing is paid, writes the config with secrets in .env, and you start the proxy behind your public URL.</desc>
   <style>
     :root {
       --text: #1f2328; --muted: #57606a; --lane: #c8ced6; --box: #f6f8fa; --stroke: #8c959f;
@@ -114,12 +114,12 @@
   <g class="capg c1"><circle cx="34" cy="42" r="18" class="fill-req"/><text class="capnum" x="34" y="48">1</text><text class="cap" x="64" y="50">Run uvx satsgate init</text></g>
   <g class="capg c2"><circle cx="34" cy="42" r="18" class="fill-accent"/><text class="capnum" x="34" y="48">2</text><text class="cap" x="64" y="50">Choose how to charge</text></g>
   <g class="capg c3"><circle cx="34" cy="42" r="18" class="fill-req"/><text class="capnum" x="34" y="48">3</text><text class="cap" x="64" y="50">Add your Lightning Address</text></g>
-  <g class="capg c4"><circle cx="34" cy="42" r="18" class="fill-ok"/><text class="capnum" x="34" y="48">4</text><text class="cap" x="64" y="50">Free account, saved in .satsgate/</text></g>
+  <g class="capg c4"><circle cx="34" cy="42" r="18" class="fill-ok"/><text class="capnum" x="34" y="48">4</text><text class="cap" x="64" y="50">Free account, saved in ~/.satsgate/</text></g>
   <g class="capg c5"><circle cx="34" cy="42" r="18" class="fill-accent"/><text class="capnum" x="34" y="48">5</text><text class="cap" x="64" y="50">Confirm prices, one table</text></g>
   <g class="capg c6"><circle cx="34" cy="42" r="18" class="fill-chal"/><text class="capnum" x="34" y="48">6</text><text class="cap" x="64" y="50">Test 402 check: nothing is paid</text></g>
   <g class="capg c7"><circle cx="34" cy="42" r="18" class="fill-ok"/><text class="capnum" x="34" y="48">7</text><text class="cap" x="64" y="50">Config written, secrets in .env</text></g>
   <g class="capg c8"><circle cx="34" cy="42" r="18" class="fill-pay"/><text class="capnum" x="34" y="48">8</text><text class="cap" x="64" y="50">Start the proxy behind your public URL</text></g>
-  <g class="static-caps"><text class="sc" x="16" y="28">1. Run uvx satsgate init</text><text class="sc" x="16" y="54">2. Choose how to charge</text><text class="sc" x="16" y="80">3. Add your Lightning Address</text><text class="sc" x="16" y="106">4. Free account, saved in .satsgate/</text><text class="sc" x="16" y="132">5. Confirm prices, one table</text><text class="sc" x="16" y="158">6. Test 402 check: nothing is paid</text><text class="sc" x="16" y="184">7. Config written, secrets in .env</text><text class="sc" x="16" y="210">8. Start the proxy behind your public URL</text></g>
+  <g class="static-caps"><text class="sc" x="16" y="28">1. Run uvx satsgate init</text><text class="sc" x="16" y="54">2. Choose how to charge</text><text class="sc" x="16" y="80">3. Add your Lightning Address</text><text class="sc" x="16" y="106">4. Free account, saved in ~/.satsgate/</text><text class="sc" x="16" y="132">5. Confirm prices, one table</text><text class="sc" x="16" y="158">6. Test 402 check: nothing is paid</text><text class="sc" x="16" y="184">7. Config written, secrets in .env</text><text class="sc" x="16" y="210">8. Start the proxy behind your public URL</text></g>
   <!-- Static parts -->
   <g class="rmshift">
   <rect class="actor" x="16" y="96" width="180" height="64" rx="10"/><text class="name" x="106" y="123">You</text><text class="sub" x="106" y="145">terminal</text>

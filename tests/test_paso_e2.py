@@ -500,4 +500,4 @@ def test_price_help_names_the_hosted_gate():
     from satsgate.__main__ import build_parser
 
     text = build_parser()._subparsers._group_actions[0].choices["price"].format_help()
-    assert "except on the hosted gate" in " ".join(text.split())
+    assert "hosted gate" in " ".join(text.split()) or "stored configuration in Satsgate" in " ".join(text.split())

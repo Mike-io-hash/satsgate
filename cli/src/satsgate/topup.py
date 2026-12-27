@@ -1,4 +1,4 @@
-"""`satsgate topup`: add prepaid balance for the account in this folder.
+"""`satsgate topup`: add prepaid balance for the account.
 
 Lightning for a person (a QR) or an agent (`--json`). USDC on Base is two steps
 for an agent or a wallet that signs x402 payments. This command never signs,
@@ -365,11 +365,19 @@ def _choose_prompt(count: int) -> str:
 
 
 def _pending_path(root: Path) -> Path:
-    return root / ".satsgate" / _PENDING
+    del root
+    from satsgate.account_store import user_dir
+
+    return user_dir() / _PENDING
 
 
 def _read_pending(root: Path) -> dict[str, Any] | None:
     path = _pending_path(root)
+    if path.is_symlink() or not path.exists():
+        legacy = root / ".satsgate" / _PENDING
+        if legacy.is_symlink() or not legacy.exists():
+            return None
+        path = legacy
     if path.is_symlink() or not path.exists():
         return None
     try:
@@ -401,12 +409,10 @@ def _save_pending(result: _Outcome, root: Path, data: dict[str, Any]) -> None:
     directory = path.parent
     if directory.is_symlink() or path.is_symlink():
         raise files.FileRefusal("symlink_refused", f"{path.name} is a symlink")
-    fresh = not directory.exists()
+    from satsgate.account_store import ensure_user_dir
+
+    ensure_user_dir()
     ok = files.atomic_write(path, json.dumps(data, sort_keys=True) + "\n", mode=0o600)
-    if fresh:
-        ignore = directory / ".gitignore"
-        if ignore.is_symlink() or not ignore.exists():
-            files.atomic_write(ignore, "*\n", mode=0o600)
     if not ok and "permissions_not_restricted" not in result.warnings:
         result.warnings.append("permissions_not_restricted")
 
@@ -612,7 +618,11 @@ def _load_account(options: TopupOptions, result: _Outcome, console: _Console, ro
         _fail(result, console, code="symlink_refused", message=f"{path.name} is a symlink.", fix="satsgate init", exit_code=3)
     if not path.exists():
         from satsgate.account_store import read_project_key
+        from satsgate.machine_store import read_machine_key
 
+        machine = read_machine_key()
+        if machine and not options.account_env:
+            return machine
         project = read_project_key(root) or ""
         if project.startswith("sgp_") and not options.account_env:
             return project
@@ -620,7 +630,7 @@ def _load_account(options: TopupOptions, result: _Outcome, console: _Console, ro
             message = f"No SATSGATE_ACCOUNT_KEY in {options.account_env}."
         else:
             message = (
-                "No account in .satsgate/. Open your project folder (cd your-project-folder) "
+                "No account in ~/.satsgate. Open your project folder (cd your-project-folder) "
                 "and run satsgate init, or run satsgate try to test first."
             )
         _fail(result, console, code="missing_account", message=message, fix="satsgate init", exit_code=2)
@@ -640,8 +650,8 @@ def _load_account(options: TopupOptions, result: _Outcome, console: _Console, ro
             result,
             console,
             code="restricted_key",
-            message="That is a restricted key (sgr_). It cannot top up. Use the account key (sg_) saved in .satsgate/account.env.",
-            fix="satsgate topup --account-env .satsgate/account.env",
+            message="That is a restricted key (sgr_). It cannot top up. Use the account key (sg_) saved in ~/.satsgate/account.env, or this machine's key.",
+            fix="satsgate topup --account-env ~/.satsgate/account.env",
             exit_code=2,
         )
     if not key:
@@ -649,7 +659,7 @@ def _load_account(options: TopupOptions, result: _Outcome, console: _Console, ro
             message = f"No SATSGATE_ACCOUNT_KEY in {options.account_env}."
         else:
             message = (
-                "No account in .satsgate/. Open your project folder (cd your-project-folder) "
+                "No account in ~/.satsgate. Open your project folder (cd your-project-folder) "
                 "and run satsgate init, or run satsgate try to test first."
             )
         _fail(result, console, code="missing_account", message=message, fix="satsgate init", exit_code=2)
@@ -658,8 +668,8 @@ def _load_account(options: TopupOptions, result: _Outcome, console: _Console, ro
             result,
             console,
             code="restricted_key",
-            message="That is a restricted key (sgr_). It cannot top up. Use the account key (sg_) saved in .satsgate/account.env.",
-            fix="satsgate topup --account-env .satsgate/account.env",
+            message="That is a restricted key (sgr_). It cannot top up. Use the account key (sg_) saved in ~/.satsgate/account.env, or this machine's key.",
+            fix="satsgate topup --account-env ~/.satsgate/account.env",
             exit_code=2,
         )
     return key
@@ -713,8 +723,16 @@ def _validate_client(result: _Outcome, console: _Console, transport: Any, api_ur
             result,
             console,
             code="key_rejected",
-            message="The account key was rejected, so nothing was created.",
-            fix="Check the key in .satsgate/account.env, or run satsgate init to open an account.",
+            message=(
+                "This machine's key was rejected, so nothing was created."
+                if str(key).startswith("sgm_")
+                else "The account key was rejected, so nothing was created."
+            ),
+            fix=(
+                "Link this machine again, or run satsgate machines."
+                if str(key).startswith("sgm_")
+                else "Check the key in ~/.satsgate/account.env, or run satsgate init to open an account."
+            ),
             exit_code=3,
         )
     if response.status_code != 200 or not isinstance(body, dict):
@@ -919,8 +937,16 @@ def _map_create_error(
             result,
             console,
             code="key_rejected",
-            message="The account key was rejected, so nothing was created.",
-            fix="Check the key in .satsgate/account.env, or run satsgate init to open an account.",
+            message=(
+                "This machine's key was rejected, so nothing was created."
+                if str(result.account_key).startswith("sgm_")
+                else "The account key was rejected, so nothing was created."
+            ),
+            fix=(
+                "Link this machine again, or run satsgate machines."
+                if str(result.account_key).startswith("sgm_")
+                else "Check the key in ~/.satsgate/account.env, or run satsgate init to open an account."
+            ),
             exit_code=3,
         )
     exit_code = 1 if status >= 500 else 3
@@ -1593,7 +1619,7 @@ def _execute(
                 result,
                 console,
                 code="no_pending_topup",
-                message="There is no unpaid top-up saved in this folder.",
+                message="There is no unpaid top-up saved in ~/.satsgate.",
                 fix=_sats_fix(fix_sats, json_mode=True) if not console.human else f"{invocation.cli()} topup",
                 exit_code=2,
             )
@@ -1603,7 +1629,7 @@ def _execute(
                 result,
                 console,
                 code="unknown_payment_hash",
-                message="That payment hash is not the unpaid top-up saved in this folder.",
+                message="That payment hash is not the unpaid top-up saved in ~/.satsgate.",
                 fix="satsgate topup --check",
                 exit_code=2,
             )

@@ -6,7 +6,7 @@ This service exposes `/premium`:
 
 Run:
   export SATSGATE_BASE_URL=https://api.satsgate.org
-  export SATSGATE_API_KEY=sg_...
+  export SATSGATE_API_KEY=sgp_...  # or sgr_ in an old installation
   uvicorn main:app --reload --port 9000
 
 Then:

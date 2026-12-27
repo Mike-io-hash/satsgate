@@ -136,6 +136,12 @@ def test_referrals_off_matches_the_9756183_fixture(tmp_path, monkeypatch) -> Non
     module = _boot(tmp_path, monkeypatch)
     _patch_dns(monkeypatch, module)
     captured = _capture(module)
+    client = dict(captured["client"]["body"])
+    client.pop("account_env_machine", None)
+    client.pop("account_env_path", None)
+    captured = dict(captured)
+    captured["client"] = dict(captured["client"])
+    captured["client"]["body"] = client
     assert _canonical(captured) == _canonical(expected)
 
 
@@ -156,7 +162,7 @@ def test_referrals_on_keeps_the_old_responses(tmp_path, monkeypatch) -> None:
     assert "powered_by" not in captured["challenge"]["body"]
 
     client = dict(captured["client"]["body"])
-    for key in _CLIENT_EXTRA:
+    for key in (*_CLIENT_EXTRA, "account_env_machine", "account_env_path"):
         client.pop(key, None)
     same = dict(captured["client"])
     same["body"] = client

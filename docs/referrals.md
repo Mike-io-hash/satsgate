@@ -10,7 +10,7 @@ The terms that describe the program are version 2026-12-10: [https://satsgate.or
 
 Every account receives one public code, `ref-` plus 6 Crockford base32 characters (no I, L, O, or U). The code is created at signup, or on the first read of `GET /v1/client`, `GET /v1/balance`, `GET /v1/client/referral`, or a challenge that returns `powered_by`. It is never regenerated.
 
-The link is `SATSGATE_REFERRAL_LINK_BASE` plus `?ref=` and the code. The default base is `https://satsgate.org/`. The install command is `uvx satsgate@latest init --ref <code>` (`install`). There is also `install_pip`: `pip install -U satsgate && python -m satsgate init --ref <code>`.
+The link is `SATSGATE_REFERRAL_LINK_BASE` plus `?ref=` and the code. The default base is `https://satsgate.org/`. The install command is `uvx satsgate@latest init --ref <code>` (`install`). There is also `install_pip`: `pip install -U satsgate && python -m satsgate init --ref <code>` (if `python` is not found, use `python3` on macOS and Linux, or `py` on Windows).
 
 ## Who can be referred
 
@@ -29,7 +29,7 @@ A paid top-up is a settled Lightning top-up, or USDC on Base mainnet (`eip155:84
 | A code that exists | `{"status": "attached"}` |
 | Anything else | `{"status": "not_found", "fix": "uvx satsgate referral --use <code>"}` |
 
-`PUT /v1/client/referral` with `{"code": "ref-……"}` uses the account key. A restricted key gets `insufficient_scope`. Checks run in this order:
+`PUT /v1/client/referral` with `{"code": "ref-……"}` uses the account key or a machine key. A restricted key gets `insufficient_scope`. Checks run in this order:
 
 | `error` | HTTP | `detail` | `fix` |
 | --- | --- | --- | --- |
@@ -65,7 +65,7 @@ A sweep runs in the core when the program is on. It does not use the email sende
 
 `code`, `link`, `install`, `install_pip`, `referred_by_status` (`null`, or `attached` before the first paid top-up, then `pending`, `rewarded`, `expired`, or `denied`), `rewards_count`, `rewarded_msat`.
 
-`GET /v1/client/referral` (account key) returns the code, the link, the install command, `eligible_to_refer`, and `eligible_reason` when that is false (`needs_terms`, `needs_paid_live_unlock`, `needs_payout_address`, `account_restricted`, `limit_reached`). `referred` lists up to 100 accounts, newest first, plus `referred_total`. An entry never contains an id, an address, an email, or a name. Before the top-up the status is `waiting_first_topup`. After it, the status is the referring share: `pending`, `rewarded`, `expired`, or `denied`, with `reason` when it is not `rewarded`. `since` is the attach date. `at` and `rewarded_msat` are present when the share was rewarded. An account referred more than 180 days ago with no top-up is `expired` with `window_closed`. Also `rewards_last_365_days` and `terms_url`.
+`GET /v1/client/referral` (account key or machine key) returns the code, the link, the install command, `eligible_to_refer`, and `eligible_reason` when that is false (`needs_terms`, `needs_paid_live_unlock`, `needs_payout_address`, `account_restricted`, `limit_reached`). `referred` lists up to 100 accounts, newest first, plus `referred_total`. An entry never contains an id, an address, an email, or a name. Before the top-up the status is `waiting_first_topup`. After it, the status is the referring share: `pending`, `rewarded`, `expired`, or `denied`, with `reason` when it is not `rewarded`. `since` is the attach date. `at` and `rewarded_msat` are present when the share was rewarded. An account referred more than 180 days ago with no top-up is `expired` with `window_closed`. Also `rewards_last_365_days` and `terms_url`.
 
 `GET /v1/plans` adds `referral_program` only when the program is on: the reward text, `reward_max_sats` 10000, `window_days` 180, `max_rewards_per_365_days` 20, `terms_version`, and `terms_url`.
 
@@ -105,3 +105,5 @@ Charging still works for an account that accepted terms `SATSGATE_TERMS_MIN_VERS
 ## Proxy and protect
 
 `satsgate-proxy` 0.21.0 asks for `powered_by` on the challenge call. It is on unless `satsgate-proxy.yaml` (or `SATSGATE_PROXY_YAML`) sets `powered_by: false`, or `protect(app, powered_by=False)`. With it off, or with an API older than 0.21.0, the 402 and the MCP notice match 0.20.1. Receipt mode is unchanged. The SDK used by itself does not ask for the block.
+
+If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.

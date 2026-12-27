@@ -299,6 +299,25 @@ def snippet_for(mode: str, kind: str, prices_file: str = PRICES_FILE) -> str:
     return _named(SNIPPET_MCP if kind == "mcp" else SNIPPET_PROTECT, prices_file)
 
 
+def _python_start(module_line: str) -> str:
+    try:
+        from satsgate.invocation import python_bin
+
+        python = python_bin()
+    except Exception:
+        python = "python"
+    return f"{python} -m {module_line}"
+
+
+def start_protect() -> str:
+    return _python_start("uvicorn main:app")
+
+
+def start_mcp() -> str:
+    return _python_start("uvicorn server:app")
+
+
+# Historical names. Printed start commands use start_protect() / start_mcp() so python3 is shown when python is missing.
 START_PROTECT = "python -m uvicorn main:app"
 START_MCP = "python -m uvicorn server:app"
 MCP_TWO_WAYS = [
@@ -382,12 +401,12 @@ def closing_lines(
                 else "No proxy to run. A request without payment to a priced route gets a 402 that carries a Lightning "
                 "invoice. Free routes are untouched."
             ),
-            f"To change a price, run satsgate price {_price_arg(kind)} (or edit {prices_file}), then restart your app.",
+            f"To change a price, run satsgate price {_price_arg(kind)}. With a project key (sgp_) and the prices file, current protect and SDK apps apply saved prices live without a restart. Restart only for an older version or a manual file edit.",
         ]
     if mode == "protect":
         snippet = snippet_for("protect", kind, prices_file)
         what = "your MCP server object (mcp)" if kind == "mcp" else "your app"
-        start = START_MCP if kind == "mcp" else START_PROTECT
+        start = start_mcp() if kind == "mcp" else start_protect()
         install = "pip install mcp" if kind == "mcp" else "pip install fastapi"
         lines = [
             f"Prices are in {prices_file}: {summary}",
@@ -409,7 +428,7 @@ def closing_lines(
                 else "No proxy to run. A request without payment to a priced route gets a 402 that carries a Lightning "
                 "invoice. Free routes are untouched."
             ),
-            f"To change a price, run satsgate price {_price_arg(kind)} (or edit {prices_file}), then restart your app.",
+            f"To change a price, run satsgate price {_price_arg(kind)}. With a project key (sgp_) and the prices file, current protect and SDK apps apply saved prices live without a restart. Restart only for an older version or a manual file edit.",
         ]
         return lines
     return [
@@ -423,7 +442,7 @@ def closing_lines(
         "",
         *[f"    {line}" if line else "" for line in snippet_for("sdk", kind, prices_file).rstrip().splitlines()],
         "",
-        f"No proxy to run. Every price comes from {prices_file}. To change one, run satsgate price {_price_arg(kind)} (or edit the file), then restart your code.",
+        f"No proxy to run. Every price comes from {prices_file}. To change one, run satsgate price {_price_arg(kind)}. With a project key (sgp_), current SDK apps apply saved prices live without a restart. Restart only for an older version or a manual file edit.",
     ]
 
 

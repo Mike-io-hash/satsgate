@@ -69,11 +69,17 @@ def test_default_name_keeps_the_published_snippets_byte_for_byte() -> None:
     protect = modes.closing_lines("protect", "api", "summary", prices_file=name)
     mcp = modes.closing_lines("protect", "mcp", "summary", prices_file=name)
     sdk = modes.closing_lines("sdk", "api", "summary", prices_file=name)
-    assert protect[-1] == f"To change a price, run satsgate price /path=SATS (or edit {name}), then restart your app."
-    assert mcp[-1] == f"To change a price, run satsgate price tool=SATS (or edit {name}), then restart your app."
+    assert protect[-1] == (
+        "To change a price, run satsgate price /path=SATS. With a project key (sgp_) and the prices file, "
+        "current protect and SDK apps apply saved prices live without a restart. Restart only for an older version or a manual file edit."
+    )
+    assert mcp[-1] == (
+        "To change a price, run satsgate price tool=SATS. With a project key (sgp_) and the prices file, "
+        "current protect and SDK apps apply saved prices live without a restart. Restart only for an older version or a manual file edit."
+    )
     assert sdk[-1] == (
-        f"No proxy to run. Every price comes from {name}. To change one, "
-        "run satsgate price /path=SATS (or edit the file), then restart your code."
+        f"No proxy to run. Every price comes from {name}. To change one, run satsgate price /path=SATS. "
+        "With a project key (sgp_), current SDK apps apply saved prices live without a restart. Restart only for an older version or a manual file edit."
     )
 
 
@@ -154,7 +160,7 @@ def test_a_person_still_sees_proxy_key_in_proxy_mode(core: Core, work: Path) -> 
 def test_action_required_detail_names_what_env_holds() -> None:
     from satsgate.init import _fill_actions, _Run
 
-    for mode, holds in (("protect", "the restricted key"), ("sdk", "the restricted key"), ("proxy", "the proxy key and the origin secret")):
+    for mode, holds in (("protect", "the project key"), ("sdk", "the project key"), ("proxy", "the project key and the origin secret")):
         run = _Run()
         run.warnings = ["env_not_gitignored", "env_is_group_readable"]
         _fill_actions(run, SimpleNamespace(mode=mode, usdc=None), human=False)
@@ -314,7 +320,7 @@ def test_group_readable_env_step_names_the_restricted_key(core: Core, work: Path
     assert code == 0, body
     assert not any("chmod 600" in step for step in body["next_steps"])
     action = next(item for item in body["action_required"] if item["reason"] == "env_is_group_readable")
-    assert action["command"] == "chmod 600 .env" and "the restricted key" in action["detail"]
+    assert action["command"] == "chmod 600 .env" and "the project key" in action["detail"]
     assert not any("proxy key" in step for step in body["next_steps"])
 
 

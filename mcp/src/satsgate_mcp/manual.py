@@ -77,7 +77,8 @@ def shell_arg(value: str) -> str:
 
 def resume_command(data_dir: Path | str, payment_hash: str) -> str:
     """The command that keeps polling. No VAR=value prefix, so it runs on Windows too."""
-    return f"python -m satsgate_mcp.manual --data-dir {shell_arg(str(data_dir))} --resume {shell_arg(payment_hash)}"
+    python = "python" if __import__("shutil").which("python") else ("python3" if __import__("shutil").which("python3") else ("py" if os.name == "nt" else "python3"))
+    return f"{python} -m satsgate_mcp.manual --data-dir {shell_arg(str(data_dir))} --resume {shell_arg(payment_hash)}"
 
 
 def format_log_line(message: str, *, now: Callable[[], float] | None = None) -> str:

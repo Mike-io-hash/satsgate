@@ -268,11 +268,23 @@ def _account_summary(run: _Run) -> None:
 
 
 def _pending_path(root: Path) -> Path:
-    return root / ".satsgate" / _PENDING_FILE
+    from satsgate.account_store import is_project, user_dir
+    from satsgate.chosen import away_from_folder, current
+
+    chosen = current()
+    if chosen is not None and away_from_folder(root):
+        return user_dir() / _PENDING_FILE
+    if is_project(root):
+        return root / ".satsgate" / _PENDING_FILE
+    return user_dir() / _PENDING_FILE
 
 
-def _save_pending(run: _Run, root: Path, data: dict[str, Any]) -> None:
-    path = _pending_path(root)
+def _save_pending(run: _Run, root: Path, data: dict[str, Any], path: Path | None = None) -> None:
+    path = path or _pending_path(root)
+    if path.parent == __import__("satsgate.account_store", fromlist=["user_dir"]).user_dir():
+        from satsgate.account_store import ensure_user_dir
+
+        ensure_user_dir()
     ok = files.atomic_write(path, json.dumps(data, sort_keys=True) + "\n", mode=0o600)
     run.files[".satsgate/" + _PENDING_FILE] = "created"
     if not ok and "permissions_not_restricted" not in run.warnings:
@@ -677,7 +689,9 @@ def _execute(
     if _account_path(root).is_symlink() or (root / ".satsgate").is_symlink():
         _fail(run, code="symlink_refused", step="validate", message=".satsgate is a symlink.", exit_code=3, status="symlink_refused")
         return
-    saved_key = _read_account_key(_account_path(root)) if _account_path(root).exists() else None
+    from satsgate.machine_store import read_session_key
+
+    saved_key = read_session_key() or (_read_account_key(_account_path(root)) if _account_path(root).exists() else None)
     stored_payee = ""
     if saved_key:
         body = _validate_saved_key(run, run.api_url, saved_key, sdk_transport)
@@ -841,24 +855,34 @@ def _check(
     if preimage and not _PREIMAGE.fullmatch(preimage):
         _fail(run, code="bad_preimage", step="check", message="--preimage must be 64 hex characters.", exit_code=2, status="usage")
         return
-    path = _pending_path(root)
-    try:
-        pending = json.loads(files.read_text(path)) if path.exists() else None
-    except (files.FileRefusal, ValueError):
-        pending = None
+    from satsgate.account_store import user_dir
+    from satsgate.machine_store import read_session_key
+
+    candidates = [_pending_path(root), root / ".satsgate" / _PENDING_FILE, user_dir() / _PENDING_FILE]
+    pending = None
+    found: Path | None = None
+    for candidate in candidates:
+        try:
+            loaded = json.loads(files.read_text(candidate)) if candidate.exists() else None
+        except (files.FileRefusal, ValueError):
+            loaded = None
+        if isinstance(loaded, dict) and str(loaded.get("payment_hash", "")).lower() == wanted:
+            pending = loaded
+            found = candidate
+            break
     if not isinstance(pending, dict) or str(pending.get("payment_hash", "")).lower() != wanted:
         _fail(
             run,
             code="unknown_payment_hash",
             step="check",
-            message="No pending try with that payment_hash in .satsgate/. Run satsgate try again.",
+            message="No pending try with that payment_hash in .satsgate/ or ~/.satsgate. Run satsgate try again.",
             exit_code=2,
             status="usage",
         )
         return
-    key = _read_account_key(_account_path(root))
+    key = read_session_key() or _read_account_key(_account_path(root))
     if not key:
-        _fail(run, code="missing_account", step="check", message="No account key in .satsgate/account.env.", exit_code=2, status="usage")
+        _fail(run, code="missing_account", step="check", message="No account key in ~/.satsgate.", exit_code=2, status="usage")
         return
     if str(pending.get("api_url") or "") != run.api_url:
         _fail(run, code="api_url_differs", step="check", message="The pending try used another API URL. Pass the same --api-url.", exit_code=2, status="usage")
@@ -894,7 +918,7 @@ def _check(
         if _unlocked_record(pending):
             _already_unlocked(run, state, console, pending, "token_used_up")
             return
-        _check_unlock(run, state, console, root, pending, key, authorization, transport, proxy_transport)
+        _check_unlock(run, state, console, root, pending, key, authorization, transport, proxy_transport, pending_path=found)
         return
     code = str(body.get("error") or "")
     if response.status_code == 401 and code in {"token_used_up", "token_expired"} and body.get("settled") is True:
@@ -989,6 +1013,7 @@ def _check_unlock(
     authorization: str,
     transport: Any,
     proxy_transport: Any,
+    pending_path: Path | None = None,
 ) -> None:
     """Paid: finish like interactive mode. One request through the in-process proxy, one free unlock."""
     started = time.monotonic()
@@ -1061,7 +1086,7 @@ def _check_unlock(
         run.status = "paid"
         saved = dict(pending)
         saved["unlocked"] = {"origin_response": origin, "free_unlocks_left": left, "unlocked_at": int(time.time())}
-        _save_pending(run, root, saved)
+        _save_pending(run, root, saved, path=pending_path)
         _say_unlocked(console, state, run, origin, left)
         run.next_steps.append(_NEXT_API)
     finally:

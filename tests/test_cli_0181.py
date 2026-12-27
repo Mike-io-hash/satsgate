@@ -712,7 +712,7 @@ def test_dependency_floors_match_the_tree() -> None:
 
     assert floor("satsgate-proxy") >= version(proxy)
     assert floor("satsgate-sdk") >= version(sdk)
-    assert cli["project"]["version"] == "0.19.1"
+    assert cli["project"]["version"] == "0.19.2"
 
 
 def test_visual_identity_prices_card_is_cyan() -> None:

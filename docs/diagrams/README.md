@@ -81,7 +81,7 @@ sequenceDiagram
 
 ## satsgate init
 
-![Animated diagram of satsgate init in proxy mode, as a person runs it. Optionally, before init, you can pay a demo paywall yourself: one real 10-sat payment to your own address. You run uvx satsgate init, choose how to charge, add your Lightning Address, and init opens a free account saved in .satsgate/. You confirm the prices in one table, init checks that an unpaid request gets a 402 and nothing is paid, writes the config with secrets in .env, and you start the proxy behind your public URL.](cli.svg)
+![Animated diagram of satsgate init in proxy mode, as a person runs it. Optionally, before init, you can pay a demo paywall yourself: one real 10-sat payment to your own address. You run uvx satsgate init, choose how to charge, add your Lightning Address, and init opens a free account saved in ~/.satsgate/. You confirm the prices in one table, init checks that an unpaid request gets a 402 and nothing is paid, writes the config with secrets in .env, and you start the proxy behind your public URL.](cli.svg)
 
 ```mermaid
 sequenceDiagram
@@ -95,7 +95,7 @@ sequenceDiagram
     Y->>I: 1. Run uvx satsgate init
     I->>Y: 2. Choose how to charge
     Y->>I: 3. Add your Lightning Address
-    I->>API: 4. Free account, saved in .satsgate/
+    I->>API: 4. Free account, saved in ~/.satsgate/
     API-->>I: Account key
     I->>Y: 5. Confirm prices, one table
     I->>API: 6. Test 402 check: nothing is paid

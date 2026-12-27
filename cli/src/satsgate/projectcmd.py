@@ -30,6 +30,7 @@ class ProjectOptions:
     json_mode: bool = False
     api_url: str | None = None
     cwd: Path | None = None
+    machine: str | None = None
 
 
 def _body(**kwargs: Any) -> dict[str, Any]:
@@ -71,6 +72,70 @@ def _map_http(status: int, data: dict[str, Any], prefix: str) -> dict[str, Any] 
         name = data.get("name") or ""
         return _fail("project_not_found", f"Project '{name}' was not found in your account.", f"{prefix} project list", 2)
     return None
+
+
+def _cwd_is_project_folder(root: Path, name: str) -> bool:
+    recorded = account_store.read_project(root) or {}
+    if str(recorded.get("name") or "") == name:
+        return True
+    folder = account_store.read_projects().get(name)
+    if folder:
+        try:
+            return Path(folder).resolve() == root.resolve()
+        except OSError:
+            return False
+    return root.name == name and not account_store.is_home(root)
+
+
+def _queue_project_rotate(
+    console: _Console,
+    options: ProjectOptions,
+    name: str,
+    prefix: str,
+    api_url: str,
+    key: str,
+    transport: Any,
+    *,
+    human: bool,
+    stdout: TextIO,
+) -> int:
+    from satsgate.machines import machine_is_online
+    from satsgate.remote_project import load_target_installation
+    from satsgate.startcard import start_card_text
+
+    try:
+        info = load_target_installation(name, options.machine, api_url=api_url, transport=transport)
+    except Exception as exc:
+        extra = getattr(exc, "body", None) if hasattr(exc, "body") else None
+        machines = extra.get("machines") if isinstance(extra, dict) else None
+        body = _fail(
+            getattr(exc, "code", "machine_needed"),
+            str(getattr(exc, "message", exc)),
+            f"{prefix} project rotate-key {name} --machine <name> --yes",
+            2,
+        )
+        if machines:
+            body["machines"] = machines
+        return _emit(console, body, human=human, stdout=stdout)
+    from satsgate.remote_project import _queue_request
+
+    try:
+        _queue_request(info, "rotate_key", transport=transport)
+    except Exception as exc:
+        return _emit(console, _fail(getattr(exc, "code", "request_failed"), str(getattr(exc, "message", exc)), f"{prefix} project list", 1), human=human, stdout=stdout)
+    machine = str(info.get("machine_name") or "that machine")
+    polling = machine_is_online(info.get("last_seen_at"))
+    if polling:
+        lines = [f"Saved in Satsgate. This change applies automatically while {name} is running on {machine}."]
+        status = "queued"
+    else:
+        lines = [
+            f"Saved in Satsgate. This change stays queued until {name} starts on {machine}.",
+            *(start_card_text(info) or []),
+        ]
+        status = "service_not_running"
+    body = _body(ok=True, exit_code=0, status=status, project=name, machine=machine, queued=True, _lines=lines)
+    return _emit(console, body, human=human, stdout=stdout)
 
 
 def _require_name(raw: str | None, prefix: str) -> tuple[str | None, dict[str, Any] | None]:
@@ -202,8 +267,8 @@ def run_project(
                     console,
                     _fail(
                         "account_key_needed",
-                        "This command needs your Satsgate account key, which is not on this computer.",
-                        "Run it on the computer that has your Satsgate account.",
+                        "This command needs your Satsgate account key or a linked machine, and neither is on this computer.",
+                        "Link this machine, or run it where ~/.satsgate is saved.",
                         3,
                     ),
                     human=human,
@@ -212,7 +277,15 @@ def run_project(
             path = f"/v1/projects/{cleaned}"
         else:
             if not account_store.is_project(root) and not project_key:
-                err = ContextError(2, "not_a_project", f"! This folder is not a Satsgate project. To set one up here: {prefix} init", f"{prefix} init")
+                if account_key:
+                    err = ContextError(
+                        2,
+                        "project_needed",
+                        "Pass the project name, or pick the project in the Dashboard.",
+                        f"{prefix} project status <name>",
+                    )
+                else:
+                    err = ContextError(2, "not_a_project", f"! This folder is not a Satsgate project. To set one up here: {prefix} init", f"{prefix} init")
                 return _emit(console, _fail(err.code, err.message, err.fix, err.exit_code), human=human, stdout=stdout)
             key = project_key or account_key
             if not key:
@@ -271,11 +344,34 @@ def run_project(
             return _emit(console, _fail(exc.code, exc.message, f"{prefix} project list", 1), human=human, stdout=stdout)
         api_key = created.get("api_key")
         project = created.get("project") if isinstance(created.get("project"), dict) else {}
+        in_folder = _cwd_is_project_folder(root, cleaned)
         write = options.write_env
-        if human and not write:
+        if human and not write and in_folder:
             answer = console.ask("Write the project key to this folder? [y/N] ").strip().lower()
             write = answer in {"y", "yes"}
-        if write and isinstance(api_key, str):
+        if write and not in_folder:
+            body = _body(
+                ok=True,
+                exit_code=0,
+                status="created",
+                project=project,
+                wrote_env=False,
+                _lines=[
+                    f"Project '{cleaned}' created.",
+                    "To install it, open its folder on the machine where it will run and run init there.",
+                ],
+            )
+            if options.write_env:
+                body["ok"] = False
+                body["exit_code"] = 3
+                body["status"] = "folder_needed"
+                body["error"] = {
+                    "code": "folder_needed",
+                    "message": "The project key is written only when the current folder is that project's folder.",
+                    "fix": "Open the project folder on the machine where it will run and run init there.",
+                }
+            return _emit(console, body, human=human, stdout=stdout)
+        if write and isinstance(api_key, str) and in_folder:
             account_store.write_project(
                 root,
                 {
@@ -291,7 +387,10 @@ def run_project(
             merged, _conflicts = files.merge_env(text, {files.API_KEY: api_key}, replace={files.API_KEY})
             files.atomic_write(env, merged, mode=0o600)
             account_store.register_project(cleaned, root)
-        body = _body(ok=True, exit_code=0, status="created", project=project, _lines=[f"Project '{cleaned}' created."])
+        lines = [f"Project '{cleaned}' created."]
+        if not in_folder:
+            lines.append("To install it, open its folder on the machine where it will run and run init there.")
+        body = _body(ok=True, exit_code=0, status="created", project=project, wrote_env=bool(write and in_folder), _lines=lines)
         return _emit(console, body, human=human, stdout=stdout)
 
     if action == "payee":
@@ -330,6 +429,7 @@ def run_project(
         return _emit(console, body, human=human, stdout=stdout)
 
     if action == "rotate-key":
+        queued = not _cwd_is_project_folder(root, cleaned)
         if not options.yes:
             if not human:
                 return _emit(
@@ -338,9 +438,16 @@ def run_project(
                     human=human,
                     stdout=stdout,
                 )
-            answer = console.ask(f"Rotate the project key for '{cleaned}'? The old key will stop working immediately. [y/N] ")
+            prompt = (
+                f"Rotate the project key for '{cleaned}'? The rotation will be queued for the chosen installation. [y/N] "
+                if queued
+                else f"Rotate the project key for '{cleaned}'? The old key will stop working immediately. [y/N] "
+            )
+            answer = console.ask(prompt)
             if answer.strip().lower() not in {"y", "yes"}:
                 return _emit(console, _body(ok=True, exit_code=0, status="stopped", _lines=["Stopped. Nothing was changed."]), human=human, stdout=stdout)
+        if queued:
+            return _queue_project_rotate(console, options, cleaned, prefix, api_url, key, transport, human=human, stdout=stdout)
         try:
             status, data = request(api_url, "POST", f"/v1/projects/{cleaned}/rotate-key", key=key, transport=transport)
             mapped = _map_http(status, data, prefix)
@@ -364,7 +471,7 @@ def run_project(
             ok=True,
             exit_code=0,
             status="rotated",
-            _lines=[f"Project key rotated for '{cleaned}'. Restart any running proxy or server that uses the old key."],
+            _lines=[f"Project key rotated for '{cleaned}'."],
         )
         return _emit(console, body, human=human, stdout=stdout)
 

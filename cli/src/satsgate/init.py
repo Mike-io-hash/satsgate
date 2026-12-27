@@ -877,7 +877,16 @@ def _flush_closing(console: _Console, run: _Run) -> None:
     emit_card("Where your service runs", _where_service_runs_lines(run), tone="cyan")
     emit_lines(buckets.get("plain") or [])
     if run.mode == "proxy":
-        emit_card("To start charging", buckets.get("start") or [])
+        start_lines = list(buckets.get("start") or [])
+        command = str(run.start_command or start_command())
+        from satsgate.startcard import proxy_run_location_lines
+
+        start_lines = [
+            "Proxy is not running yet.",
+            *proxy_run_location_lines(command),
+            *start_lines,
+        ]
+        emit_card("To start charging", start_lines)
         emit_card("Optional", buckets.get("opt") or [])
     elif run.mode != "gate":
         emit_lines(buckets.get("steps") or [])
@@ -1231,7 +1240,11 @@ def _validate_saved_key(run: _Run, api_url: str, key: str, transport: Any) -> di
                 run,
                 code="account_key_rejected",
                 step="read_account",
-                message="The saved account key was rejected. Refusing to open another account.",
+                message=(
+                    "This machine's key was rejected. Refusing to open another account."
+                    if str(key).startswith("sgm_")
+                    else "The saved account key was rejected. Refusing to open another account."
+                ),
                 exit_code=3,
                 status="account_key_rejected",
             )
@@ -2662,12 +2675,12 @@ def _env_key_ok(run: _Run, root: Path, console: _Console, options: InitOptions, 
     if owner is not None:
         client_id = int(owner.get("client_id") or 0)
         what = (
-            f"SATSGATE_API_KEY in .env belongs to Satsgate account {client_id}, but .satsgate/account.env is not in this folder, "
+            f"SATSGATE_API_KEY in .env belongs to Satsgate account {client_id}, but ~/.satsgate/account.env is not in the user folder, "
             "so init cannot manage that account."
         )
         kept = (
             "No account was opened and nothing was changed. "
-            "To keep that account, restore its account key (the sg_ key that was in .satsgate/account.env) as SATSGATE_ACCOUNT_KEY=... in .satsgate/account.env and run the same command again."
+            "To keep that account, restore its account key (the sg_ key that was in ~/.satsgate/account.env) as SATSGATE_ACCOUNT_KEY=... in ~/.satsgate/account.env and run the same command again."
         )
         if console.human:
             message = f"{kept} To open a new account and replace the key in .env, run:"
@@ -3101,13 +3114,13 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
                 if run.kind == "mcp":
                     add(
                         "The proxy is the charging process in front of your MCP server. Run it wherever your MCP server runs: "
-                        "on your server in production, or in its own terminal window while you test on your computer. Restart it after any change.",
+                        "on your server in production, or in its own terminal window while you test on your computer. Changes saved later apply on their own while the proxy is running.",
                         "start",
                     )
                 else:
                     add(
                         "The proxy is the charging process in front of your API. Run it wherever your API runs: "
-                        "on your server in production, or in its own terminal window while you test on your computer. Restart it after any change.",
+                        "on your server in production, or in its own terminal window while you test on your computer. Changes saved later apply on their own while the proxy is running.",
                         "start",
                     )
     if "env_not_gitignored" in run.warnings:
@@ -3123,9 +3136,9 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
     elif table is not None:
         summary = _price_summary(table, options)
         if run.on_fly:
-            summary = summary.replace("restart the proxy.", "redeploy with fly deploy --ha=false.")
-            if "redeploy with fly deploy --ha=false." not in summary:
-                summary += " After a price change, redeploy with fly deploy --ha=false."
+            summary = summary.replace("restart the proxy.", "saved prices apply while the current proxy is running.")
+            if "saved prices apply" not in summary:
+                summary += " With the current version and project key, saved prices apply live. Redeploy with fly deploy --ha=false only for an older version or a manual file edit."
         add(summary, "info")
     elif existing.state == "legacy":
         add(
@@ -3153,7 +3166,7 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
         add(
             f"Protect the origin: {copied} was copied next to the config. Use it in your server so requests that skip "
             "the proxy are refused, and give the server SATSGATE_ORIGIN_SECRET from .env "
-            "(for example python -m uvicorn app:app --env-file .env, which needs pip install python-dotenv).",
+            f"(for example {modes._python_start('uvicorn app:app')} --env-file .env, which needs pip install python-dotenv).",
             "start",
         )
     if not run.on_fly:
@@ -3168,7 +3181,7 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
         add(
             "A FastAPI or Starlette app can skip the proxy: put @paid(sats=10) under the route decorator of "
             "each priced route and add app = protect(app). Both come from satsgate. protect reads "
-            "SATSGATE_API_KEY from the environment or from ./.env: start the app from this folder, for example python -m uvicorn app:app.",
+            f"SATSGATE_API_KEY from the environment or from ./.env: start the app from this folder, for example {modes._python_start('uvicorn app:app')}.",
             "optional",
         )
     else:
@@ -3176,7 +3189,7 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
             "An MCP Python server (MCPServer in mcp 2.x, FastMCP in mcp 1.x) can charge a tool in process, with no proxy: "
             "put @paid_tool(sats=10) under @mcp.tool() and add app = protect(mcp.streamable_http_app()). "
             "Both come from satsgate. Unmarked tools stay free. protect reads SATSGATE_API_KEY from the environment "
-            "or from ./.env: start the app from this folder, for example python -m uvicorn server:app.",
+            f"or from ./.env: start the app from this folder, for example {modes._python_start('uvicorn server:app')}.",
             "optional",
         )
     for step in _usdc_steps(run, options):
@@ -3285,9 +3298,9 @@ def _fill_actions(run: _Run, options: InitOptions, *, human: bool) -> None:
             }
         )
     holds = (
-        "the restricted key"
+        "the project key"
         if options.mode in {"protect", "sdk"}
-        else "the site secret" if options.mode == "gate" else "the proxy key and the origin secret"
+        else "the site secret" if options.mode == "gate" else "the project key and the origin secret"
     )
     if "env_not_gitignored" in run.warnings:
         actions.append(
@@ -3336,7 +3349,6 @@ def _fill_actions(run: _Run, options: InitOptions, *, human: bool) -> None:
 
 
 def _price_summary(table: price_table.Catalog, options: InitOptions) -> str:
-    config = options.yaml_out or "satsgate-proxy.yaml"
     default = table.find(table.default_target)
     default_value = price_table.effective(table, default) if default else price_table.DEFAULT_SATS
     rows = [row for row in table.rows if row is not default]
@@ -3352,7 +3364,7 @@ def _price_summary(table: price_table.Catalog, options: InitOptions) -> str:
             text += f" Listed tools: {len(priced)}."
         if free:
             text += " Free tools: " + ", ".join(free[:10]) + (" and more." if len(free) > 10 else ".")
-        return text + f" initialize, tools/list, and other MCP messages stay free. Prices live in {config}; change them there and restart the proxy."
+        return text + " initialize, tools/list, and other MCP messages stay free. Change prices with satsgate price."
     if not priced and not chosen_free:
         if (table.detection or {}).get("source") == "kept":
             lead = "Prices: no routes are listed in the table"
@@ -3364,8 +3376,7 @@ def _price_summary(table: price_table.Catalog, options: InitOptions) -> str:
             text += " Free: " + ", ".join(free[:10]) + (" and more." if len(free) > 10 else ".")
         return text + (
             " To price one route, run satsgate init again and type /route SATS on the price table, "
-            f"or run satsgate init --price /route=SATS. Prices live in {config}; you can also edit them there "
-            "and restart the proxy."
+            "or run satsgate init --price /route=SATS. Change prices with satsgate price."
         )
     free_names = list(dict.fromkeys([*chosen_free, *default_free]))
     free_count = len(free_names)
@@ -3535,13 +3546,13 @@ def _show_pending_detection(console: _Console, options: InitOptions, kind: str, 
                 "Setup continues, and detection stays pending.",
                 proxy_line,
                 "",
-                "Until tools are detected, every tool costs 20 sats.",
+                "Until tools are detected, every tool call costs 20 sats.",
                 "",
-                "Start your MCP server, then run this in your",
-                "project folder:",
-                f"  {command}",
-                "You can also detect tools later from the",
-                "Project Menu.",
+                "If that address is wrong, change it with option 10) service-url in the",
+                f"Project Menu (or run {invocation.cli()} init --upstream <url>).",
+                "If the address is right, start your service and run option 6) redetect",
+                f"in the Project Menu (or {command} in the",
+                "project folder).",
             ]
         else:
             lines = [
@@ -3570,11 +3581,11 @@ def _show_pending_detection(console: _Console, options: InitOptions, kind: str, 
                 "Until routes are detected, every path costs",
                 "20 sats (/**).",
                 "",
-                "Start your service, then run this in your",
-                "project folder:",
-                f"  {command}",
-                "You can also detect routes later from the",
-                "Project Menu.",
+                "If that address is wrong, change it with option 10) service-url in the",
+                f"Project Menu (or run {invocation.cli()} init --upstream <url>).",
+                "If the address is right, start your service and run option 6) redetect",
+                f"in the Project Menu (or {command} in the",
+                "project folder).",
             ]
         else:
             lines = [
@@ -3648,16 +3659,21 @@ def _where_service_runs_lines(run: _Run) -> list[str]:
         command = "uvx --from workers-py pywrangler deploy"
     elif run.mode in {"protect", "sdk"}:
         first = "On this machine: start your server here."
-        command = run.start_command or "python -m uvicorn server:app"
+        command = run.start_command or modes.start_mcp()
     elif getattr(options, "docker", False):
         first = "On this machine: start the proxy here."
         command = DOCKER_COMMAND
     else:
         first = "On this machine: start the proxy here."
         command = run.start_command or start_command()
+    from satsgate.startcard import proxy_run_location_lines
+
+    proxy_here = run.mode not in {"protect", "sdk", "gate"} and not (
+        getattr(options, "target", None) in {"fly", "cloudflare"} or run.on_fly or run.on_cloudflare
+    )
     lines = [
         first,
-        f"  {command}",
+        *(proxy_run_location_lines(str(command)) if proxy_here else [f"  {command}"]),
         "",
         "On another server: run init in the project folder on that server.",
         "If you already have a Satsgate account, init will show a code to link that",
@@ -4604,9 +4620,9 @@ def _fill_app_steps(run: _Run, options: InitOptions, price_list: PriceList, pric
     if options.mode == "sdk":
         run.start_command = None
     elif run.kind == "mcp":
-        run.start_command = modes.START_MCP
+        run.start_command = modes.start_mcp()
     else:
-        run.start_command = modes.START_PROTECT
+        run.start_command = modes.start_protect()
 
 
 def _finish_in_app(
@@ -4794,7 +4810,7 @@ def _finish_in_app(
         run.fly_person = fly_deploy.app_person_lines(
             app=launch_app, existing_app=existing_app, ignored_name=ignored, preflight=checks
         )
-        # The prices file is in the image, so a new price needs a deploy, not a restart.
+        # Current Fly apps with a project key apply saved prices live; older versions still redeploy.
         run.next_steps = [_fly_price_step(step) for step in run.next_steps]
         run.next_steps.insert(0, "Deploy to Fly: run target.commands in order.")
     elif options.target == "cloudflare":
@@ -4878,10 +4894,22 @@ def _cloudflare_worker_name(root: Path) -> str:
 
 
 def _fly_price_step(step: str) -> str:
-    """protect and sdk on Fly: the closing price line says redeploy (as the proxy's does), not restart."""
+    """protect and sdk on Fly: current apps apply saved prices live; older versions redeploy."""
+    if "satsgate price" not in step:
+        return step
+    live = "With a project key (sgp_) and the prices file, current protect and SDK apps apply saved prices live without a restart. Restart only for an older version or a manual file edit."
+    sdk_live = "With a project key (sgp_), current SDK apps apply saved prices live without a restart. Restart only for an older version or a manual file edit."
+    fly_live = (
+        "With the current version and project key (sgp_), saved prices apply live in memory. "
+        f"Redeploy with {fly_deploy.APP_DEPLOY} only for an older version or a manual file edit."
+    )
+    if live in step:
+        return step.replace(live, fly_live)
+    if sdk_live in step:
+        return step.replace(sdk_live, fly_live)
     for ending in ("then restart your app.", "then restart your code."):
-        if "satsgate price" in step and step.endswith(ending):
-            return step[: -len(ending)] + f"then redeploy with {fly_deploy.APP_DEPLOY}."
+        if step.endswith(ending):
+            return step[: -len(ending)] + fly_live
     return step
 
 
@@ -5193,11 +5221,16 @@ def _note_running_price(run: _Run, console: _Console, settings: Settings, transp
         return
 
 
+def _session_or_account_key(root: Path) -> str:
+    from satsgate.machine_store import read_session_key
+
+    return read_session_key() or _read_account_key(_account_path(root)) or ""
+
+
 def _folder_configured(root: Path, options: InitOptions, existing: _Existing) -> bool:
     if not account_store.is_project(root):
         return False
-    account = _account_path(root)
-    if not account.is_file() or account.is_symlink() or not _read_account_key(account):
+    if not _session_or_account_key(root):
         return False
     mode = options.mode or "proxy"
     if mode == "gate":
@@ -5257,7 +5290,7 @@ def _focused_address(
 ) -> bool:
     run.focused = "address"
     sdk_transport, _proxy = _split_transport(transport)
-    key = _read_account_key(_account_path(root)) or ""
+    key = _session_or_account_key(root)
     info = _validate_saved_key(run, run.api_url, key, sdk_transport)
     if run.exit_code != 0 or not isinstance(info, dict):
         return True
@@ -5431,7 +5464,7 @@ def _focused_usdc(
 ) -> bool:
     run.focused = "usdc"
     sdk_transport, _proxy = _split_transport(transport)
-    key = _read_account_key(_account_path(root)) or ""
+    key = _session_or_account_key(root)
     info = _validate_saved_key(run, run.api_url, key, sdk_transport)
     if run.exit_code != 0 or not isinstance(info, dict):
         return True
@@ -5513,7 +5546,7 @@ def _focused_summary(
 ) -> bool:
     run.focused = "summary"
     sdk_transport, _proxy = _split_transport(transport)
-    key = _read_account_key(_account_path(root)) or ""
+    key = _session_or_account_key(root)
     info = _validate_saved_key(run, run.api_url, key, sdk_transport)
     if run.exit_code != 0 or not isinstance(info, dict):
         return True
@@ -5528,7 +5561,8 @@ def _focused_summary(
     run.kind = kind
     kind_word = "MCP" if kind == "mcp" else "API"
     header = account_store.project_header(root, key)
-    console.say(header or f"Account {key_preview(key)} · Payout: {address} · Mode {mode} ({kind_word})")
+    title = "This machine" if str(key).startswith("sgm_") else "Account"
+    console.say(header or f"{title} {key_preview(key)} · Payout: {address} · Mode {mode} ({kind_word})")
     if mode == "proxy":
         host, port = "127.0.0.1", 8080
         if existing.state in {"own", "legacy"}:
@@ -5761,9 +5795,17 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         run.kind_locked = True
     if _in_home(root) and not account_store.is_project(root):
         prefix = invocation.cli()
-        if account_store.read_account_key():
+        from satsgate.machine_store import read_machine_key
+
+        linked = bool(read_machine_key()) and not account_store.read_account_key()
+        if account_store.read_account_key() or linked:
+            saved = (
+                "Satsgate files are saved in ~/.satsgate, so this folder cannot also be a project."
+                if linked
+                else "Your Satsgate account is saved here, so this folder cannot also be a project."
+            )
             human_message = (
-                "! You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project.\n"
+                f"! You are in your home folder. {saved}\n"
                 "To manage your existing projects, open the SATSGATE DASHBOARD:\n"
                 f"  {prefix}\n"
                 "To add a new project, open its folder and run init there:\n"
@@ -5779,8 +5821,13 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 "  satsgate init"
             )
         json_message = (
-            "You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project. "
-            "Open your project folder and run init there."
+            "You are in your home folder. "
+            + (
+                "Satsgate files are saved in ~/.satsgate, so this folder cannot also be a project. "
+                if linked
+                else "Your Satsgate account is saved here, so this folder cannot also be a project. "
+            )
+            + "Open your project folder and run init there."
         )
         _fail(
             run,
@@ -5984,7 +6031,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         yaml_name = _yaml_path(root, options).name
     if console.human and _in_home(root) and account_store.is_project(root):
         console.step(
-            "! Your home folder is set up as a project, so your account file and project files share one folder. "
+            "! Your home folder is set up as a project, so Satsgate files in ~/.satsgate and project files share one folder. "
             "To keep them apart, set up new projects in their own folders."
         )
     if not run.from_focused:

@@ -142,8 +142,8 @@ def _connected_lines(info: dict[str, Any]) -> list[str]:
         _usdc_plain(body),
         f"This wallet is connected to your whole account. To use a different wallet, run: {prefix} usdc --replace",
         (
-            "To turn USDC on or off for one project, open that project's folder and run "
-            f"{prefix} price (press u) or {prefix} init."
+            "To turn USDC on or off for one project, open that project's complete Project Menu from the Dashboard "
+            f"and use option 2, or run {prefix} price --project <name>."
         ),
     ]
 
@@ -205,7 +205,7 @@ def run_usdc(
                     console,
                     _fail(
                         "account_key_rejected",
-                        "The saved account key was rejected.",
+                        __import__("satsgate.keylabel", fromlist=["rejected_message"]).rejected_message(key, saved=True),
                         f"{prefix} init",
                         3,
                         status="attention",
@@ -298,7 +298,7 @@ def run_usdc(
                     console,
                     _fail(
                         "account_key_rejected",
-                        "The saved account key was rejected.",
+                        __import__("satsgate.keylabel", fromlist=["rejected_message"]).rejected_message(key, saved=True),
                         f"{prefix} init",
                         3,
                         status="attention",
@@ -414,8 +414,8 @@ def run_usdc(
         ready = f"Ready. USDC on Base: on ({short})" if short else "Ready. USDC on Base: on"
         console.say(ready)
         console.say(
-            "To turn USDC on or off for one project, open that project's folder and run "
-            f"{prefix} price (press u) or {prefix} init."
+            "To turn USDC on or off for one project, open that project's complete Project Menu from the Dashboard "
+            f"and use option 2, or run {prefix} price --project <name>."
         )
         emit_menu(console)
         return 0

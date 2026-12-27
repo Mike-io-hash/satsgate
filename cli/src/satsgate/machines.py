@@ -25,7 +25,7 @@ MACHINE_REMOVED = (
     "This machine was removed from the account. Link it again with a new link code."
 )
 SAVED_REMOTE = (
-    "Saved in Satsgate. {machine} keeps charging with its last applied settings until this change is applied there."
+    "Saved in Satsgate. This change stays queued until the service starts on {machine}."
 )
 POLL_SECONDS = 2.5
 
@@ -244,7 +244,20 @@ def maybe_register_existing(
         return machine_store.read_machine()
     existing = machine_store.read_machine()
     if existing is not None:
+        try:
+            from satsgate.machinesync import report
+
+            report(api_url, transport=transport)
+        except Exception:
+            pass
         return existing
+    if account_store.read_account_key():
+        try:
+            from satsgate.machinesync import report
+
+            report(api_url, transport=transport)
+        except Exception:
+            pass
     account_key = account_store.read_account_key()
     if not account_key or not account_key.startswith("sg_"):
         return None
@@ -553,7 +566,7 @@ def last_change_line(changes: list[Any]) -> str | None:
     return f"Last change: {summary} · {when} · from {machine}"
 
 
-SAVED_REMOTE_ONLINE = "Saved in Satsgate. {machine} will apply this change automatically (no restart needed)."
+SAVED_REMOTE_ONLINE = "Saved in Satsgate. This change applies automatically while the service is running on {machine}."
 ONLINE_SECONDS = 120
 
 

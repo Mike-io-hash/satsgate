@@ -1,5 +1,5 @@
 # Copy to satsgate-proxy.yaml. Secrets stay in the environment.
-# SATSGATE_API_KEY=sgr_...   SATSGATE_ORIGIN_SECRET=$(openssl rand -hex 32)
+# SATSGATE_API_KEY=sgp_...   (or sgr_ in an old installation)   SATSGATE_ORIGIN_SECRET=$(openssl rand -hex 32)
 # A 402 can end with a Powered by Satsgate link. On by default.
 # powered_by: false
 

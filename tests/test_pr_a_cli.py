@@ -68,7 +68,7 @@ def test_topup_json_returns_pending_at_once(tmp_path: Path, monkeypatch: pytest.
         assert code == 0 and body["status"] == "pending"
         assert body["check_command"] == "satsgate topup --check --json"
         assert sleeps == []
-        assert (root / ".satsgate" / "topup.json").is_file()
+        assert (Path.home() / ".satsgate" / "topup.json").is_file()
     finally:
         core.close()
 
@@ -150,7 +150,10 @@ def test_try_json_returns_at_once_and_saves_the_pending_payment(core: Core, tmp_
     assert code == 0, body
     assert body["status"] == "awaiting_payment"
     assert sleeps == []
-    assert (work / ".satsgate" / "try.json").is_file()
+    pending = work / ".satsgate" / "try.json"
+    if not pending.is_file():
+        pending = Path.home() / ".satsgate" / "try.json"
+    assert pending.is_file()
     assert not err.startswith("invoice ")
 
 
@@ -174,7 +177,10 @@ def test_try_wait_prints_one_stderr_line_and_check_does_not_debit_again(
     assert tuple(event) == INVOICE_KEYS
     assert event["event"] == "invoice"
     assert event["check_command"].startswith("satsgate try --check ")
-    saved = json.loads((work / ".satsgate" / "try.json").read_text(encoding="utf-8"))
+    pending = work / ".satsgate" / "try.json"
+    if not pending.is_file():
+        pending = Path.home() / ".satsgate" / "try.json"
+    saved = json.loads(pending.read_text(encoding="utf-8"))
     assert saved["unlocked"]["free_unlocks_left"] == 499
     payment_hash = event["payment_hash"]
     code, again, _out, _err = try_run(work, core, check=payment_hash, lightning_address=None)

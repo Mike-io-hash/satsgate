@@ -65,7 +65,7 @@ python -m satsgate_proxy --config satsgate-proxy.yaml
 With Docker:
 
 ```bash
-docker pull ghcr.io/mike-io-hash/satsgate-proxy:0.22.0
+docker pull ghcr.io/mike-io-hash/satsgate-proxy:0.22.1
 ```
 
 `satsgate init --docker` writes a compose file for that image. The minor tag is `ghcr.io/mike-io-hash/satsgate-proxy:0.22`.
@@ -90,7 +90,7 @@ Satsgate never custodies, receives, forwards, or refunds buyer funds. The USDC m
 
 ## Run it
 
-**Fastest path.** In your project folder run `uvx satsgate init` (Option 1, `uv`) or `pip install -U satsgate` and then `python -m satsgate init` (Option 2, `pip`). It opens a free account, asks for your Lightning Address, creates the restricted `sgr_` key and the origin secret, writes `satsgate-proxy.yaml` and `.env`, and checks that an unpaid request gets a 402. Nothing is paid. Then start the proxy, from the same folder.
+**Fastest path.** In your project folder run `uvx satsgate init` (Option 1, `uv`) or `pip install -U satsgate` and then `python -m satsgate init` (Option 2, `pip`). It opens a free account, asks for your Lightning Address, creates the project key (`sgp_`) and the origin secret, writes `satsgate-proxy.yaml` and `.env`, and checks that an unpaid request gets a 402. Nothing is paid. Then start the proxy, from the same folder.
 
 Option 1 (`uv`):
 
@@ -104,9 +104,9 @@ Option 2 (`pip`), from the same folder (it reads `./.env` by itself):
 python -m satsgate_proxy --config satsgate-proxy.yaml
 ```
 
-**Manual path**, only if you already have an account key (`sg_...`) and want to do each step yourself:
+**Manual path**, only if you already have an account key (`sg_...`) or a machine key (`sgm_...`) and want to do each step yourself:
 
-1. On the core, with the account key (`sg_...`), set the Lightning Address that should be paid. Then mint a restricted key. The proxy refuses any key that does not start with `sgr_`.
+1. On the core, with the account key (`sg_...`) or a machine key (`sgm_...`), set the Lightning Address that should be paid. Then mint a restricted key, or use the project key (`sgp_`) that `init` writes. The current proxy accepts the project key (`sgp_`) or a restricted key (`sgr_`) in an old installation.
 
    Resources are `route:<name>` or `site`. A prefix of `route:` covers every route-scoped route in the example config. Omit `resource_prefix` if you also use `scope: site`.
 
@@ -119,7 +119,7 @@ python -m satsgate_proxy --config satsgate-proxy.yaml
 
 2. Generate one origin secret and give it to both the proxy and the origin. `openssl rand -hex 32` is a good value, and so is `python -c "import secrets; print(secrets.token_hex(32))"` (it also works on Windows). Shorter than 16 characters refuses to start. Shorter than 32 logs a warning.
 
-3. Run `satsgate init` (as `uvx satsgate init` or `python -m satsgate init`) to write `satsgate-proxy.yaml`. Set `upstream.base_url` to the origin (no path, no userinfo). Put the `sgr_` key and the origin secret in the environment, not in the file. Upstream credentials, if you inject any, are also environment variables and are never logged.
+3. Run `satsgate init` (as `uvx satsgate init` or `python -m satsgate init`) to write `satsgate-proxy.yaml`. Set `upstream.base_url` to the origin (no path, no userinfo). Put the project key (`sgp_`), or a restricted key (`sgr_`) in an old installation, and the origin secret in the environment, not in the file. Upstream credentials, if you inject any, are also environment variables and are never logged.
 
 4. Add the proxy signature check from `snippets/` (FastAPI, Express, or nginx). Reject a missing or bad `X-Satsgate-Signature`. A client who can reach the origin directly must not skip the paywall. Stock Caddy does not verify HMAC; `snippets/Caddyfile` only shows a network gate in front of that check.
 
@@ -130,20 +130,20 @@ python -m satsgate_proxy --config satsgate-proxy.yaml
    macOS and Linux:
 
    ```bash
-   export SATSGATE_API_KEY='sgr_...'
+   export SATSGATE_API_KEY='sgp_...'
    export SATSGATE_ORIGIN_SECRET="$(openssl rand -hex 32)"
    ```
 
    Windows PowerShell:
 
    ```powershell
-   $env:SATSGATE_API_KEY = 'sgr_...'
+   $env:SATSGATE_API_KEY = 'sgp_...'
    $env:SATSGATE_ORIGIN_SECRET = python -c "import secrets; print(secrets.token_hex(32))"
    ```
 
    Then start it. Option 1 (`uv`): `uvx satsgate-proxy --config satsgate-proxy.yaml`. Option 2 (`pip`): `python -m satsgate_proxy --config satsgate-proxy.yaml`. Give the same `SATSGATE_ORIGIN_SECRET` value to your origin (print it with `echo "$SATSGATE_ORIGIN_SECRET"`, or `$env:SATSGATE_ORIGIN_SECRET` in PowerShell).
 
-   Buyers use the proxy's published port. `GET /healthz` is the proxy (`{"ok":true,"component":"satsgate-proxy","version":"0.22.0"}`). It is not forwarded.
+   Buyers use the proxy's published port. `GET /healthz` is the proxy (`{"ok":true,"component":"satsgate-proxy","version":"0.22.1"}`). It is not forwarded.
 
    `--listen HOST:PORT` overrides `server.host` and `server.port` (for example `--listen 127.0.0.1:8081`, or `--listen [::1]:8081`). A value that is not `HOST:PORT` exits 2. If that port is already in use, the proxy exits 3 and prints an English message telling you to stop the proxy that is already running, or to pick another port. It does not print a traceback.
 
@@ -153,7 +153,7 @@ The image listens as uid 65532.
 
 ### Config from a variable (Render, Railway, Cloud Run)
 
-A platform with no file to mount can give the proxy its whole config in `SATSGATE_PROXY_YAML` (YAML, or JSON on one line). The variable wins over `--config` and `SATSGATE_PROXY_CONFIG`. It holds no secrets: the `sgr_` key and the origin secret stay in `SATSGATE_API_KEY` and `SATSGATE_ORIGIN_SECRET`.
+A platform with no file to mount can give the proxy its whole config in `SATSGATE_PROXY_YAML` (YAML, or JSON on one line). The variable wins over `--config` and `SATSGATE_PROXY_CONFIG`. It holds no secrets: the project key (`sgp_`), or a restricted key (`sgr_`) in an old installation, and the origin secret stay in `SATSGATE_API_KEY` and `SATSGATE_ORIGIN_SECRET`.
 
 Only in this mode, `PORT` sets the port, and a loopback `server.host` (or `listen`) becomes `0.0.0.0`, so the platform's router can reach the proxy. A host that is not loopback is kept. A `PORT` that is not an integer from 1 to 65535 stops the proxy with `satsgate-proxy: PORT must be an integer from 1 to 65535`. With a config file, `PORT` is ignored. The startup log says `config from SATSGATE_PROXY_YAML` or `config from file`. Do not set `SATSGATE_PROXY_YAML` in a local `.env` or in Docker Compose. See [Deploy the proxy anywhere](https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md).
 
@@ -191,13 +191,13 @@ async def report(name: str) -> dict:
 app = protect(app)
 ```
 
-- `protect(app)` reads `SATSGATE_API_KEY`, the restricted `sgr_` key that `satsgate init` writes to `.env`, and `SATSGATE_API_URL` (default `https://api.satsgate.org`) from the environment. Since 0.18.0, when `SATSGATE_API_KEY` is not set, it reads `SATSGATE_API_KEY`, `SATSGATE_API_URL` and `SATSGATE_PUBLIC_URL` from `./.env` (nothing else, and the environment wins), so `uvicorn app:app` works from the folder where you ran `satsgate init`. Startup logs one line with the API URL, the key fingerprint and what is priced, and makes no call to the API. `core_timeout=` (seconds, default 20) sets how long to wait for the API. Without a restricted key it raises at import, before the app serves anything, and the error never shows the key. `protect(app, enabled=False)` serves paid routes for free and logs a warning. Use it for local development only.
+- `protect(app)` reads `SATSGATE_API_KEY`, the project key (`sgp_`) that `satsgate init` writes to `.env`, and `SATSGATE_API_URL` (default `https://api.satsgate.org`) from the environment. Since 0.18.0, when `SATSGATE_API_KEY` is not set, it reads `SATSGATE_API_KEY`, `SATSGATE_API_URL` and `SATSGATE_PUBLIC_URL` from `./.env` (nothing else, and the environment wins), so `uvicorn app:app` works from the folder where you ran `satsgate init`. Startup logs one line with the API URL, the key fingerprint and what is priced, and makes no call to the API. `core_timeout=` (seconds, default 20) sets how long to wait for the API. Without a project key it raises at import, before the app serves anything, and the error never shows the key. `protect(app, enabled=False)` serves paid routes for free and logs a warning. Use it for local development only.
 - `@paid(sats=N)` goes directly above the function, below `@app.get(...)`; `@paid` alone is 10 sats. Since 0.18.0, `@paid` above the route decorator stops `protect(app)` with the path to fix. `access` is `per_request` (default), `uses:N`, or `pass:<seconds>`, as in a route. The buyer's token is bound to `route:<function name>`; `name=` sets another name. Two different functions with one name, `@paid` above the route decorator, or a request to a `@paid` function in an app without `protect` get a 500 `paywall_misconfigured` (or a plain 500) and are never served for free. The log says what to fix.
 - The app's router picks the route, so `include_router`, prefixes, and mounted Starlette apps work. Dependencies and request validation run first: a 401 or a 422 from them costs the buyer nothing and asks the API for nothing. Routes without `@paid` are not buffered and make no call to the API.
 - The buyer gets the same 402 as from the proxy: L402, and x402 when USDC is on. A payment is confirmed before the function runs and charged only after its response is 2xx. A 4xx, a 5xx, a redirect, or an exception is not charged, and the same token can be sent again. Until it is charged, the paid response is held in memory (`max_response_bytes`, default 10 MiB) and gets `Cache-Control: no-store`. A response larger than that is a 502 and is not charged.
 - USDC: `protect(app, usdc="test")` offers Base Sepolia, `usdc="live"` offers Base. Both need the public URL buyers call, `public_url=` or `SATSGATE_PUBLIC_URL`, with no path. Until the USDC wallet is verified, buyers are offered Lightning only and the log says once `error=payee_evm_not_verified fix="satsgate init --usdc"` (the proxy does the same).
 - Since 0.18.1, `HEAD` on a priced route costs the same as `GET`: it runs the same handler and returns the same headers. An unpaid `HEAD` gets the 402 headers and the handler does not run. In the proxy, a route that lists `GET` also answers `HEAD`, and `Allow` says so.
-- Since 0.18.1, a setup problem stops the app with one `ERROR:` line; since 0.18.2 nothing else is printed and the exit code is 3 (as uvicorn and gunicorn use for a failed boot), for example `ERROR:    The app did not start: SATSGATE_API_KEY is not set, and ./.env does not have it. ... error=missing_api_key fix="satsgate init"`. `ProtectError` is still raised, with `.error` (a stable code) and `.fix`, and `except ProtectError`, `ValueError` or `Exception` still catch it. In an interactive session or another thread it is a plain `ProtectError`. A key the API refuses is logged as `... the restricted key in SATSGATE_API_KEY (read from ./.env) does not work ... error=invalid_api_key fix="satsgate init --replace-api-key"`, naming where the key came from. If you already installed `satsgate`, `pip install -U satsgate` brings this proxy. An app that only uses the proxy package upgrades with `pip install -U satsgate-proxy`.
+- Since 0.18.1, a setup problem stops the app with one `ERROR:` line; since 0.18.2 nothing else is printed and the exit code is 3 (as uvicorn and gunicorn use for a failed boot), for example `ERROR:    The app did not start: SATSGATE_API_KEY is not set, and ./.env does not have it. ... error=missing_api_key fix="satsgate init"`. `ProtectError` is still raised, with `.error` (a stable code) and `.fix`, and `except ProtectError`, `ValueError` or `Exception` still catch it. In an interactive session or another thread it is a plain `ProtectError`. A key the API refuses is logged as `... the project key (sgp_), or a restricted key (sgr_) in an old installation, in SATSGATE_API_KEY (read from ./.env) does not work ... error=invalid_api_key fix="satsgate init --replace-api-key"`, naming where the key came from. If you already installed `satsgate`, `pip install -U satsgate` brings this proxy. An app that only uses the proxy package upgrades with `pip install -U satsgate-proxy`.
 - Behind a reverse proxy, `trusted_proxies=` lists the addresses whose `X-Forwarded-For` is used for the buyer IP, as `server.trusted_proxies` does.
 - The function sees the request as the buyer sent it, `Authorization` included. Sync functions run in the thread pool, as usual. Generator functions and WebSocket routes cannot be paid. In unit tests that call a paid function directly, call `function.__wrapped__`.
 - Middleware added with `add_middleware`, before or after `protect`, wraps the 402 too, so CORS headers reach the buyer. Serverless hosts work: the API client is made on the first paid request.
@@ -503,7 +503,7 @@ The response is buffered up to `limits.max_response_bytes` (default 10 MiB, max 
 
 The proxy confirms the payment first and calls the origin next. The unlock fee is debited from the prepaid service balance (or the monthly free quota) only when that response is 2xx. An origin **4xx** or **5xx** is passed through with the host headers removed, and nothing is debited. The same macaroon can be retried. If the origin times out, refuses the connection, redirects, or returns a body over the cap, the buyer gets a proxy error with `use_spent: false`. Do not put internal hostnames in an origin error body.
 
-A route may set `x402: true`. Without `x402_mode`, that is test mode (Base Sepolia only). `x402_mode: live` is Base only, and core rejects it while `SATSGATE_X402_CDP` is off. `x402_mode` without `x402: true` refuses to start. The two networks are never in the same 402. Try on Base Sepolia with your agent first, then switch the site to live. See [USDC payments: Base network only](#usdc-payments-base-network-only). x402 also requires `server.public_base`, the `http://` or `https://` origin buyers pay (no path). The account needs a verified EVM payee on Base, the same challenge used by the hosted gate. The 402 then includes `PAYMENT-REQUIRED`. Test mode is labeled `testing: true`. `PAYMENT-SIGNATURE` is verified, the origin is called with `X-Satsgate-Paid-Usd-Atomic` and no `X-Satsgate-Paid-Sats`, and settle runs only after a 2xx. `PAYMENT-RESPONSE` carries `success`, `transaction`, `network`, `payer`, and `tx`. An origin 4xx or 5xx does not settle and does not debit. The buyer retries the same `PAYMENT-SIGNATURE`. Sending both `Authorization: L402` and `PAYMENT-SIGNATURE` is 400 `one_rail_only`. The proxy never calls the facilitator. The settle call uses the restricted `sgr_` key, and core records that key's id on the new ledger debit. The key string is not stored.
+A route may set `x402: true`. Without `x402_mode`, that is test mode (Base Sepolia only). `x402_mode: live` is Base only, and core rejects it while `SATSGATE_X402_CDP` is off. `x402_mode` without `x402: true` refuses to start. The two networks are never in the same 402. Try on Base Sepolia with your agent first, then switch the site to live. See [USDC payments: Base network only](#usdc-payments-base-network-only). x402 also requires `server.public_base`, the `http://` or `https://` origin buyers pay (no path). The account needs a verified EVM payee on Base, the same challenge used by the hosted gate. The 402 then includes `PAYMENT-REQUIRED`. Test mode is labeled `testing: true`. `PAYMENT-SIGNATURE` is verified, the origin is called with `X-Satsgate-Paid-Usd-Atomic` and no `X-Satsgate-Paid-Sats`, and settle runs only after a 2xx. `PAYMENT-RESPONSE` carries `success`, `transaction`, `network`, `payer`, and `tx`. An origin 4xx or 5xx does not settle and does not debit. The buyer retries the same `PAYMENT-SIGNATURE`. Sending both `Authorization: L402` and `PAYMENT-SIGNATURE` is 400 `one_rail_only`. The proxy never calls the facilitator. The settle call uses the project key (`sgp_`), or a restricted key (`sgr_`) in an old installation, and core records that key's id on the new ledger debit. The key string is not stored.
 
 A retry of the same token takes another use when the bundle still has one. A `per_request` token is then `token_used_up`, and the next call is a new 402. Pending polls do not consume.
 
@@ -526,7 +526,7 @@ A retry of the same token takes another use when the bundle still has one. A `pe
 
 ## Contributors' note
 
-From a checkout: `pip install -e proxy`. Build the image from the repo root with `docker build -f proxy/Dockerfile -t satsgate-proxy:0.22.0 .`, or `docker compose -f proxy/docker-compose.yml up --build`.
+From a checkout: `pip install -e proxy`. Build the image from the repo root with `docker build -f proxy/Dockerfile -t satsgate-proxy:0.22.1 .`, or `docker compose -f proxy/docker-compose.yml up --build`.
 
 ## Mainnet check with a small payment
 
@@ -538,3 +538,5 @@ Use 1 to 21 sats on a test route. Pay from a different wallet than the payee.
 - A used `per_request` token gets a new **402**, not 401.
 - The payee receives the sats when the invoice is paid. The unlock fee is debited from the prepaid service balance (or the monthly free quota) on the first successful delivery only, after the origin returns 2xx. A second use of a bundle does not debit again. A failed origin takes nothing.
 - Against hosted core, the proxy sends `X-Satsgate-Buyer-Ip` and it is ignored unless that egress IP was added to `SATSGATE_TRUSTED_PROXIES`. Record what you observed.
+
+If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.

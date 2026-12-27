@@ -259,8 +259,8 @@ def test_example_config_loads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_versions() -> None:
-    assert __version__ == "0.22.0"
-    assert 'APP_VERSION = "0.23.2"' in (ROOT / "app" / "config.py").read_text(encoding="utf-8")
+    assert __version__ == "0.22.1"
+    assert 'APP_VERSION = "0.23.3"' in (ROOT / "app" / "config.py").read_text(encoding="utf-8")
     compose = (ROOT / "proxy" / "docker-compose.yml").read_text(encoding="utf-8")
     assert f"image: satsgate-proxy:{__version__}" in compose
     assert "satsgate-proxy:0.8.0" not in compose
@@ -456,7 +456,7 @@ def test_health_and_free_and_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     with _client(settings, world) as client:
         health = client.get("/healthz")
         assert health.status_code == 200
-        assert health.json() == {"ok": True, "component": "satsgate-proxy", "version": "0.22.0"}
+        assert health.json() == {"ok": True, "component": "satsgate-proxy", "version": "0.22.1"}
         assert client.head("/healthz").status_code == 200
         free = client.get("/health", headers={"Authorization": "Bearer keep-me", "X-Satsgate-Payment-Hash": "forged"})
         missing = client.get("/nope")
@@ -729,7 +729,7 @@ def test_core_limit_and_merchant_error(tmp_path: Path, monkeypatch: pytest.Monke
     assert "api_key_revoked" not in revoked.text
     logged = [record.getMessage() for record in caplog.records if record.name == "satsgate_proxy"]
     assert any(
-        "buyers get a 502 because the restricted key in SATSGATE_API_KEY does not work. "
+        "buyers get a 502 because the project key (sgp_), or a restricted key (sgr_) in an old installation, in SATSGATE_API_KEY does not work. "
         "Create a new one and set it in SATSGATE_API_KEY. "
         'error=api_key_revoked fix="satsgate init --replace-api-key"' in line
         for line in logged

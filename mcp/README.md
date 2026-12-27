@@ -393,3 +393,5 @@ From a checkout: `PYTHONPATH=mcp/src python -m satsgate_mcp`.
 ```bash
 PYTHONPATH=mcp/src python mcp/scripts/mainnet_l402_clients.py 'https://YOUR-PROXY/blog/post'
 ```
+
+If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.

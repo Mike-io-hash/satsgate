@@ -165,7 +165,8 @@ def test_activation_reasons_name_init(tmp_path: Path, monkeypatch) -> None:
     origin = next(item for item in missing["reasons"] if item["code"] == "origin_not_verified")
     assert origin["detail"] == (
         "Run the SDK receipt middleware or the proxy in receipt mode at your origin so it answers "
-        "/.well-known/satsgate-check, then run python -m satsgate init --mode gate."
+        "/.well-known/satsgate-check, then run python -m satsgate init --mode gate "
+        "(if python is not found, use python3 on macOS and Linux, or py on Windows)."
     )
     assert "POST /v1/sites/" not in origin["detail"]
     ready = module._activation(
@@ -173,7 +174,10 @@ def test_activation_reasons_name_init(tmp_path: Path, monkeypatch) -> None:
         1,
     )
     recheck = next(item for item in ready["reasons"] if item["code"] == "recheck_needed")
-    assert recheck["detail"] == "Origin and terms are in place. Run python -m satsgate init --mode gate once more to finish."
+    assert recheck["detail"] == (
+        "Origin and terms are in place. Run python -m satsgate init --mode gate once more to finish "
+        "(if python is not found, use python3 on macOS and Linux, or py on Windows)."
+    )
     assert "POST /v1/sites/" not in recheck["detail"]
 
 

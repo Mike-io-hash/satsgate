@@ -133,7 +133,7 @@ def _balance_low(*, client_id: int, params: dict) -> tuple[str, str, str]:
             f"Account #{int(client_id)}",
             f"Your prepaid balance is low: {_balance_words(params.get('balance_msat'))}.",
             f"About {estimate} unlocks remaining at the standard 2-sat rate. This is an estimate.",
-            "Top up with: python -m satsgate topup",
+            "Top up with: python -m satsgate topup (if python is not found, use python3 on macOS and Linux, or py on Windows)",
         ]
     )
     return "Satsgate: prepaid balance is low", text, _html_of(text)
@@ -185,7 +185,7 @@ def _balance_zero(*, client_id: int, params: dict) -> tuple[str, str, str]:
             f"Account #{int(client_id)}",
             "Your prepaid balance is 0 sats.",
             "About 0 unlocks remaining at the standard 2-sat rate. This is an estimate.",
-            "Top up with: python -m satsgate topup. Free monthly unlocks still apply until they reset.",
+            "Top up with: python -m satsgate topup (if python is not found, use python3 on macOS and Linux, or py on Windows). Free monthly unlocks still apply until they reset.",
         ]
     )
     return "Satsgate: prepaid balance is zero", text, _html_of(text)
@@ -281,7 +281,7 @@ def _payout_paragraphs(*, client_id: int, params: dict, rail: str) -> tuple[str,
         if params.get("funded") is False:
             parts.append(
                 "Live USDC payments are refused until you top up: your prepaid balance is empty "
-                "and this month's free unlocks are used. Top up with: python -m satsgate topup."
+                "and this month's free unlocks are used. Top up with: python -m satsgate topup (if python is not found, use python3 on macOS and Linux, or py on Windows)."
             )
         parts.append(_if_it_wasnt_you())
         parts.append("If this was you, you don't need to do anything.")
@@ -294,7 +294,7 @@ def _payout_paragraphs(*, client_id: int, params: dict, rail: str) -> tuple[str,
             turned_off = f"{turned_off} {_dead_sentence(paused, dead)}"
         how = (
             "If this was you and you want USDC back on:\n"
-            f"1. Create a new connect link: POST {CONNECT_API_URL}, with your account key in the X-Api-Key header.\n"
+            f"1. Create a new connect link: POST {CONNECT_API_URL}, with your account key or a machine key in the X-Api-Key header.\n"
             '2. Open it, connect the same wallet, keep "Turn USDC back on" ticked and sign. '
             "The link works once and lasts one hour."
         )

@@ -131,6 +131,28 @@ class MachineRegisterIn(BaseModel):
     name: str | None = None
     issue_key: bool = True
     installations: list[RegisterInstallationIn] = Field(default_factory=list)
+    invocation_style: str | None = None
+    python_command: str | None = None
+    versions: dict | None = None
+    account_env_machine: str | None = None
+    account_env_path: str | None = None
+
+
+class MachineSyncIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    invocation_style: str | None = None
+    python_command: str | None = None
+    versions: dict | None = None
+    account_env_machine: str | None = None
+    account_env_path: str | None = None
+    installations: list[dict] = Field(default_factory=list)
+
+
+class InstallationRequestIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    kind: str
+    no_files: bool = False
+    deploy_target: str | None = None
 
 
 class MachineNameIn(BaseModel):
@@ -299,9 +321,91 @@ def v1_machines_register(
             caller_machine_id=auth.machine_id,
             caller_machine_name=auth.machine_name,
         )
+        machine = payload.get("machine") if isinstance(payload.get("machine"), dict) else {}
+        machine_id = machine.get("id") or auth.machine_id
+        if machine_id is not None:
+            db_machines.save_machine_meta(
+                config.DB_PATH,
+                client_id=auth.client.id,
+                machine_id=int(machine_id),
+                invocation_style=body.invocation_style,
+                python_command=body.python_command,
+                versions=body.versions,
+            )
+        if body.account_env_path or body.account_env_machine:
+            db_machines.save_account_env_location(
+                config.DB_PATH,
+                client_id=auth.client.id,
+                machine_name=body.account_env_machine or body.name,
+                path=body.account_env_path,
+            )
     except MachineError as exc:
         return _error(exc)
     return JSONResponse(status_code=status, content=payload)
+
+
+@router.post("/v1/machines/self/sync")
+def v1_machines_self_sync(
+    body: MachineSyncIn,
+    x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
+):
+    """Record this machine's invocation, versions, Docker flags, and account.env location."""
+    auth = _account_or_machine(x_api_key)
+    if isinstance(auth, JSONResponse):
+        return auth
+    machine_id = auth.machine_id
+    if machine_id is None:
+        if not (body.account_env_path or body.account_env_machine):
+            return JSONResponse(
+                status_code=403,
+                content={"ok": False, "error": "machine_key_required", "detail": "This call needs this machine's key."},
+            )
+        try:
+            db_machines.save_account_env_location(
+                config.DB_PATH,
+                client_id=auth.client.id,
+                machine_name=body.account_env_machine,
+                path=body.account_env_path,
+            )
+            location = db_machines.account_env_location(config.DB_PATH, client_id=auth.client.id)
+        except MachineError as exc:
+            return _error(exc)
+        return {"ok": True, "pending": [], **location}
+    try:
+        db_machines.save_machine_meta(
+            config.DB_PATH,
+            client_id=auth.client.id,
+            machine_id=int(machine_id),
+            invocation_style=body.invocation_style,
+            python_command=body.python_command,
+            versions=body.versions,
+        )
+        if body.account_env_path or body.account_env_machine:
+            db_machines.save_account_env_location(
+                config.DB_PATH,
+                client_id=auth.client.id,
+                machine_name=body.account_env_machine or auth.machine_name,
+                path=body.account_env_path,
+            )
+        for item in body.installations:
+            if not isinstance(item, dict) or item.get("id") is None or "uses_docker" not in item:
+                continue
+            db_machines.save_installation_docker(
+                config.DB_PATH,
+                client_id=auth.client.id,
+                installation_id=int(item["id"]),
+                uses_docker=bool(item.get("uses_docker")),
+            )
+        pending = db_machines.pending_for_machine(
+            config.DB_PATH, client_id=auth.client.id, machine_id=int(machine_id)
+        )
+        location = db_machines.account_env_location(config.DB_PATH, client_id=auth.client.id)
+        listed = db_machines.list_installations(
+            config.DB_PATH, client_id=auth.client.id, project=None, machine_id=int(machine_id)
+        )
+    except MachineError as exc:
+        return _error(exc)
+    return {"ok": True, "pending": pending, "installations": listed.get("installations") or [], **location}
 
 
 @router.get("/v1/machines")
@@ -747,6 +851,55 @@ def v1_installation_config_put(
             machine_id=machine_id,
             machine_name=machine_name,
             kind=kind,
+        )
+    except MachineError as exc:
+        return _error(exc)
+
+
+@router.post("/v1/installations/{installation_id}/requests")
+def v1_installation_request(
+    installation_id: int,
+    body: InstallationRequestIn,
+    x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
+):
+    """Queue update, deploy-file, or rotate-key work for this installation."""
+    auth = _account_or_machine(x_api_key)
+    if isinstance(auth, JSONResponse):
+        return auth
+    try:
+        return db_machines.request_installation_action(
+            config.DB_PATH,
+            client_id=auth.client.id,
+            installation_id=installation_id,
+            kind=body.kind,
+            no_files=body.no_files,
+            deploy_target=body.deploy_target,
+        )
+    except MachineError as exc:
+        return _error(exc)
+
+
+@router.post("/v1/installations/{installation_id}/requests/clear")
+def v1_installation_request_clear(
+    installation_id: int,
+    body: InstallationRequestIn,
+    x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
+):
+    """Clear a queued installation request after this machine applied it."""
+    auth = _auth(x_api_key)
+    if isinstance(auth, JSONResponse):
+        return auth
+    denied = _installation_access(auth, installation_id, write=True)
+    if isinstance(denied, JSONResponse):
+        return denied
+    if isinstance(denied, MachineError):
+        return _error(denied)
+    try:
+        return db_machines.clear_installation_action(
+            config.DB_PATH,
+            client_id=auth.client.id,
+            installation_id=installation_id,
+            kind=body.kind,
         )
     except MachineError as exc:
         return _error(exc)

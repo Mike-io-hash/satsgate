@@ -38,6 +38,14 @@ FINISH_TIMEOUT = 120
 VERIFY_TIMEOUT = 120
 _FAMILY = net.FAMILY
 _SECRET_NAMES = {".env", "account.env", "satsgate-proxy.yaml"}
+
+
+def _py() -> str:
+    return invocation.python_bin()
+
+
+def _module(rest: str) -> str:
+    return f"{_py()} -m {rest}"
 _OURS = "ghcr.io/mike-io-hash/satsgate-proxy"
 _STAMP = re.compile(r"^\d{8}T\d{6}Z$")
 _COMPOSE_IMAGE = re.compile(
@@ -181,7 +189,7 @@ def _windows_fix(platform: str, method: str) -> str | None:
     if platform != "win32" or invocation.style() != "script":
         return None
     if method in {"pip", "uv_pip"}:
-        return "python -m satsgate update"
+        return _module("satsgate update")
     if method == "uv_tool":
         return "uv tool upgrade satsgate"
     if method == "pipx":
@@ -257,7 +265,7 @@ def _venv_python(platform: str) -> str:
 
 
 def _venv_fix(platform: str) -> str:
-    return f"python -m venv .venv && {_venv_python(platform)} -m pip install -U satsgate"
+    return f"{_module('venv')} .venv && {_venv_python(platform)} -m pip install -U satsgate"
 
 
 def blocked_error(install: Install) -> dict[str, Any]:
@@ -287,14 +295,14 @@ def blocked_error(install: Install) -> dict[str, Any]:
             "next": f"Run the command in error.fix, then use {py} -m satsgate from now on.",
         }
     if install.block == "windows_exe_in_use":
-        fix = _windows_fix(install.platform, install.method) or "python -m satsgate update"
+        fix = _windows_fix(install.platform, install.method) or _module("satsgate update")
         return {
             "code": "windows_exe_in_use",
             "message": "On Windows, satsgate.exe cannot replace itself while it runs. Nothing was changed.",
             "fix": fix,
             "human": "windows",
         }
-    fix = "python -m pip install -U satsgate"
+    fix = _module("pip install -U satsgate")
     if install.method == "uvx":
         fix = "uvx satsgate@latest --version"
     elif install.method == "uv_tool":
@@ -792,7 +800,7 @@ def rollback_command(install: Install, changed: list[tuple[str, str]]) -> str | 
     pins = " ".join(f"{name}=={version}" for name, version in changed)
     if install.method == "uv_pip":
         return f"uv pip install --python {install.python} {pins}"
-    return f"python -m pip install {pins}"
+    return _module(f"pip install {pins}")
 
 
 def _changed_pairs(before: Mapping[str, str], after: Mapping[str, str]) -> list[tuple[str, str]]:
@@ -871,7 +879,7 @@ def _say_error(console: Console, error: dict[str, Any]) -> None:
         _say_block(console, str(error["message"]))
         return
     if kind == "windows":
-        # Not localized: `satsgate.exe` has to be started as `python -m`, not as itself.
+        # Not localized: `satsgate.exe` has to be started as `python -m` (or `python3 -m`), not as itself.
         raw = console._raw(console.stdout)
         raw.write(f"! {error['message']} Run: {error['fix']}\n")
         return
@@ -902,8 +910,9 @@ def _manual_steps(error: dict[str, Any]) -> tuple[list[str], list[dict[str, Any]
 def _protect_windows(text: str) -> str:
     """``python -m satsgate update`` must survive localization: it is how Windows replaces the running exe."""
     token = "\ue000"
-    shielded = text.replace("python -m satsgate update", token)
-    return invocation.localize(shielded).replace(token, "python -m satsgate update")
+    command = _module("satsgate update")
+    shielded = text.replace(command, token).replace("python -m satsgate update", token)
+    return invocation.localize(shielded).replace(token, command)
 
 
 def _write_json(stdout: TextIO, body: dict[str, Any]) -> None:
@@ -1034,7 +1043,17 @@ def _show_check(console: Console, install: Install, packages: list[dict[str, Any
         lines = [_file_line(item) for item in edits]
         lines.append(f"A copy of each goes to .satsgate/backups/update-{stamp}/")
         lines.append("Your keys, .env and satsgate-proxy.yaml are not touched.")
-        console.card("Files in this folder", lines)
+        from satsgate.chosen import away_from_folder, current
+
+        chosen = current()
+        if chosen is not None and away_from_folder():
+            where = chosen.machine or "this machine"
+            console.say(
+                f"Satsgate and the files init wrote for {chosen.project} will be updated"
+                + (f" on {where}." if chosen.remote else f" in {chosen.folder}.")
+            )
+        else:
+            console.card("Files in this folder", lines)
     shown: list[str] = []
     for item in files:
         sentence = _file_sentence(item)
@@ -1064,7 +1083,7 @@ def _version_display(install: Install) -> str:
         return "uvx satsgate --version"
     if invocation.style() == "script":
         return "satsgate --version"
-    return "python -m satsgate --version"
+    return _module("satsgate --version")
 
 
 def _checked_version_line(install: Install, found: Mapping[str, str]) -> str:
@@ -1223,7 +1242,7 @@ def _python_error(latest: str, needed: int) -> dict[str, Any]:
     return {
         "code": "python_too_old",
         "message": f"satsgate {latest} needs Python 3.{needed} or newer; this is Python {current}. Nothing was changed.",
-        "fix": f"Install Python 3.{needed} or newer, then run: python -m pip install -U satsgate",
+        "fix": f"Install Python 3.{needed} or newer, then run: {_module('pip install -U satsgate')}",
     }
 
 
@@ -1232,7 +1251,7 @@ def _resolver_error(install: Install, latest: str) -> dict[str, Any]:
     if install.method == "uv_pip":
         fix = f"uv pip install --dry-run --python {install.python} satsgate=={latest}"
     else:
-        fix = "python -m pip install --dry-run -U satsgate   (read which package conflicts, or use a fresh virtual environment)"
+        fix = f"{_module('pip install --dry-run -U satsgate')}   (read which package conflicts, or use a fresh virtual environment)"
     return {"code": "resolver_conflict", "message": message, "fix": fix}
 
 
@@ -1394,7 +1413,7 @@ def finish_payload(root: Path, *, no_files: bool, fetch, stamp: str) -> dict[str
             "warnings": ["files_not_updated"],
             "error": {
                 "code": "files_not_updated",
-                "message": "The files in this folder were not updated.",
+                "message": _files_not_updated_message(),
                 "fix": "satsgate update",
             },
         }
@@ -1474,10 +1493,28 @@ def _next_for_files(files: list[dict[str, Any]]) -> list[str]:
         elif warning == "image_check_failed":
             add(f"Could not check the satsgate-proxy {target} image on GHCR. Run satsgate update again later.")
         elif warning == "files_not_updated":
-            add("Run satsgate update again to update the files in this folder.")
+            add(_files_not_updated_retry())
         elif warning == "file_not_recognized":
             add(_file_sentence(item))
     return steps
+
+
+def _files_not_updated_message() -> str:
+    from satsgate.chosen import away_from_folder, current
+
+    chosen = current()
+    if chosen is not None and away_from_folder() and chosen.project:
+        return f"The files init wrote for {chosen.project} were not updated."
+    return "The files in this folder were not updated."
+
+
+def _files_not_updated_retry() -> str:
+    from satsgate.chosen import away_from_folder, current
+
+    chosen = current()
+    if chosen is not None and away_from_folder() and chosen.project:
+        return f"Run satsgate update again to update the files init wrote for {chosen.project}."
+    return "Run satsgate update again to update the files in this folder."
 
 
 def _update_command() -> str:
@@ -1752,8 +1789,9 @@ def _close(console, stdout, install, packages, files, versions, latest, warnings
         proxy_up = False
     card, steps, action = redeploy(files, rollback_packages, local_proxy=proxy_up)
     steps = [*steps, *_next_for_files(files)]
-    if "files_not_updated" in warnings and not any("update the files in this folder" in step for step in steps):
-        steps.append("Run satsgate update again to update the files in this folder.")
+    retry = _files_not_updated_retry()
+    if "files_not_updated" in warnings and retry not in steps:
+        steps.append(retry)
     if card:
         console.card("Deploy the new version", card)
     body = _body(

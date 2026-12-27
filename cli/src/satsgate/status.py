@@ -285,7 +285,9 @@ def _collect_account_scope(
         info = client.get_client()
     except SatsgateError as exc:
         code = _error_code(exc)
-        message = "The account key was rejected." if exc.status_code in {401, 403} else str(exc)
+        from satsgate.keylabel import rejected_message
+
+        message = rejected_message(key) if exc.status_code in {401, 403} else str(exc)
         body["error"] = {"code": code, "message": message}
         if exc.status_code in {401, 403}:
             body.update(status="attention", exit_code=3)
@@ -322,29 +324,45 @@ def _collect_account_scope(
     local_machine = machine_store.read_machine()
     if local_machine and local_machine.get("id") is not None:
         this_id = int(local_machine["id"])
-    by_project: dict[str, dict[str, Any]] = {}
+    expanded: list[dict[str, Any]] = []
+    seen_projects: set[str] = set()
+    by_name = {str(row.get("name") or ""): row for row in built}
     for item in installations:
         name = str(item.get("project") or "")
         if not name:
             continue
-        current = by_project.get(name)
-        if current is None:
-            by_project[name] = item
-        elif this_id is not None and int(item.get("machine_id") or 0) == this_id:
-            by_project[name] = item
-    for row in built:
-        found = by_project.get(str(row.get("name") or ""))
-        if found is None:
-            continue
-        row["installation_id"] = found.get("id")
-        row["machine_id"] = found.get("machine_id")
-        row["machine_name"] = found.get("machine_name")
+        seen_projects.add(name)
+        base = dict(by_name.get(name) or {"name": name, "modes": [], "live": False, "path": None, "usage": {}, "kind": None})
+        row = dict(base)
+        row["installation_id"] = item.get("id")
+        row["machine_id"] = item.get("machine_id")
+        row["machine_name"] = item.get("machine_name")
+        row["on_machine"] = item.get("machine_name")
+        saved_mode = item.get("mode")
+        saved_kind = item.get("kind")
+        if saved_mode:
+            row["modes"] = [saved_mode]
+            row["mode_saved"] = True
+        else:
+            row["modes"] = []
+            row["mode_saved"] = False
+        if saved_kind:
+            row["kind"] = saved_kind
         path = row.get("path")
         local = bool(path and Path(str(path)).is_dir())
-        row["remote"] = (not local) and this_id is not None and int(found.get("machine_id") or 0) != this_id
-        if row["remote"] or not local:
-            if found.get("machine_name") and (row["remote"] or not path):
-                row["on_machine"] = found.get("machine_name")
+        row["remote"] = this_id is not None and int(item.get("machine_id") or 0) != this_id
+        if not local:
+            row["path"] = path if local else None
+        expanded.append(row)
+    for row in built:
+        name = str(row.get("name") or "")
+        if name and name not in seen_projects:
+            copy = dict(row)
+            copy["modes"] = []
+            copy["kind"] = None
+            copy["not_installed"] = True
+            expanded.append(copy)
+    built = expanded
     body["_panel_rows"] = built
     body["_machines"] = machines_payload.get("machines") if isinstance(machines_payload.get("machines"), list) else []
     body["_pending_links"] = (
@@ -498,7 +516,9 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
             usage = client.usage_summary(since_hours=24)
     except SatsgateError as exc:
         code = _error_code(exc)
-        message = "The account key was rejected." if exc.status_code in {401, 403} else str(exc)
+        from satsgate.keylabel import rejected_message
+
+        message = rejected_message(key) if exc.status_code in {401, 403} else str(exc)
         body["error"] = {"code": code, "message": message}
         if exc.status_code in {401, 403}:
             body.update(status="attention", exit_code=3)
@@ -892,7 +912,7 @@ def _shown(line: str) -> str:
 
 
 _MISSING_ACCOUNT = (
-    "No account in .satsgate/. Open your project folder (cd your-project-folder) "
+    "No account in ~/.satsgate. Open your project folder (cd your-project-folder) "
     "and run satsgate init, or run satsgate try to test first."
 )
 _DASHBOARD_ACTIONS = (
@@ -900,7 +920,7 @@ _DASHBOARD_ACTIONS = (
     "  t) topup     Add prepaid balance (Lightning or USDC on Base)",
     "  e) email     Set or change alerts email",
     "  r) referral  View your referral link or apply a referral code",
-    "  u) update    Update Satsgate global packages",
+    "  u) update    Update Satsgate on this machine (to update another machine, open a project menu on that machine)",
     "  a) account   View account details or rotate this machine's key",
     "  s) site      List or delete hosted gate sites",
     "  c) usdc      Connect a wallet to accept USDC on Base",
@@ -1031,7 +1051,7 @@ def _dashboard_plain(body: dict[str, Any]) -> list[str]:
     return [
         "SATSGATE DASHBOARD",
         "",
-        f"Account {preview}",
+        f"{'This machine' if str(preview).startswith('sgm_') else 'Account'} {preview}",
         *_account_body_lines(body),
         "",
         "Machines",
@@ -1064,7 +1084,7 @@ def _render_dashboard(ui: Ui, body: dict[str, Any]) -> list[str]:
         rows.extend(block)
 
     add(ui.banner("SATSGATE DASHBOARD", tone="orange"))
-    add(ui.card(f"Account {preview}", account_lines, tone="orange"))
+    add(ui.card(f"{'This machine' if str(preview).startswith('sgm_') else 'Account'} {preview}", account_lines, tone="orange"))
     add(ui.card("Machines", [_shown(line) for line in _machine_row_lines(body)], tone="orange"))
     add(ui.card("Projects", [_shown(line) for line in _project_row_lines(body)], tone="orange"))
     add(ui.card("Add a new project", [_shown(line) for line in _add_project_lines()], tone="orange"))
@@ -1130,9 +1150,6 @@ def dashboard_screen(
                 chosen = projects[index - 1]
                 if not isinstance(chosen, dict):
                     chosen = {}
-                path = chosen.get("path")
-                if path and Path(str(path)).is_dir():
-                    return Goto("project", Path(str(path)))
                 installation_id = chosen.get("installation_id")
                 if not installation_id:
                     panel = body.get("_panel_rows") if isinstance(body.get("_panel_rows"), list) else []
@@ -1141,15 +1158,23 @@ def dashboard_screen(
                         chosen = panel[index - 1]
                 if installation_id:
                     return Goto("remote_project", Path(str(installation_id)))
+                path = chosen.get("path")
+                if path and Path(str(path)).is_dir():
+                    return Goto("project", Path(str(path)))
                 name = chosen.get("name") if isinstance(chosen, dict) else ""
                 prefix = invocation.cli()
-                console.show_error(
-                    f"Project '{name}' has no folder recorded on this computer.\n"
-                    "Open its folder and run:\n"
-                    "  cd your-project-folder\n"
-                    f"  {prefix} init --project {name}"
-                )
-                return Exit(3)
+                lines = [
+                    f"{name} is in your account, but it is not installed on any machine yet.",
+                    "To install it, open its folder on the machine where it will run and run:",
+                    f"  {prefix} init",
+                ]
+                if console.ui.rich:
+                    console._write(console.stdout, console.ui.card("Project not installed yet", lines, tone="cyan"))
+                else:
+                    console.say("Project not installed yet")
+                    for line in lines:
+                        console.say(line)
+                continue
         try:
             with suppress_menu():
                 dispatched = _dashboard_dispatch(picked, stdin=stdin, stdout=stdout, stderr=stderr)
@@ -1242,6 +1267,21 @@ def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) 
             add([ui.paint("yellow", ui.warn) + " " + ui.inline(status)])
         else:
             add(ui.line(status))
+    proxy = body.get("proxy") if isinstance(body.get("proxy"), dict) else None
+    if body.get("mode") not in {"protect", "sdk", "gate"} and proxy is not None and proxy.get("running") is False:
+        from satsgate.startcard import proxy_run_location_lines
+
+        config = body.get("_config") or "satsgate-proxy.yaml"
+        add(
+            ui.card(
+                "To start charging",
+                [
+                    "Proxy is not running yet.",
+                    *proxy_run_location_lines(f"{invocation.proxy()} --config {config}"),
+                ],
+                tone="cyan",
+            )
+        )
     return rows
 
 
@@ -1258,7 +1298,9 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
         return _dashboard_plain(body)
     lines: list[str] = []
     account = body["account"] or {}
-    lines.append(f"Account {account.get('key_preview')} (fingerprint {account.get('fingerprint')})")
+    preview = str(account.get("key_preview") or "")
+    title = "This machine" if preview.startswith("sgm_") else "Account"
+    lines.append(f"{title} {preview} (fingerprint {account.get('fingerprint')})")
     if account.get("suspended"):
         lines.append("The account is suspended.")
     lines.append(f"Lightning Address: {body['payee_lightning_address'] or 'not set'}")
@@ -1466,7 +1508,12 @@ def _status_line(body: dict[str, Any]) -> str:
     proxy = body.get("proxy") if isinstance(body.get("proxy"), dict) else None
     if mode not in {"protect", "sdk", "gate"} and proxy is not None and proxy.get("running") is False:
         config = body.get("_config") or "satsgate-proxy.yaml"
-        return f"! Status: not charging. The proxy is not running. Start it: {invocation.proxy()} --config {config}"
+        command = f"{invocation.proxy()} --config {config}"
+        return (
+            "! Status: not charging. The proxy is not running yet. "
+            "Open a separate terminal window (not this menu), go to the project folder, and run: "
+            f"{command}"
+        )
     if mode in {"protect", "sdk"}:
         return "! Status: app not checked"
     sites = body.get("sites") if isinstance(body.get("sites"), dict) else None

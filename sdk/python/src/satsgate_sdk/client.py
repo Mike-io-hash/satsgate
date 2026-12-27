@@ -326,7 +326,7 @@ def _fail(response: httpx.Response, data: dict) -> None:
         # The server says why and what to do; keep that in the message.
         detail = f"{detail}: {text}"
     if code == "terms_not_accepted":
-        detail += ". Read the terms, then call SatsgateClient.accept_terms() with the account key"
+        detail += ". Read the terms, then call SatsgateClient.accept_terms() with the account key or a machine key"
     fix = FIXES.get(code) if isinstance(code, str) else None
     sentence = _SENTENCES.get(code) if isinstance(code, str) else None
     if sentence and fix:
@@ -448,7 +448,7 @@ class SatsgateClient:
         return self._ok_or_raise(r)
 
     def topup_lightning(self, *, sats: int) -> dict:
-        """Issue a Lightning top-up invoice. Requires the account key.
+        """Issue a Lightning top-up invoice. Requires the account key or a machine key.
 
         A 402 ``payment_required`` body is the success result. The client does
         not change ``sats`` and does not compute the bonus. There is no
@@ -521,7 +521,7 @@ class SatsgateClient:
         return {key: body.get(key) for key in keys}
 
     def accept_terms(self, version: str | None = None) -> dict:
-        """Accept the current Satsgate terms with POST /v1/client/terms. Requires the account key.
+        """Accept the current Satsgate terms with POST /v1/client/terms. Requires the account key or a machine key.
 
         ``version`` defaults to the ``terms_version`` the server reports. A server that does not ask
         for acceptance (``terms_version`` None) is left alone and returns its terms fields.
@@ -552,7 +552,7 @@ class SatsgateClient:
         return self._ok_or_raise(r)
 
     def create_api_key(self, *, label: str, resource_prefix: str | None = None) -> dict:
-        """Create a restricted key. Requires the account key. ``api_key`` is shown only in this response.
+        """Create a restricted key. Requires the account key or a machine key. ``api_key`` is shown only in this response.
 
         A restricted key (prefix ``sgr_``) can challenge, check status, and verify.
         ``resource_prefix`` limits those calls to resources that start with it.
@@ -578,7 +578,7 @@ class SatsgateClient:
         return self._ok_or_raise(r)
 
     def revoke_api_key(self, key_id: int) -> dict:
-        """Revoke a restricted key. Requires the account key. Repeating this is safe."""
+        """Revoke a restricted key. Requires the account key or a machine key. Repeating this is safe."""
         r = self._http.post(
             f"{self.base_url}/v1/api-keys/{int(key_id)}/revoke",
             headers=self._headers(),

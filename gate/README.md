@@ -66,7 +66,7 @@ Compose builds this directory and does not publish a port. Caddy is the only pub
 
 ## Turn on x402
 
-Use the account key. A restricted `sgr_` key cannot set a payee, a rail, or `x402_mode`. `payTo` must be an address you control on Base. USDC sent on another network will not be accepted. See [USDC payments: Base network only](#usdc-payments-base-network-only).
+Use the account key or a machine key. A restricted `sgr_` key cannot set a payee, a rail, or `x402_mode`. `payTo` must be an address you control on Base. USDC sent on another network will not be accepted. See [USDC payments: Base network only](#usdc-payments-base-network-only).
 
 Try on Base Sepolia with your agent first, then switch the site to live.
 
@@ -85,3 +85,5 @@ Test-mode rate limits and the abuse contact are the gate variables added for rec
 Sellers do not need this. To sell through the hosted gate, run `init` in the folder of your API: `uvx satsgate init --mode gate` (Option 1, `uv`) or `pip install -U satsgate` and then `python -m satsgate init --mode gate` (Option 2, `pip`). It needs the public https address of your API (`--public-url https://api.example.com`). See [Hosted gate (x402)](https://github.com/Mike-io-hash/satsgate/blob/main/README.md#hosted-gate-x402) in the main README.
 
 After the gate image is deployed, use an unlisted approved site and a buyer wallet funded with faucet USDC on Base Sepolia. The merchant test `payTo` for that check is your own Base Sepolia test address (`0xYOUR_BASE_ADDRESS`). It is not a default and it is not compiled into the gate. Confirm the settlement transaction's `to` is that address. Confirm the paid response carries the receipt and `redeem_url`. This gate does not call the origin. Send the same `PAYMENT-SIGNATURE` again and confirm it returns the same receipt and settles only once.
+
+If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.

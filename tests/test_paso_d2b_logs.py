@@ -256,7 +256,7 @@ def clock(monkeypatch: pytest.MonkeyPatch):
 
 
 KEY_LINE = (
-    "Satsgate: buyers get a 502 because the restricted key in SATSGATE_API_KEY does not work. Create a new one and "
+    "Satsgate: buyers get a 502 because the project key (sgp_), or a restricted key (sgr_) in an old installation, in SATSGATE_API_KEY does not work. Create a new one and "
     'set it in SATSGATE_API_KEY. error=invalid_api_key fix="satsgate init --replace-api-key"'
 )
 

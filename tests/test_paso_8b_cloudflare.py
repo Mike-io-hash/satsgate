@@ -512,6 +512,7 @@ def _worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str = "serv
     (src / "satsgate-prices.json").write_text("{}")
     monkeypatch.syspath_prepend(str(src))
     monkeypatch.delitem(sys.modules, "server", raising=False)
+    monkeypatch.setenv("SATSGATE_API_KEY", "")
     monkeypatch.delenv("SATSGATE_API_KEY", raising=False)
     monkeypatch.chdir(tmp_path)
     lifespans = _fake_workers(monkeypatch)

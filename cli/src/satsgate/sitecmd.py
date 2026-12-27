@@ -1,4 +1,4 @@
-"""`satsgate site`: list or delete hosted gate sites on the account in this folder."""
+"""`satsgate site`: list or delete hosted gate sites on the account."""
 
 from __future__ import annotations
 
@@ -71,9 +71,10 @@ def _emit(
 
 
 def _key(root: Path) -> str | None:
-    from satsgate.account_store import read_account_key, read_project_key
+    from satsgate.account_store import read_project_key
+    from satsgate.machine_store import read_session_key
 
-    return read_account_key() or read_project_key(root)
+    return read_session_key() or read_project_key(root)
 
 
 def _live(site: dict[str, Any]) -> bool:
@@ -130,7 +131,7 @@ def run_site(
             _body(
                 status="not_set_up",
                 exit_code=3,
-                error={"code": "no_account", "message": "There is no saved account in .satsgate/account.env.", "fix": f"{invocation.cli()} init --mode gate"},
+                error={"code": "no_account", "message": "There is no key saved in ~/.satsgate.", "fix": f"{invocation.cli()} init --mode gate"},
             ),
             human=human,
             stdout=stdout,
@@ -227,7 +228,7 @@ def run_site(
     if response.status_code in {401, 403}:
         return _emit(
             console,
-            _body(status="attention", exit_code=3, error={"code": "account_key_rejected", "message": "The saved account key was rejected.", "fix": f"{invocation.cli()} init --mode gate"}),
+            _body(status="attention", exit_code=3, error={"code": "account_key_rejected", "message": __import__("satsgate.keylabel", fromlist=["rejected_message"]).rejected_message(key, saved=True), "fix": f"{invocation.cli()} init --mode gate"}),
             human=human,
             stdout=stdout,
         )

@@ -22,7 +22,7 @@ Or with pip: `pip install -U satsgate`, then `python -m satsgate init --docker -
 
 - `satsgate-proxy.yaml`: the config and your prices.
 - `docker-compose.satsgate.yml`: runs the public image `ghcr.io/mike-io-hash/satsgate-proxy` at the exact version that `init` came with.
-- `.env`: your proxy key and the origin secret. Keep it private and out of git.
+- `.env`: the project key and the origin secret. Keep it private and out of git.
 
 ## 2. Copy them to the server and start
 
@@ -73,7 +73,7 @@ curl -i https://pay.example.com/your-priced-route
 
 You should get `402 Payment Required` with a Lightning invoice. Nothing is paid by checking.
 
-To change a price: `satsgate price /route=SATS` (with pip: `python -m satsgate price /route=SATS`), then `docker compose -f docker-compose.satsgate.yml restart`.
+To change a price: `satsgate price /route=SATS` (with pip: `python -m satsgate price /route=SATS`). The current proxy applies saved prices automatically. Restart with `docker compose -f docker-compose.satsgate.yml restart` only for an older proxy.
 
 ## Render, Railway and Cloud Run
 
@@ -89,7 +89,7 @@ uvx satsgate init --upstream https://api.example.com
 
 Or with pip: `pip install -U satsgate`, then `python -m satsgate init --upstream https://api.example.com`.
 
-`init` writes `satsgate-proxy.yaml` (the config and your prices) and `.env` (your proxy key and the origin secret). Keep `.env` private and out of git.
+`init` writes `satsgate-proxy.yaml` (the config and your prices) and `.env` (the project key and the origin secret). Keep `.env` private and out of git.
 
 ### 2. Create the service from the image
 
@@ -137,7 +137,7 @@ Paste the output as the value of `SATSGATE_PROXY_YAML`.
 
 ### Changing a price
 
-Run `satsgate price /route=SATS` (with pip: `python -m satsgate price /route=SATS`) on your machine, paste the updated `satsgate-proxy.yaml` into `SATSGATE_PROXY_YAML`, and redeploy.
+Run `satsgate price /route=SATS` (with pip: `python -m satsgate price /route=SATS`) on your machine. With the current proxy and project key (`sgp_`), saved prices apply automatically. Paste the updated `satsgate-proxy.yaml` into `SATSGATE_PROXY_YAML` and redeploy only for an older version or a manual edit.
 
 ### Updating the proxy
 
@@ -183,3 +183,5 @@ The proxy needs a long-lived process. Vercel runs functions, and its fair-use ru
 - `satsgate init --mode gate` (with pip: `python -m satsgate init --mode gate`): buyers pay on the hosted gate and your app checks a receipt. Nothing to deploy on Satsgate's side.
 
 On Fly.io, see [deploy-fly.md](deploy-fly.md). For `protect` on Cloudflare Workers, see [deploy-cloudflare.md](deploy-cloudflare.md).
+
+If `python` is not found, use `python3` on macOS and Linux, or `py` on Windows.
