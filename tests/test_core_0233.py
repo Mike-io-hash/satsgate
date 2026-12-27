@@ -83,6 +83,24 @@ def test_sync_saves_prefix_docker_and_account_env_location_without_the_key(tmp_p
         http.__exit__(None, None, None)
 
 
+def test_account_key_sync_backfills_account_env_location(tmp_path) -> None:
+    _module, http = _app(tmp_path)
+    try:
+        key = http.post("/v1/accounts", json={}).json()["api_key"]
+        synced = http.post(
+            "/v1/machines/self/sync",
+            headers=_headers(key),
+            json={"account_env_machine": "laptop", "account_env_path": "/home/alice/.satsgate"},
+        )
+        assert synced.status_code == 200, synced.text
+        client = http.get("/v1/client", headers=_headers(key)).json()
+        assert client["account_env_machine"] == "laptop"
+        assert client["account_env_path"] == "/home/alice/.satsgate"
+        assert "sg_" not in str(client)
+    finally:
+        http.__exit__(None, None, None)
+
+
 def test_old_register_without_new_fields_still_works(tmp_path) -> None:
     _module, http = _app(tmp_path)
     try:

@@ -174,28 +174,6 @@ def test_account_rotate_on_linked_machine_uses_new_key(tmp_path, monkeypatch) ->
     assert not any(item.startswith("GET /v1/client sgm_" + ("b" * 40)) for item in seen)
 
 
-def test_sg_sync_backfills_account_env_location(tmp_path) -> None:
-    from fastapi.testclient import TestClient
-    from test_x402 import _load_app
-
-    module = _load_app(tmp_path, SATSGATE_SITE_SECRET_KEY="11" * 32, SATSGATE_FREE_QUOTA="500")
-    http = TestClient(module.app)
-    http.__enter__()
-    try:
-        key = http.post("/v1/accounts", json={}).json()["api_key"]
-        synced = http.post(
-            "/v1/machines/self/sync",
-            headers={"X-Api-Key": key},
-            json={"account_env_machine": "laptop", "account_env_path": "/home/alice/.satsgate"},
-        )
-        assert synced.status_code == 200, synced.text
-        client = http.get("/v1/client", headers={"X-Api-Key": key}).json()
-        assert client["account_env_machine"] == "laptop"
-        assert client["account_env_path"] == "/home/alice/.satsgate"
-        assert "sg_" not in str(client)
-    finally:
-        http.__exit__(None, None, None)
-    del module
 
 
 def test_linked_home_init_does_not_offer_mkdir(tmp_path, monkeypatch) -> None:

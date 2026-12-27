@@ -473,7 +473,8 @@ def test_usdc_human_creates_a_link_and_waits(monkeypatch: pytest.MonkeyPatch, lo
     path = Path.home() / ".satsgate" / "connect-link.txt"
     assert not path.exists()
     assert "Ready. USDC on Base: on" in text
-    assert "press u" in text
+    assert "Project Menu" in text
+    assert "option 2" in text
 
 
 def test_usdc_enter_during_wait_exits_zero(monkeypatch: pytest.MonkeyPatch, local_browser: bool) -> None:
@@ -515,7 +516,8 @@ def test_usdc_already_connected_does_not_create_a_link() -> None:
     assert code == 0, text
     assert "USDC on Base: on" in text
     assert "This wallet is connected to your whole account." in text
-    assert "press u" in text
+    assert "Project Menu" in text
+    assert "option 2" in text
     assert calls == []
     assert not link.exists()
 
