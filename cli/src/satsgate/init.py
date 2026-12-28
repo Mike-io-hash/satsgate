@@ -5821,14 +5821,14 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 f"! You are in your home folder. {saved}\n"
                 "To manage your existing projects, open the SATSGATE DASHBOARD:\n"
                 f"  {prefix}\n"
-                "To add a new project, open its folder and run init there:\n"
+                "To add a new project, on the machine where your project lives, open its folder and run init there:\n"
                 "  cd your-project-folder\n"
                 f"  {prefix} init"
             )
         else:
             human_message = (
                 "! You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project.\n"
-                "Open your project folder and run init there. If you do not have one yet:\n"
+                "On the machine where your project lives, open your project folder and run init there. If you do not have one yet:\n"
                 "  mkdir my-api\n"
                 "  cd my-api\n"
                 "  satsgate init"
@@ -5840,7 +5840,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 if linked
                 else "Your Satsgate account is saved here, so this folder cannot also be a project. "
             )
-            + "Open your project folder and run init there."
+            + "On the machine where your project lives, open your project folder and run init there."
         )
         _fail(
             run,
@@ -5851,7 +5851,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             status="usage",
         )
         if not console.human:
-            run.fix = f"Open your project folder, then run: {prefix} init --json"
+            run.fix = f"On the machine where your project lives, open your project folder, then run: {prefix} init --json"
         return
     prior = modes.read_mode(root)
     if prior:

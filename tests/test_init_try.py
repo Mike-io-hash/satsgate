@@ -524,7 +524,7 @@ def test_try_1_25_human_check_prints_the_unlock_lines(core: Core, work: Path, mo
     assert 'The demo origin answered: {"message": "Hello from behind the paywall.", "paid_sats": "10"}' in out
     assert "Free unlocks left this month: 499." in out
     assert "This payment was already unlocked" not in out
-    assert "Next: put the same paywall in front of your API or MCP server:" in out
+    assert "Next: on the machine where your project will run, put the same paywall in front of your API or MCP server:" in out
     assert "cd your-project-folder" in out
     assert "&&" not in out
     assert out.splitlines()[-1].startswith("To open the Satsgate Dashboard, run:")

@@ -228,7 +228,7 @@ def test_status_color_commands_use_the_invocation_prefix(monkeypatch: pytest.Mon
             ok=False,
             status="usage",
             exit_code=2,
-            error={"code": "missing_account", "message": "No account in ~/.satsgate. Open your project folder (cd your-project-folder) and run satsgate init, or run satsgate try to test first."},
+            error={"code": "missing_account", "message": "No account in ~/.satsgate. On the machine where your project will run, open your project folder (cd your-project-folder) and run satsgate init, or run satsgate try to test first."},
             account=None,
         ),
         _status_body(
@@ -550,7 +550,7 @@ def test_email_site_referral_json_keys(tmp_path: Path) -> None:
     )
     lines = [line for line in shown.getvalue().splitlines() if line.strip()]
     assert lines[0] == "No hosted gate sites on this account."
-    assert lines[1] == "To set one up, open a project folder and run:"
+    assert lines[1] == "To set one up, on the machine where your project will run, open a project folder and run:"
     assert lines[2].strip() == "cd your-project-folder"
     assert lines[3].strip().endswith("init --mode gate")
 

@@ -858,6 +858,32 @@ def _proxy_line(line: str) -> bool:
     )
 
 
+def _route_human_line(route: dict[str, Any], *, usdc_word: str | None) -> str:
+    route_usdc = usdc_word or ("on" if route.get("usdc") else "off")
+    if route.get("kind") == "mcp":
+        tools = ", ".join(f"{name} {price} sats" for name, price in (route.get("tools") or {}).items())
+        default = route.get("default")
+        other = "other tools free" if default == "free" else f"other tools {default} sats"
+        free = route.get("free_tools") or []
+        listed = ", ".join(part for part in (tools, other, ("free: " + ", ".join(free)) if free else "") if part)
+        return f"Route {route['name']} {route['path']}: MCP, {listed}, USDC {route_usdc}"
+    usdc_label = {"on": "USDC on", "off": "USDC off", "paused": "USDC paused"}.get(route_usdc, f"USDC {route_usdc}")
+    if route.get("usdc") and route.get("usdc_mode") == "test" and route_usdc == "on":
+        usdc_label = "USDC test"
+    path = str(route.get("path") or route.get("name") or "")
+    price = route.get("price_sats")
+    price_text = "free" if price in {0, "free"} else f"{price} sats"
+    return f"{path}  {price_text} · {usdc_label}"
+
+
+def _route_human_lines(body: dict[str, Any]) -> list[str]:
+    mode = body.get("mode")
+    if mode in {"protect", "sdk", "gate"}:
+        return []
+    usdc_word = "paused" if (body.get("usdc") or {}).get("payee_flagged") else None
+    return [_route_human_line(route, usdc_word=usdc_word) for route in body.get("routes") or [] if isinstance(route, dict)]
+
+
 def _status_warning(line: str, body: dict[str, Any]) -> bool:
     if line.startswith(
         (
@@ -886,6 +912,7 @@ def _human_sections(body: dict[str, Any], *, has_referral: bool = False) -> dict
     extra: list[str] = []
     warnings: list[str] = []
     status: str | None = None
+    route_lines = set(_route_human_lines(body))
     for line in lines:
         if line.startswith("Status:") or line.startswith("! Status:"):
             status = line
@@ -895,7 +922,7 @@ def _human_sections(body: dict[str, Any], *, has_referral: bool = False) -> dict
             projects.append(line)
         elif _account_line(line):
             account.append(line)
-        elif _proxy_line(line):
+        elif _proxy_line(line) or line in route_lines:
             proxy.append(line)
         else:
             extra.append(line)
@@ -925,7 +952,7 @@ def _shown(line: str) -> str:
 
 
 _MISSING_ACCOUNT = (
-    "No account in ~/.satsgate. Open your project folder (cd your-project-folder) "
+    "No account in ~/.satsgate. On the machine where your project will run, open your project folder (cd your-project-folder) "
     "and run satsgate init, or run satsgate try to test first."
 )
 _DASHBOARD_ACTIONS = (
@@ -1403,24 +1430,7 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
     else:
         running = {True: "running", False: "not running", None: "not checked"}[proxy["running"]]
         lines.append(f"Proxy {proxy['listen']}: {running}")
-    usdc_word = "paused" if (body.get("usdc") or {}).get("payee_flagged") else None
-    for route in [] if mode in {"protect", "sdk", "gate"} else body["routes"] or []:
-        route_usdc = usdc_word or ("on" if route["usdc"] else "off")
-        if route.get("kind") == "mcp":
-            tools = ", ".join(f"{name} {price} sats" for name, price in (route.get("tools") or {}).items())
-            default = route.get("default")
-            other = "other tools free" if default == "free" else f"other tools {default} sats"
-            free = route.get("free_tools") or []
-            listed = ", ".join(part for part in (tools, other, ("free: " + ", ".join(free)) if free else "") if part)
-            lines.append(f"Route {route['name']} {route['path']}: MCP, {listed}, USDC {route_usdc}")
-        else:
-            usdc_label = {"on": "USDC on", "off": "USDC off", "paused": "USDC paused"}.get(route_usdc, f"USDC {route_usdc}")
-            if route.get("usdc") and route.get("usdc_mode") == "test" and route_usdc == "on":
-                usdc_label = "USDC test"
-            path = str(route.get("path") or route.get("name") or "")
-            price = route.get("price_sats")
-            price_text = "free" if price in {0, "free"} else f"{price} sats"
-            lines.append(f"{path}  {price_text} · {usdc_label}")
+    lines.extend(_route_human_lines(body))
     if body.get("free_paths") and mode not in {"protect", "sdk"}:
         lines.append("Free paths: " + ", ".join(body["free_paths"]))
     sites = body["sites"]

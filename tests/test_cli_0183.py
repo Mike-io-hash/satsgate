@@ -336,7 +336,7 @@ def test_empty_site_list_asks_for_a_project_folder(tmp_path: Path, monkeypatch: 
             )
             lines = [line for line in shown.getvalue().splitlines() if line.strip() and not line.startswith("Go to ")]
             assert lines[0] == "No hosted gate sites on this account."
-            assert lines[1] == "To set one up, open a project folder and run:"
+            assert lines[1] == "To set one up, on the machine where your project will run, open a project folder and run:"
             assert lines[2].strip() == "cd your-project-folder"
             assert lines[3].strip() == f"{prefix} init --mode gate"
         finally:
@@ -1135,7 +1135,7 @@ def test_new_texts_have_no_double_ampersand_and_plain_has_no_ansi(monkeypatch: p
         "Choose d (Dashboard), or Enter to exit: ",
         "! Type p, d, or press Enter to exit.",
         "! Type d, or press Enter to exit.",
-        "To set one up, open a project folder and run:",
+        "To set one up, on the machine where your project will run, open a project folder and run:",
         "open the SATSGATE DASHBOARD:",
         'Added new route /search (15 sats). Did you mean #15 /v1/tariffs/search? Use "/search=remove" to drop it.',
     ]

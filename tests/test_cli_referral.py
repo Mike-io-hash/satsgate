@@ -323,10 +323,10 @@ def test_missing_account_rejected_key_and_network(tmp_path: Path) -> None:
     empty.mkdir()
     code, body, text = _run(empty, _Core(lambda _request: httpx.Response(500)))
     assert code == 2
-    assert "No account in ~/.satsgate. Open your project folder (cd your-project-folder) and run satsgate init, or run satsgate try to test first." in text
+    assert "No account in ~/.satsgate. On the machine where your project will run, open your project folder (cd your-project-folder) and run satsgate init, or run satsgate try to test first." in text
     assert body["error"] == {
         "code": "missing_account",
-        "message": "No account in ~/.satsgate. Open your project folder (cd your-project-folder) and run satsgate init, or run satsgate try to test first.",
+        "message": "No account in ~/.satsgate. On the machine where your project will run, open your project folder (cd your-project-folder) and run satsgate init, or run satsgate try to test first.",
         "fix": "uvx satsgate init",
     }
     assert body["fix"] == "uvx satsgate init"

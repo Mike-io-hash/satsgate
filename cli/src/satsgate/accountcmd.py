@@ -308,7 +308,7 @@ def run_account(
         "Projects",
     ]
     if not built:
-        lines.append(f"! No projects yet. To set one up in a project folder: {prefix} init")
+        lines.append(f"! No projects yet. To set one up, open its folder on the machine where it will run and run: {prefix} init")
     else:
         for index, row in enumerate(built, start=1):
             lines.extend(projects_view.format_rows(index, row))

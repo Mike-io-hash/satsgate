@@ -38,7 +38,7 @@ FIX_USE = "uvx satsgate referral --use <code>"
 DISABLED_DETAIL = "The referral program is not enabled on this Satsgate server."
 DISABLED_FIX = "uvx satsgate status"
 MISSING_DETAIL = (
-    "No account in ~/.satsgate. Open your project folder (cd your-project-folder) "
+    "No account in ~/.satsgate. On the machine where your project will run, open your project folder (cd your-project-folder) "
     "and run satsgate init, or run satsgate try to test first."
 )
 MISSING_FIX = "uvx satsgate init"

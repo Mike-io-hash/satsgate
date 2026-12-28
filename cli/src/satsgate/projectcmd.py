@@ -237,7 +237,7 @@ def run_project(
             raw = by_name.get(str(row.get("name") or ""), {})
             rows.append({**raw, "path": row.get("path") or None})
         if not projects:
-            lines = [f"! No projects yet. To set one up in a project folder: {prefix} init"]
+            lines = [f"! No projects yet. To set one up, open its folder on the machine where it will run and run: {prefix} init"]
         elif human:
             lines.append(_project_next(prefix))
         body = _body(ok=True, exit_code=0, status="ok", projects=rows, _lines=lines)

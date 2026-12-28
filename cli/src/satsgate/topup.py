@@ -630,7 +630,7 @@ def _load_account(options: TopupOptions, result: _Outcome, console: _Console, ro
             message = f"No SATSGATE_ACCOUNT_KEY in {options.account_env}."
         else:
             message = (
-                "No account in ~/.satsgate. Open your project folder (cd your-project-folder) "
+                "No account in ~/.satsgate. On the machine where your project will run, open your project folder (cd your-project-folder) "
                 "and run satsgate init, or run satsgate try to test first."
             )
         _fail(result, console, code="missing_account", message=message, fix="satsgate init", exit_code=2)
@@ -659,7 +659,7 @@ def _load_account(options: TopupOptions, result: _Outcome, console: _Console, ro
             message = f"No SATSGATE_ACCOUNT_KEY in {options.account_env}."
         else:
             message = (
-                "No account in ~/.satsgate. Open your project folder (cd your-project-folder) "
+                "No account in ~/.satsgate. On the machine where your project will run, open your project folder (cd your-project-folder) "
                 "and run satsgate init, or run satsgate try to test first."
             )
         _fail(result, console, code="missing_account", message=message, fix="satsgate init", exit_code=2)

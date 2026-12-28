@@ -269,14 +269,14 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
                     "! You are in your home folder, not inside a project folder.\n"
                     "To pick a project, open the SATSGATE DASHBOARD:\n"
                     f"  {prefix}\n"
-                    "Or open your project folder and run init to add a new project:\n"
+                    "Or, on the machine where your project lives, open your project folder and run init to add a new project:\n"
                     "  cd your-project-folder\n"
                     f"  {prefix} init"
                 )
             else:
                 message = (
                     "! You are in your home folder, not inside a project folder.\n"
-                    "Open your project folder and run init first:\n"
+                    "On the machine where your project lives, open your project folder and run init first:\n"
                     "  cd your-project-folder\n"
                     f"  {prefix} init"
                 )
@@ -285,7 +285,7 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
                 message,
                 3,
                 "not_set_up",
-                fix=f"Open your project folder and run {prefix} price --json (or pass --project <name>).",
+                fix=f"On the machine where your project lives, open your project folder and run {prefix} price --json (or pass --project <name>).",
                 file=path.name,
             )
         raise _Stop(

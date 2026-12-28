@@ -326,7 +326,7 @@ def _welcome_lines() -> list[str]:
     return [
         "No Satsgate account is set up yet.",
         "",
-        "To put a paywall on your API or MCP server, open your project folder and run init:",
+        "To put a paywall on your API or MCP server, on the machine where your project lives, open your project folder and run init:",
         "  cd your-project-folder",
         f"  {prefix} init",
         "",

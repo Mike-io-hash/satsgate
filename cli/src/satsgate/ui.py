@@ -53,7 +53,7 @@ _HINT = re.compile(r"(\[(?:y/N|Y/n|y/n|\d+|Enter|Press Enter[^\]]*)\])")
 _NUMBER = re.compile(r"^((?:\d+|[pdmax])\))(?= )")
 _LINK_CODE = re.compile(r"\b[A-Z2-9]{3}-[A-Z2-9]{3}\b")
 _ACTION = re.compile(r"\b([maxd]\))")
-_BARE_CLI = re.compile(r"^(\s+)((?:uvx satsgate|python3? -m satsgate|satsgate))$")
+_BARE_CLI = re.compile(r"^(\s+)((?:uvx satsgate|python3? -m satsgate|py -m satsgate|satsgate))$")
 # A line that starts with one of these is a result: it gets a check mark (or an amber !) in front.
 GOOD_PREFIXES = ("Checked:", "Account:", "Found ", "Check OK:", "Terms accepted", "Ready.", "Wallet connected.")
 WARN_PREFIXES = ("Action needed:", "Not sold:", "Still sold,", "Not live yet")
@@ -309,10 +309,11 @@ class Ui:
         previous = ""
         for raw in lines:
             dashboard_command = previous.rstrip().endswith("SATSGATE DASHBOARD:") and _BARE_CLI.match(raw)
+            come_back_command = previous.rstrip() == "To come back later, you only need to run:" and _BARE_CLI.match(raw)
             previous = raw
             for piece in (self.wrap(raw, inner, self._hang(raw, "")) if raw else [""]):
                 pad = max(inner - len(strip_ansi(piece)), 0)
-                if dashboard_command:
+                if dashboard_command or come_back_command:
                     match = _BARE_CLI.match(piece) or _BARE_CLI.match(raw)
                     if match is not None:
                         body = match.group(1) + self.paint("orange", match.group(2))

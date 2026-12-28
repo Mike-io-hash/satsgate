@@ -262,7 +262,7 @@ def run_site(
         prefix = invocation.cli()
         lines = [
             "No hosted gate sites on this account.",
-            "To set one up, open a project folder and run:",
+            "To set one up, on the machine where your project will run, open a project folder and run:",
             "  cd your-project-folder",
             f"  {prefix} init --mode gate",
         ]

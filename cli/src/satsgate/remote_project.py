@@ -1003,6 +1003,23 @@ def _normalized_config(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _saved_lightning_address(info: dict[str, Any], *, transport: Any = None) -> str:
+    """The Lightning Address currently saved for the account, as status shows it."""
+    try:
+        status, body = machines.keyed(
+            info["api_url"],
+            "GET",
+            "/v1/client",
+            key=info["key"],
+            transport=transport,
+        )
+    except Exception:
+        return ""
+    if status >= 400 or not isinstance(body, dict):
+        return ""
+    return str(body.get("payee_lightning_address") or "").strip()
+
+
 def _remote_init_edit(console: _Console, info: dict[str, Any], *, transport: Any = None) -> None:
     config = _base_config(info)
     before = _normalized_config(config)
@@ -1018,7 +1035,8 @@ def _remote_init_edit(console: _Console, info: dict[str, Any], *, transport: Any
             f"This other machine cannot probe {typed} directly. The address is saved for {machine}."
         )
     lightning = console.ask("Lightning Address (Enter to keep the saved one): ").strip()
-    lightning_changed = bool(lightning)
+    saved_lightning = _saved_lightning_address(info, transport=transport)
+    lightning_changed = bool(lightning) and lightning != saved_lightning
     default = config.get("default_price_sats")
     default_text = "free" if default in {0, "free"} else ("" if default is None else str(default))
     typed_default = console.ask(
