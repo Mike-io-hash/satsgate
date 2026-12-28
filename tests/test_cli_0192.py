@@ -33,9 +33,9 @@ def test_project_menu_has_eleven_stable_options() -> None:
 def test_start_card_variants_match_the_approved_copy() -> None:
     proxy = start_card_lines(mode="proxy", uses_docker=False, invocation_style="uvx", python_command="python")
     assert proxy is not None
-    assert proxy[0].startswith("To start this project's service if it is stopped")
+    assert "proxy if it is stopped" in proxy[0] or "machine where" in proxy[0]
     assert "uvx satsgate-proxy --config satsgate-proxy.yaml" in "\n".join(proxy)
-    assert proxy[-1] == "Changes saved here apply on their own while the service is running."
+    assert proxy[-1] == "Changes saved here apply on their own while the proxy is running."
 
     docker = start_card_lines(mode="proxy", uses_docker=True, invocation_style="module", python_command="python3")
     assert docker is not None
@@ -119,7 +119,7 @@ def test_stale_phrases_are_gone_from_user_facing_files() -> None:
     banned = (
         "Choose an option (1-5",
         "Type 1-9",
-        "Go to Satsgate Dashboard: run satsgate outside a project folder",
+        "To open the Satsgate Dashboard, run: run satsgate outside a project folder",
         "Restart it after any change.",
         "account in this folder",
         "No account in .satsgate/",

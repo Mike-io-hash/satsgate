@@ -1020,9 +1020,15 @@ def _account_body_lines(body: dict[str, Any]) -> list[str]:
 def _add_project_lines() -> list[str]:
     prefix = invocation.cli()
     return [
-        "Open your project folder in the terminal and run:",
+        "On the machine where your project lives, open a new terminal tab, go to your project folder, and run:",
         "  cd your-project-folder",
         f"  {prefix} init",
+        "",
+        "If the project is on another machine where Satsgate is not installed yet:",
+        "  pip install -U satsgate",
+        "  cd your-project-folder",
+        "  python -m satsgate init",
+        "  If python is not found, use: python3 -m satsgate init",
     ]
 
 
@@ -1058,13 +1064,23 @@ def _project_row_lines(body: dict[str, Any]) -> list[str]:
     return lines or ["! No projects yet."]
 
 
+def _dashboard_framing_lines() -> list[str]:
+    from satsgate.session_ui import viewing_machine_name
+
+    return [
+        "This is the global Dashboard of your Satsgate account. It includes all your linked machines and projects.",
+        f"You are viewing it from {viewing_machine_name()}.",
+    ]
+
+
 def _dashboard_plain(body: dict[str, Any]) -> list[str]:
-    account = body.get("account") or {}
-    preview = account.get("key_preview") or "sg_…"
+    from satsgate.session_ui import COME_BACK_LATER_DASHBOARD
+
     return [
         "SATSGATE DASHBOARD",
+        *_dashboard_framing_lines(),
         "",
-        f"{'This machine' if str(preview).startswith('sgm_') else 'Account'} {preview}",
+        "Account",
         *_account_body_lines(body),
         "",
         "Machines",
@@ -1078,12 +1094,12 @@ def _dashboard_plain(body: dict[str, Any]) -> list[str]:
         "",
         "Account actions",
         *_DASHBOARD_ACTIONS,
+        "",
+        COME_BACK_LATER_DASHBOARD,
     ]
 
 
 def _render_dashboard(ui: Ui, body: dict[str, Any]) -> list[str]:
-    account = body.get("account") or {}
-    preview = account.get("key_preview") or "sg_…"
     account_lines = [_shown(line) for line in _account_body_lines(body)]
     if ui.color and len(account_lines) > 1:
         account_lines[1] = _paint_usdc(ui, account_lines[1])
@@ -1097,11 +1113,23 @@ def _render_dashboard(ui: Ui, body: dict[str, Any]) -> list[str]:
         rows.extend(block)
 
     add(ui.banner("SATSGATE DASHBOARD", tone="orange"))
-    add(ui.card(f"{'This machine' if str(preview).startswith('sgm_') else 'Account'} {preview}", account_lines, tone="orange"))
-    add(ui.card("Machines", [_shown(line) for line in _machine_row_lines(body)], tone="orange"))
+    for line in _dashboard_framing_lines():
+        rows.append(line)
+    add(ui.card("Account", account_lines, tone="orange"))
+    machine_lines = []
+    for line in _machine_row_lines(body):
+        shown = _shown(line)
+        if ui.color and " · this machine · " in shown:
+            shown = shown.replace(" · this machine · ", " · " + ui.paint("green", "this machine") + " · ", 1)
+        machine_lines.append(shown)
+    add(ui.card("Machines", machine_lines, tone="orange"))
     add(ui.card("Projects", [_shown(line) for line in _project_row_lines(body)], tone="orange"))
     add(ui.card("Add a new project", [_shown(line) for line in _add_project_lines()], tone="orange"))
     add(ui.card("Account actions", list(_DASHBOARD_ACTIONS), tone="orange"))
+    from satsgate.session_ui import COME_BACK_LATER_DASHBOARD
+
+    rows.append("")
+    rows.append(COME_BACK_LATER_DASHBOARD)
     return rows
 
 
@@ -1312,7 +1340,7 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
     lines: list[str] = []
     account = body["account"] or {}
     preview = str(account.get("key_preview") or "")
-    title = "This machine" if preview.startswith("sgm_") else "Account"
+    title = "Account"
     lines.append(f"{title} {preview} (fingerprint {account.get('fingerprint')})")
     if account.get("suspended"):
         lines.append("The account is suspended.")
@@ -1386,9 +1414,13 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
             listed = ", ".join(part for part in (tools, other, ("free: " + ", ".join(free)) if free else "") if part)
             lines.append(f"Route {route['name']} {route['path']}: MCP, {listed}, USDC {route_usdc}")
         else:
-            lines.append(
-                f"Route {route['name']} {route['path']}: {route.get('price_sats')} sats, USDC {route_usdc}"
-            )
+            usdc_label = {"on": "USDC on", "off": "USDC off", "paused": "USDC paused"}.get(route_usdc, f"USDC {route_usdc}")
+            if route.get("usdc") and route.get("usdc_mode") == "test" and route_usdc == "on":
+                usdc_label = "USDC test"
+            path = str(route.get("path") or route.get("name") or "")
+            price = route.get("price_sats")
+            price_text = "free" if price in {0, "free"} else f"{price} sats"
+            lines.append(f"{path}  {price_text} · {usdc_label}")
     if body.get("free_paths") and mode not in {"protect", "sdk"}:
         lines.append("Free paths: " + ", ".join(body["free_paths"]))
     sites = body["sites"]

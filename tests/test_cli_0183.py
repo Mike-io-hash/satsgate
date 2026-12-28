@@ -778,7 +778,7 @@ def test_project_menu_navigation_cards(tmp_path: Path, monkeypatch: pytest.Monke
     assert "p) Return to Project Menu (freight-api)" in text
     assert DASHBOARD_NAV_TEXT in text
     assert "Choose p (Project Menu), d (Dashboard), or Enter to exit: " in stderr.getvalue()
-    assert "Go to Satsgate Dashboard: " not in text
+    assert "To open the Satsgate Dashboard, run: " not in text
 
     monkeypatch.setattr(
         "satsgate.status._collect",
@@ -814,7 +814,7 @@ def test_project_menu_navigation_cards(tmp_path: Path, monkeypatch: pytest.Monke
     assert run_menu(stdin=_TTY("1\n\n"), stdout=stdout, stderr=stderr) == 0
     text = stdout.getvalue() + stderr.getvalue()
     assert "p) Return to Project Menu (freight-api)" in text
-    assert "Go to Satsgate Dashboard: " not in text
+    assert "To open the Satsgate Dashboard, run: " not in text
 
     def fake_init(*_a, **kwargs):
         from satsgate.init import _Console, _emit_manage
@@ -827,7 +827,7 @@ def test_project_menu_navigation_cards(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr("satsgate.init.run_init", fake_init)
     stdout = _TTY()
     assert run_menu(stdin=_TTY("3\n\n"), stdout=stdout, stderr=_TTY()) == 0
-    assert "Go to Satsgate Dashboard: " not in stdout.getvalue()
+    assert "To open the Satsgate Dashboard, run: " not in stdout.getvalue()
     assert "p) Return to Project Menu (freight-api)" in stdout.getvalue()
 
     _color(monkeypatch)
@@ -1067,7 +1067,7 @@ def test_direct_commands_never_prompt(tmp_path: Path, monkeypatch: pytest.Monkey
         },
     )
     assert run_status(StatusOptions(), stdout=stdout, stderr=_TTY(), stdin=boom) == 0
-    assert "Go to Satsgate Dashboard:" in stdout.getvalue()
+    assert "To open the Satsgate Dashboard, run:" in stdout.getvalue()
     assert "Choose p" not in stdout.getvalue()
 
     stdout = _TTY(tty=False)
@@ -1096,7 +1096,7 @@ def test_direct_commands_never_prompt(tmp_path: Path, monkeypatch: pytest.Monkey
 
     shown = _TTY()
     assert run_site(SiteOptions(api_url=API), transport=httpx.MockTransport(sites), stdin=_TTY(), stdout=shown, stderr=_TTY()) == 0
-    assert "Go to Satsgate Dashboard:" in shown.getvalue()
+    assert "To open the Satsgate Dashboard, run:" in shown.getvalue()
     assert "Choose p" not in shown.getvalue()
 
     help_out = io.StringIO()
@@ -1114,7 +1114,7 @@ def test_mini_card_wraps_and_paints_letters() -> None:
     assert len(lengths) == 1
     assert max(lengths) <= 60
     assert visible[0].startswith("╭") or visible[0].startswith("+")
-    short = "Go to Satsgate Dashboard: uvx satsgate"
+    short = "To open the Satsgate Dashboard, run: uvx satsgate"
     wide = Ui(color=True, unicode=True, width=80)
     rendered = wide.mini_card(short, tone="orange")
     assert len(rendered) == 3

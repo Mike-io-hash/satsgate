@@ -122,7 +122,7 @@ def test_orange_and_cyan_identity_and_plain_streams(monkeypatch: pytest.MonkeyPa
     lines = ["1) python -m satsgate init", "cd your-project-folder"]
     assert plain_ui.card("Welcome", lines, tone="orange") == lines
     assert plain_ui.banner("SATSGATE DASHBOARD", "subtitle", tone="orange") == ["SATSGATE DASHBOARD", "subtitle"]
-    assert "\x1b[" not in "\n".join(plain_ui.mini_card("Go to Satsgate Dashboard: python -m satsgate", tone="orange"))
+    assert "\x1b[" not in "\n".join(plain_ui.mini_card("To open the Satsgate Dashboard, run: python -m satsgate", tone="orange"))
 
     stream = _TTY(tty=False)
     for environ in ({"NO_COLOR": "1", "TERM": "xterm"}, {"TERM": "dumb"}, {}):
@@ -493,7 +493,7 @@ def test_status_label_is_live_only_for_gate() -> None:
 def test_closing_card_is_the_dashboard(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     invocation.set_style("module")
     try:
-        assert menu_text() == "Go to Satsgate Dashboard: python -m satsgate"
+        assert menu_text() == "To open the Satsgate Dashboard, run: python -m satsgate"
         console = SimpleNamespace(human=True, ui=Ui(color=True, unicode=True, width=80), stdout=io.StringIO())
 
         def write(stream, rows):
@@ -503,7 +503,7 @@ def test_closing_card_is_the_dashboard(monkeypatch: pytest.MonkeyPatch, tmp_path
         emit_menu(console)
         rendered = console.stdout.getvalue()
         assert "1;38;5;208" in rendered
-        assert "Go to Satsgate Dashboard: python -m satsgate" in strip_ansi(rendered)
+        assert "To open the Satsgate Dashboard, run: python -m satsgate" in strip_ansi(rendered)
         assert "Dashboard" in strip_ansi(rendered)
     finally:
         invocation.set_style(None)
@@ -518,7 +518,7 @@ def test_closing_card_is_the_dashboard(monkeypatch: pytest.MonkeyPatch, tmp_path
     )
     text = out.getvalue()
     assert code == 2, text
-    assert "Go to Satsgate Dashboard:" in text
+    assert "To open the Satsgate Dashboard, run:" in text
 
 
 # --- 3.7 home folder -------------------------------------------------------

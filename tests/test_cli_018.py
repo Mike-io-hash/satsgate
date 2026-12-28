@@ -337,7 +337,8 @@ def test_global_panel_color_keeps_account_lines_inside_the_card() -> None:
     }
     ui = Ui(color=True, unicode=True, width=80)
     painted = strip_ansi("\n".join(_render_status(ui, body)))
-    assert "Account sg_…test" in painted
+    assert "Account" in painted
+    assert "This machine sgm_" not in painted
     account_card, _, rest = painted.partition("Projects")
     assert "Prepaid balance:" in account_card
     assert "Free unlocks this month:" in account_card
@@ -433,7 +434,8 @@ def test_project_flag_without_a_command_opens_the_menu_on_a_tty(
     text = stdout.getvalue() + stderr.getvalue()
     assert code == 0, text
     assert "PROJECT MENU · freight-api" in text
-    assert "Mode proxy (API) · account sg_…alue" in text
+    assert "Mode proxy (API) · this machine" in text
+    assert "sgm_" not in text
     assert "Choose an option" in text
 
 

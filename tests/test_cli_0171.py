@@ -117,8 +117,8 @@ def test_dependency_floors_are_not_behind_the_tree() -> None:
 
     assert floor("satsgate-sdk") >= version(sdk)
     assert floor("satsgate-proxy") >= version(proxy)
-    assert cli["project"]["version"] == __version__ == "0.19.2"
-    assert proxy == "0.22.1"
+    assert cli["project"]["version"] == __version__ == "0.19.3"
+    assert proxy == "0.22.2"
     connect = json.loads((ROOT / "web" / "connect" / "package.json").read_text(encoding="utf-8"))
     assert connect["version"] == "0.18.5"
     core = (ROOT / "app" / "config.py").read_text(encoding="utf-8")

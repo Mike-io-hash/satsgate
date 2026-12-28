@@ -7,14 +7,15 @@ from typing import Any
 from satsgate import invocation
 
 START_INTRO = (
-    "To start this project's service if it is stopped, open a new terminal "
-    "tab, go to its folder on the machine where it runs, and run:"
+    "To start this project's proxy if it is stopped, on the machine where your project lives, "
+    "open a new terminal tab, go to your project folder, and run:"
 )
 START_APP_INTRO = (
-    "To start this project's service if it is stopped, open a new terminal "
-    "tab, go to its folder on the machine where it runs, and start your app:"
+    "To start this project's app if it is stopped, on the machine where your project lives, "
+    "open a new terminal tab, go to your project folder, and start your app:"
 )
-APPLY_LINE = "Changes saved here apply on their own while the service is running."
+APPLY_LINE = "Changes saved here apply on their own while the proxy is running."
+APPLY_APP_LINE = "Changes saved here apply on their own while the service is running."
 DOCKER_COMMAND = "docker compose -f docker-compose.satsgate.yml up"
 FOLDER_LINE = "cd <project folder>"
 
@@ -32,15 +33,35 @@ def start_card_lines(
     uses_docker: bool | None,
     invocation_style: str | None,
     python_command: str | None,
+    machine_name: str | None = None,
 ) -> list[str] | None:
     """Lines inside the Start Card, or None when the card is omitted (gate mode)."""
     if mode == "gate":
         return None
+    from satsgate.session_ui import folder_instruction
+
+    intro = folder_instruction(machine_name)
+    if mode == "proxy":
+        if machine_name:
+            intro = (
+                f"To start this project's proxy if it is stopped, on {machine_name} "
+                "(the machine where your project lives), open a new terminal tab, go to "
+                "your project folder, and run:"
+            )
+        else:
+            intro = START_INTRO
     lines: list[str] = []
     if mode in {"protect", "sdk"}:
-        lines.extend([START_APP_INTRO, f"  {FOLDER_LINE}", "  <start your project's app>", APPLY_LINE])
+        app_intro = (
+            f"To start this project's app if it is stopped, on {machine_name} "
+            "(the machine where this project lives), open a new terminal tab, go to "
+            "your project folder, and start your app:"
+            if machine_name
+            else START_APP_INTRO
+        )
+        lines.extend([app_intro, f"  {FOLDER_LINE}", "  <start your project's app>", APPLY_APP_LINE])
         return lines
-    lines.extend([START_INTRO, f"  {FOLDER_LINE}"])
+    lines.extend([intro, f"  {FOLDER_LINE}"])
     docker_known = uses_docker is True
     docker_unknown = uses_docker is None
     prefix_unknown = not invocation_style
@@ -89,6 +110,7 @@ def start_card_text(info: dict[str, Any]) -> list[str] | None:
         uses_docker=info.get("uses_docker"),
         invocation_style=info.get("invocation_style"),
         python_command=info.get("python_command"),
+        machine_name=str(info.get("machine_name") or "") or None,
     )
 
 

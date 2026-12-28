@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+CLI `satsgate` 0.19.3, `satsgate-proxy` 0.22.2, and `satsgate-sdk` 0.12.2. Adjustments from the Windows from-scratch test of CLI 0.19.2. Hosted gate stays at 0.15.9. Core stays at 0.23.3. MCP stays at 0.15.2.
+
+### Fixed
+- No Project Menu subflow closes on its own. After every option the result stays on screen and waits for `p`, `d`, or Enter.
+- Remote `status` shows that project's status cards. It never opens the Dashboard and never prints a plain `Stored config` block.
+- Switching to the Dashboard with `d` no longer prints pending-request JSON.
+- `satsgate update` prints progress immediately and fails with a clear error instead of hanging.
+- Duplicate proxy routes from OpenAPI `{param}` paths versus YAML `*` globs are stored once. An already-broken `satsgate-proxy.yaml` is collapsed on load so the proxy can start.
+- Proxy-mode notices say the Satsgate proxy is not running, and a running proxy is not described as a queued change.
+- Headless USDC connect links print on one copyable line outside the card border.
+- Standalone commands tell the user the runnable Dashboard command. Re-running `init` on an installed project opens the Project Menu or Dashboard. Enter to exit shows how to come back.
+
+### Changed
+- Dashboard framing, `Account` card title, green `this machine`, Project Menu header with the viewing machine name, numeric option order 1–11, and the `Add a new project` machine wording including the install block for another machine.
+- Remote `init` asks the full paywall-edit questions and does not save when nothing changed.
+
 ## [0.23.3] - 2026-12-27
 
 Core 0.23.3. Per-machine invocation metadata, per-installation Docker and pending requests, and the saved `account.env` location (machine name and folder path only). Additive database migration. No new environment variables.

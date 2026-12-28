@@ -252,7 +252,7 @@ def test_use_success_prints_the_date_from_the_core(tmp_path: Path) -> None:
     assert text.strip() == (
         "Referral code ref-7KQ2M9 added. Your first paid top-up before 2027-06-08 "
         "adds extra prepaid credit equal to that top-up, up to 10,000 sats.\n"
-        "Go to Satsgate Dashboard: uvx satsgate"
+        "To open the Satsgate Dashboard, run: uvx satsgate"
     )
     assert body is None
 

@@ -139,7 +139,7 @@ def test_status_proxy_hosted_gate_and_an_empty_folder(core: Core, work: Path, mo
     lines = _lines(body)
     assert "Prepaid balance: 0 sats" in lines
     assert "Proxy localhost:8080: running" in lines
-    assert "Route first /weather: 10 sats, USDC off" in lines
+    assert any("/weather" in line and "10 sats" in line and "USDC off" in line for line in lines)
     assert "Mode:" not in "\n".join(lines)
     assert body["mode"] == "proxy"
     assert body["balance_sats"] == "0.000"

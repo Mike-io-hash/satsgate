@@ -47,7 +47,9 @@ def collapse_route_entries(routes: list[Any], *, kind: str = "api") -> tuple[lis
             continue
         path = item.get("path")
         name = item.get("name")
-        if isinstance(path, str) and path:
+        is_mcp = isinstance(item.get("mcp"), dict)
+        # MCP shadowing is a real conflict, not a duplicate to collapse.
+        if isinstance(path, str) and path and not is_mcp:
             last_for_path[normalize_route_path(path, kind=kind)] = index
         if isinstance(name, str) and name:
             last_for_name[name] = index
@@ -58,9 +60,10 @@ def collapse_route_entries(routes: list[Any], *, kind: str = "api") -> tuple[lis
             continue
         path = item.get("path")
         name = item.get("name")
+        is_mcp = isinstance(item.get("mcp"), dict)
         path_ok = True
         name_ok = True
-        if isinstance(path, str) and path:
+        if isinstance(path, str) and path and not is_mcp:
             path_ok = last_for_path.get(normalize_route_path(path, kind=kind)) == index
         if isinstance(name, str) and name:
             name_ok = last_for_name.get(name) == index

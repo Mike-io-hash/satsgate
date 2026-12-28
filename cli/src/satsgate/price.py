@@ -499,6 +499,14 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
     before = copy.deepcopy(target.table)
     can_toggle = target.table.usdc in {"live", "test"} or _account_wallet_connected(transport=transport)
     console.say(header)
+    if target.kind == "mcp":
+        tools = [row for row in target.table.rows if row.target != target.table.default_target]
+        if not tools:
+            console.say("No individual MCP tools have been detected yet.")
+            console.say(
+                "Make sure your MCP server and the Satsgate proxy are running, "
+                "then run redetect (option 6) to load your tool list."
+            )
 
     def ask(prompt: str) -> str:
         line = console.ask(prompt)

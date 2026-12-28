@@ -55,10 +55,17 @@ def request_remote_redetect(
     machine = str(info.get("machine_name") or "machine")
     if status >= 400:
         raise RuntimeError(machines.error_detail(body, "Could not request detection."))
+    mode = str(info.get("mode") or "proxy")
     if machines.machine_is_online(info.get("last_seen_at")):
+        noun = "Satsgate proxy" if mode == "proxy" else "service"
         return (
             "online",
-            f"Detection requested on {machine}. The result appears here when that service reports it.",
+            f"Detection requested on {machine}. The result appears here when the {noun} reports it.",
+        )
+    if mode == "proxy":
+        return (
+            "offline",
+            f"Detection request saved in Satsgate for {info.get('project') or 'this project'} on {machine}. It will run when the Satsgate proxy starts on {machine}.",
         )
     return (
         "offline",

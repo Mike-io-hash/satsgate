@@ -114,7 +114,9 @@ def test_proxy_human_closing_is_grouped_and_ends_with_ready(tmp_path: Path) -> N
         assert out.count("Wrote:") == 1
         assert out.index("Wrote:") < out.index("Account ")
         assert out.index("Wrote:") < out.index("To start charging:")
-        assert "Start the proxy:" in out.split("To start charging:", 1)[1].split("Optional:", 1)[0]
+        charging = out.split("To start charging:", 1)[1].split("Optional:", 1)[0]
+        assert "Start the proxy:" not in charging
+        assert charging.count("uvx satsgate-proxy --config satsgate-proxy.yaml") + charging.count("satsgate_proxy --config") + charging.count("docker compose") >= 1
         assert LISTEN in out
         assert "Behind Caddy:" in out.split("Optional:", 1)[1]
         assert OLD_USDC not in out + err

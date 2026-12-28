@@ -105,6 +105,8 @@ def _navigate(
         if picked in {"", "q", "quit"}:
             return Exit(ran.code)
         if allow_project and picked == "p":
+            if ran.origin == "remote_project":
+                return Goto("remote_project")
             return Goto("project", project_path)
         if picked in {"d", "dashboard"}:
             return Goto("dashboard")
@@ -187,6 +189,7 @@ def run_session(
                 )
                 reuse = None
             if isinstance(outcome, Exit):
+                _leave_interactive(stdout, stderr, home_cwd, outcome.code)
                 return outcome.code
             if isinstance(outcome, Goto):
                 if outcome.kind == "project" and outcome.path is not None:
@@ -199,6 +202,8 @@ def run_session(
                     screen = "machine"
                 elif outcome.kind == "remote_project" and outcome.path is not None:
                     current_installation = int(str(outcome.path))
+                    screen = "remote_project"
+                elif outcome.kind == "remote_project":
                     screen = "remote_project"
                 elif outcome.kind == "project_menu" and outcome.path is not None:
                     current_installation = int(str(outcome.path))
@@ -215,10 +220,15 @@ def run_session(
                     project_path=current_project,
                 )
                 if isinstance(nav, Exit):
+                    _leave_interactive(stdout, stderr, home_cwd, nav.code)
                     return nav.code
-                if nav.kind == "project" and nav.path is not None:
+                if nav.kind == "remote_project":
+                    screen = "remote_project"
+                elif nav.kind == "project" and nav.path is not None:
                     current_project = Path(nav.path)
                     screen = "project"
+                elif nav.kind == "project" and outcome.origin == "remote_project":
+                    screen = "remote_project"
                 else:
                     screen = "dashboard"
                 continue
@@ -231,3 +241,16 @@ def run_session(
             os.chdir(home_cwd)
         except OSError:
             pass
+
+
+def _leave_interactive(stdout: TextIO, stderr: TextIO, home_cwd: Path, code: int) -> None:
+    """Print the come-back card from the folder restored at exit. Never in JSON mode."""
+    del code
+    try:
+        os.chdir(home_cwd)
+    except OSError:
+        pass
+    from satsgate.session_ui import emit_come_back, standing_in_project
+
+    ui = Ui.for_streams(stdout, stderr, human=True)
+    emit_come_back(ui, stdout, project_folder=standing_in_project(home_cwd))

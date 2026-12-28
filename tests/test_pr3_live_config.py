@@ -56,14 +56,14 @@ def test_dashboard_card_inside_and_outside_a_project(tmp_path: Path, monkeypatch
     set_style("uvx")
     try:
         monkeypatch.chdir(tmp_path)
-        assert menu_text() == "Go to Satsgate Dashboard: uvx satsgate"
+        assert menu_text() == "To open the Satsgate Dashboard, run: uvx satsgate"
         project = tmp_path / "freight-api"
         project.mkdir()
         (project / ".satsgate").mkdir()
         (project / ".satsgate" / "project.json").write_text('{"name": "freight-api"}\n', encoding="utf-8")
         monkeypatch.chdir(project)
         text = menu_text()
-        assert text == "Go to Satsgate Dashboard: press d from the Project Menu."
+        assert text == "To open the Satsgate Dashboard, run: uvx satsgate"
     finally:
         set_style(None)
 

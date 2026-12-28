@@ -107,13 +107,13 @@ def test_mini_card_color_and_plain_and_prefix() -> None:
         rows = colored.mini_card(text)
         plain = strip_ansi("\n".join(rows))
         assert "╭" in plain and "╰" in plain
-        assert "Go to Satsgate Dashboard: python -m satsgate" in plain
+        assert "To open the Satsgate Dashboard, run: python -m satsgate" in plain
         assert "\x1b[" in rows[1]
         assert Ui(color=False).mini_card(text) == [text]
         invocation.set_style("uvx")
-        assert menu_text() == "Go to Satsgate Dashboard: uvx satsgate"
+        assert menu_text() == "To open the Satsgate Dashboard, run: uvx satsgate"
         invocation.set_style("script")
-        assert menu_text() == "Go to Satsgate Dashboard: satsgate"
+        assert menu_text() == "To open the Satsgate Dashboard, run: satsgate"
     finally:
         invocation.set_style(None)
 
@@ -481,7 +481,7 @@ def test_gate_rerun_shows_a_live_site_and_its_prices(tmp_path: Path, monkeypatch
     assert _gate_price_line(1) in text
     assert "every other path" not in text
     assert text.index("Prices:") < text.index("Ready.")
-    assert "Go to Satsgate Dashboard" in text
+    assert "To open the Satsgate Dashboard, run:" in text
     assert _payload(run)["gate"] == {"site": "my-api", "live": True}
 
 
@@ -502,7 +502,7 @@ def test_gate_rerun_when_the_site_is_not_live(tmp_path: Path, monkeypatch: pytes
     assert "every other path" not in text
     assert "Ready." not in text
     assert "status to see what is left." in text
-    assert "Go to Satsgate Dashboard" in text
+    assert "To open the Satsgate Dashboard, run:" in text
     assert _payload(run)["gate"] == {"site": "my-api", "live": False}
 
 
