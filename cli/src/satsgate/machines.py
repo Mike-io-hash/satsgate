@@ -13,6 +13,7 @@ from urllib.parse import quote
 import yaml
 
 from satsgate import account_store, files, invocation, machine_store, modes
+from satsgate.catalog import to_glob as price_table_glob
 from satsgate.coreapi import ApiError, request
 
 APPROVE_AT = (
@@ -183,11 +184,22 @@ def _routes_from_yaml(data: dict[str, Any], kind: str) -> tuple[list[dict[str, A
             if path in {"/**", "*"}:
                 default_price = _price_sats(price)
             else:
-                routes.append({"path": path, "price_sats": _price_sats(price)})
+                glob = price_table_glob(path)
+                replaced = False
+                for existing in routes:
+                    if existing["path"] == glob:
+                        existing["price_sats"] = _price_sats(price)
+                        replaced = True
+                        break
+                if not replaced:
+                    routes.append({"path": glob, "price_sats": _price_sats(price)})
     listed = {item["path"] for item in routes}
     for path in data.get("free_paths") or []:
-        if isinstance(path, str) and path and path not in listed:
-            routes.append({"path": path, "price_sats": 0})
+        if isinstance(path, str) and path:
+            glob = price_table_glob(path)
+            if glob not in listed:
+                routes.append({"path": glob, "price_sats": 0})
+                listed.add(glob)
     return routes, default_price, usdc, found_kind
 
 

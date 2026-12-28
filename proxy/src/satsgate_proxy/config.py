@@ -643,7 +643,41 @@ def _reject_mcp_shadows(routes: tuple[Route, ...], free_patterns: tuple[re.Patte
                 raise ConfigError(f"route {route.name} is shadowed by route {earlier.name}")
 
 
+def _repair_duplicate_routes(data: dict[str, object]) -> dict[str, object] | None:
+    routes = data.get("routes")
+    if not isinstance(routes, list):
+        return None
+    collapsed = _collapse_loaded_routes(routes)
+    if collapsed == routes:
+        return None
+    updated = dict(data)
+    updated["routes"] = collapsed
+    return updated
+
+
+def _collapse_loaded_routes(value: object) -> object:
+    """Drop duplicate paths or names so an already-affected YAML can start."""
+    if not isinstance(value, list):
+        return value
+    from satsgate_proxy.yaml_render import collapse_route_entries, normalize_route_path
+
+    kind = "mcp" if any(isinstance(item, dict) and isinstance(item.get("mcp"), dict) for item in value) else "api"
+    collapsed, changed = collapse_route_entries(value, kind=kind)
+    if changed:
+        log.warning("collapsed duplicate routes in the proxy config so it can start")
+    normalized: list[object] = []
+    for item in collapsed:
+        if isinstance(item, dict) and isinstance(item.get("path"), str) and kind != "mcp":
+            copy = dict(item)
+            copy["path"] = normalize_route_path(str(item["path"]), kind=kind)
+            normalized.append(copy)
+        else:
+            normalized.append(item)
+    return normalized
+
+
 def _routes(value: object) -> tuple[Route, ...]:
+    value = _collapse_loaded_routes(value)
     if not isinstance(value, list) or not value:
         raise ConfigError("routes must be a non-empty list")
     routes: list[Route] = []
@@ -811,6 +845,25 @@ def load_settings(path: str | Path, *, env_file: str | Path | None = None) -> Se
     except yaml.YAMLError as exc:
         raise ConfigError("config is not valid YAML") from exc
     data = _mapping(loaded, "config")
+    repaired = _repair_duplicate_routes(data)
+    if repaired is not None:
+        data = repaired
+        try:
+            from satsgate_proxy.yaml_render import owned, render_owned_yaml, start_from_text
+
+            if owned(raw_text):
+                text = render_owned_yaml(
+                    data,
+                    start=start_from_text(raw_text, config_path.name),
+                    config_name=config_path.name,
+                )
+            else:
+                text = yaml.safe_dump(data, sort_keys=False)
+            tmp = config_path.with_name(config_path.name + ".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            tmp.replace(config_path)
+        except OSError:
+            log.warning("collapsed duplicate routes in memory; could not rewrite %s", config_path)
     if env_file is None:
         return settings_from_mapping(data)
     from satsgate_proxy.dotenv import read_dotenv

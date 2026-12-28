@@ -20,6 +20,7 @@ def usdc_mode(value: object) -> str:
 def fingerprint(document: dict[str, Any] | None) -> tuple[Any, ...] | None:
     if not isinstance(document, dict):
         return None
+    kind_hint = "mcp" if document.get("kind") == "mcp" else "api"
     routes: list[tuple[str, int]] = []
     for item in document.get("routes") or []:
         if not isinstance(item, dict) or not item.get("path"):
@@ -28,7 +29,11 @@ def fingerprint(document: dict[str, Any] | None) -> tuple[Any, ...] | None:
             price = int(item.get("price_sats") or 0)
         except (TypeError, ValueError):
             continue
-        routes.append((str(item["path"]), price))
+        path = str(item["path"])
+        if kind_hint != "mcp" and path.startswith("/"):
+            parts = path.split("/")[1:]
+            path = "/" + "/".join("*" if part.startswith("{") and part.endswith("}") else part for part in parts)
+        routes.append((path, price))
     routes.sort()
     default = document.get("default_price_sats")
     try:
@@ -85,21 +90,30 @@ def carry_redetect(document: dict[str, Any], found: dict[str, Any]) -> dict[str,
         default_price = 20 if default is None else int(default)
     except (TypeError, ValueError):
         default_price = 20
+    kind = "mcp" if document.get("kind") == "mcp" else "api"
+
+    def _norm(path: str) -> str:
+        if kind == "mcp" or not path.startswith("/"):
+            return path
+        parts = path.split("/")[1:]
+        return "/" + "/".join("*" if part.startswith("{") and part.endswith("}") else part for part in parts)
+
     old: dict[str, int] = {}
     for item in document.get("routes") or []:
         if not isinstance(item, dict) or not item.get("path"):
             continue
         try:
-            old[str(item["path"])] = int(item.get("price_sats") or 0)
+            old[_norm(str(item["path"]))] = int(item.get("price_sats") or 0)
         except (TypeError, ValueError):
             continue
-    kind = "mcp" if document.get("kind") == "mcp" else "api"
     published: set[str] = set()
     routes: list[dict[str, Any]] = []
     for item in found.get("routes") or []:
         if not isinstance(item, dict) or not item.get("path"):
             continue
-        path = str(item["path"])
+        path = _norm(str(item["path"]))
+        if path in published:
+            continue
         published.add(path)
         if path in old:
             price = old[path]

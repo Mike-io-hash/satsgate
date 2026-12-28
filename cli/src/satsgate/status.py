@@ -84,10 +84,23 @@ def _yaml_summary(root: Path, config: str) -> dict[str, Any] | None:
     host = str(server.get("host") or "127.0.0.1")
     port = server.get("port") or 8080
     routes = []
+    seen_paths: set[str] = set()
+    seen_names: set[str] = set()
+    from satsgate.catalog import to_glob
+
     for item in data.get("routes") or []:
         if not isinstance(item, dict):
             continue
-        entry: dict[str, Any] = {"name": item.get("name"), "path": item.get("path"), "usdc": bool(item.get("x402"))}
+        raw_path = str(item.get("path") or "")
+        path = to_glob(raw_path) if raw_path.startswith("/") else raw_path
+        name = str(item.get("name") or "")
+        if path in seen_paths or (name and name in seen_names):
+            # Keep the latest duplicate: drop the earlier copy.
+            routes = [row for row in routes if row.get("path") != path and row.get("name") != name]
+        seen_paths.add(path)
+        if name:
+            seen_names.add(name)
+        entry: dict[str, Any] = {"name": item.get("name"), "path": path or item.get("path"), "usdc": bool(item.get("x402"))}
         if item.get("x402"):
             entry["usdc_mode"] = str(item.get("x402_mode") or "test")
         if isinstance(item.get("mcp"), dict):
@@ -103,7 +116,7 @@ def _yaml_summary(root: Path, config: str) -> dict[str, Any] | None:
             entry["kind"] = "api"
             entry["price_sats"] = item.get("price_sats")
         routes.append(entry)
-    free = [str(item) for item in data.get("free_paths") or []]
+    free = [to_glob(str(item)) if str(item).startswith("/") else str(item) for item in data.get("free_paths") or []]
     return {"config": config, "readable": True, "host": host, "port": port, "routes": routes, "free_paths": free}
 
 
