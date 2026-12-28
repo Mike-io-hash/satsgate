@@ -726,6 +726,27 @@ def _visible_logs() -> None:
     log.propagate = False
 
 
+def _methods_include_get(route: Any) -> bool:
+    methods = getattr(route, "methods", None)
+    return bool(methods) and "GET" in methods
+
+
+def _head_matches_get(route: Any, child: Any) -> bool:
+    """True when this HEAD hit a route that serves GET, including an included FastAPI router."""
+    if _methods_include_get(route):
+        return True
+    if not isinstance(child, dict):
+        return False
+    if _methods_include_get(child.get("route")):
+        return True
+    included = child.get("fastapi")
+    if isinstance(included, dict):
+        nested = included.get("included_match")
+        if isinstance(nested, tuple) and len(nested) >= 3 and _methods_include_get(nested[2]):
+            return True
+    return False
+
+
 def _walk_routes(routes: Any, depth: int = 0):
     if depth > 8:
         return
@@ -1203,11 +1224,15 @@ class _Paywall:
 
     def _resolve(self, scope: dict[str, Any]) -> tuple[bool, Any]:
         """Whether a route of the app takes this request, and its function endpoint (None for a mount)."""
+        method = str(scope.get("method", "GET"))
         for route in list(getattr(self.router, "routes", None) or ()):
             try:
-                match, _child = route.matches(scope)
+                match, child = route.matches(scope)
             except Exception:
                 return False, None
+            # FastAPI 0.170 serves HEAD on a GET route, but route.matches still reports a method mismatch.
+            if match == Match.PARTIAL and method == "HEAD" and _head_matches_get(route, child):
+                match = Match.FULL
             if match == Match.FULL:
                 endpoint = getattr(route, "endpoint", None)
                 if inspect.isfunction(endpoint) or inspect.ismethod(endpoint):

@@ -78,11 +78,29 @@ def test_d2a_protect_head_on_a_priced_route_is_a_402_and_the_handler_does_not_ru
     assert [body["resource"] for body in _challenges(core)] == [_challenges(core)[0]["resource"]] * 2
 
 
-def test_d2a_protect_head_on_fastapi_get_only_is_a_405_without_an_api_call() -> None:
+def test_d2a_protect_head_on_fastapi_get_route_is_charged_like_get() -> None:
     core = ScriptedCore()
     app = FastAPI()
 
     @app.get("/weather")
+    def weather() -> dict:
+        return {"weather": "sunny"}
+
+    with client(protect(app, sats=10, transport=core)) as http:
+        get = http.get("/weather")
+        head = http.head("/weather")
+    # FastAPI 0.170 serves HEAD on a GET route. HEAD is charged like GET.
+    assert get.status_code == 402 and head.status_code == 402
+    assert head.headers["www-authenticate"] == get.headers["www-authenticate"]
+    assert head.content == b""
+    assert len(_challenges(core)) == 2
+
+
+def test_d2a_protect_head_on_fastapi_post_only_is_a_405_without_an_api_call() -> None:
+    core = ScriptedCore()
+    app = FastAPI()
+
+    @app.post("/weather")
     def weather() -> dict:
         return {"weather": "sunny"}
 
