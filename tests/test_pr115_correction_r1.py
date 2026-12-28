@@ -140,10 +140,14 @@ def _save_test_account() -> None:
     (folder / "account.env").write_text("SATSGATE_ACCOUNT_KEY=sg_test_account_key_value\n", encoding="utf-8")
 
 
+_RETURN_PROMPT = "Choose p (Project Menu), d (Dashboard), or Enter to exit: "
+_REMOTE_MENU_TITLE = "PROJECT MENU · my-api · freight-api-server · remote"
+
+
 def _assert_return_cards(text: str, prompt_stream: str) -> None:
     assert "p) Return to Project Menu (my-api)" in text
     assert "d) Go to Satsgate Dashboard (account, all projects, topup, email, referral)" in text
-    assert "Choose p (Project Menu), d (Dashboard), or Enter to exit: " in prompt_stream
+    assert _RETURN_PROMPT in prompt_stream
     assert "Go to Satsgate Dashboard: press d from the Project Menu." not in text
 
 
@@ -163,6 +167,7 @@ def test_remote_subflow_returns_ran_and_session_honors_p_d_enter(monkeypatch: py
     text = stdout.getvalue() + stderr.getvalue()
     assert isinstance(outcome, Ran)
     assert outcome.origin == "remote_project"
+    assert outcome.code == 0
     assert text.count("PROJECT MENU") == 1
     from satsgate import chosen
 
@@ -185,6 +190,36 @@ def _dashboard_then_real_remote(monkeypatch: pytest.MonkeyPatch):
     return calls
 
 
+def test_return_cards_cover_every_remote_option() -> None:
+    covered = set()
+    for mark in getattr(test_real_remote_subflow_shows_return_cards_and_prompt, "pytestmark", []):
+        if mark.name == "parametrize" and mark.args and mark.args[0] == "option":
+            covered = set(mark.args[1])
+    assert covered == set(_REMOTE_ANSWERS)
+
+
+@pytest.mark.parametrize("option", list(_REMOTE_ANSWERS))
+def test_real_remote_subflow_shows_return_cards_and_prompt(monkeypatch: pytest.MonkeyPatch, option: str) -> None:
+    _stub_remote_network(monkeypatch)
+    _save_test_account()
+    _dashboard_then_real_remote(monkeypatch)
+    stdin = _Lines([*_REMOTE_ANSWERS[option], "\n", "unused-line\n"])
+    out = _TTY()
+    err = _TTY()
+    run_session("dashboard", stdin=stdin, stdout=out, stderr=err)
+    text = out.getvalue() + err.getvalue()
+    menu_at = text.find(_REMOTE_MENU_TITLE)
+    cards_at = text.find("p) Return to Project Menu (my-api)")
+    assert menu_at >= 0
+    assert cards_at > menu_at
+    _assert_return_cards(text, err.getvalue())
+    assert err.getvalue().endswith(_RETURN_PROMPT)
+    assert "unused-line\n" in stdin.lines
+    from satsgate import chosen
+
+    chosen.clear()
+
+
 @pytest.mark.parametrize("option", ["1", "9"])
 def test_real_remote_subflow_return_cards_and_navigation(monkeypatch: pytest.MonkeyPatch, option: str) -> None:
     _stub_remote_network(monkeypatch)
@@ -201,7 +236,7 @@ def test_real_remote_subflow_return_cards_and_navigation(monkeypatch: pytest.Mon
     )
     text = out.getvalue() + err.getvalue()
     _assert_return_cards(text, err.getvalue())
-    assert text.count("PROJECT MENU · my-api") >= 2
+    assert text.count(_REMOTE_MENU_TITLE) >= 2
     assert "PROJECT MENU · satsgate" not in text
 
     _dashboard_then_real_remote(monkeypatch)
@@ -218,16 +253,14 @@ def test_real_remote_subflow_return_cards_and_navigation(monkeypatch: pytest.Mon
     assert "SATSGATE DASHBOARD" in text
 
     _dashboard_then_real_remote(monkeypatch)
+    stdin = _Lines([*_REMOTE_ANSWERS[option], "\n", "unused-line\n"])
     out = _TTY()
     err = _TTY()
-    run_session(
-        "dashboard",
-        stdin=_Lines([*_REMOTE_ANSWERS[option], "\n"]),
-        stdout=out,
-        stderr=err,
-    )
+    run_session("dashboard", stdin=stdin, stdout=out, stderr=err)
     text = out.getvalue() + err.getvalue()
     _assert_return_cards(text, err.getvalue())
+    assert err.getvalue().endswith(_RETURN_PROMPT)
+    assert "unused-line\n" in stdin.lines
     from satsgate import chosen
 
     chosen.clear()
@@ -470,6 +503,7 @@ def test_rerun_init_and_exit_card(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     out = _TTY()
     run_session("dashboard", stdin=_Lines(["\n"]), stdout=out, stderr=_TTY())
     remote_text = out.getvalue()
+    assert _REMOTE_MENU_TITLE in remote_text
     assert "To come back later, you only need to run:" in remote_text
     assert "From this folder it opens the Satsgate Dashboard." in remote_text
 
