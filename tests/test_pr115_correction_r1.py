@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 
 from satsgate import invocation
-from satsgate.closing import DASHBOARD_NAV_TEXT
 from satsgate.helpcmd import project_screen
 from satsgate.init import InitOptions, _Console, run_init
 from satsgate.navigation import Exit, Ran, run_session
@@ -79,94 +78,156 @@ def _remote_info(**overrides: Any) -> dict[str, Any]:
     return info
 
 
-def test_remote_subflow_returns_ran_and_session_honors_p_d_enter(monkeypatch: pytest.MonkeyPatch) -> None:
-    info = _remote_info()
+_REMOTE_ANSWERS = {
+    "1": ["1\n"],
+    "2": ["2\n", "\n"],
+    "3": ["3\n", "\n", "\n", "\n", "n\n", "\n"],
+    "4": ["4\n", "\n"],
+    "5": ["5\n"],
+    "6": ["6\n"],
+    "7": ["7\n", "n\n"],
+    "8": ["8\n", "\n"],
+    "9": ["9\n"],
+    "10": ["10\n", "\n"],
+    "11": ["11\n", "\n"],
+}
+
+
+def _account_status_body() -> dict[str, Any]:
+    return {
+        "error": None,
+        "scope": "account",
+        "account": {
+            "key_preview": "sg_…test",
+            "fingerprint": "abc",
+            "suspended": False,
+            "alert_email": None,
+        },
+        "payee_lightning_address": "pay@example.com",
+        "quota": {"free_unlocks_left": 500, "resets_at": "2027-01-01T00:00:00Z"},
+        "balance_sats": 0,
+        "balance_msat": 0,
+        "usdc": {},
+        "projects": [],
+        "machines": [],
+        "pending_links": [],
+    }
+
+
+def _stub_remote_network(monkeypatch: pytest.MonkeyPatch, info: dict[str, Any] | None = None) -> dict[str, Any]:
+    payload = dict(info or _remote_info())
     monkeypatch.setattr("satsgate.machines.maybe_register_existing", lambda *a, **k: None)
-    monkeypatch.setattr("satsgate.remote_project.load_remote", lambda *a, **k: dict(info))
-    dispatched: list[str] = []
+    monkeypatch.setattr("satsgate.remote_project.load_remote", lambda *a, **k: dict(payload))
+    monkeypatch.setattr("satsgate.remote_project.refresh_polling", lambda current, transport=None: current)
+    monkeypatch.setattr("satsgate.status._collect", lambda *a, **k: _account_status_body())
 
-    def fake_dispatch(command, *_a, **_k):
-        dispatched.append(command)
+    def fake_keyed(api_url, method, path, **kwargs):
+        if path == "/v1/client":
+            return 200, {"payee_lightning_address": "pay@example.com", "client_id": 1}
+        if str(path).endswith("/config"):
+            return 200, {"revision": 5, "overwrote_newer": False}
+        if str(path).endswith("/requests") or str(path).endswith("/redetect"):
+            return 200, {"ok": True, "status": "queued"}
+        return 200, {"ok": True, "sites": []}
 
-    monkeypatch.setattr("satsgate.remote_project._dispatch_chosen", fake_dispatch)
+    monkeypatch.setattr("satsgate.machines.keyed", fake_keyed)
+    return payload
+
+
+def _save_test_account() -> None:
+    folder = Path.home() / ".satsgate"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "account.env").write_text("SATSGATE_ACCOUNT_KEY=sg_test_account_key_value\n", encoding="utf-8")
+
+
+def _assert_return_cards(text: str, prompt_stream: str) -> None:
+    assert "p) Return to Project Menu (my-api)" in text
+    assert "d) Go to Satsgate Dashboard (account, all projects, topup, email, referral)" in text
+    assert "Choose p (Project Menu), d (Dashboard), or Enter to exit: " in prompt_stream
+    assert "Go to Satsgate Dashboard: press d from the Project Menu." not in text
+
+
+@pytest.mark.parametrize("option", list(_REMOTE_ANSWERS))
+def test_remote_subflow_returns_ran_and_session_honors_p_d_enter(monkeypatch: pytest.MonkeyPatch, option: str) -> None:
+    _stub_remote_network(monkeypatch)
+    _save_test_account()
     stdout = _TTY()
     stderr = _TTY()
     outcome = remote_project_screen(
         7,
-        stdin=_Lines(["1\n"]),
+        stdin=_Lines(_REMOTE_ANSWERS[option]),
         stdout=stdout,
         stderr=stderr,
         api_url="http://127.0.0.1:9",
     )
+    text = stdout.getvalue() + stderr.getvalue()
     assert isinstance(outcome, Ran)
     assert outcome.origin == "remote_project"
-    assert dispatched == ["status"]
-    assert "PROJECT MENU" in stdout.getvalue()
+    assert text.count("PROJECT MENU") == 1
     from satsgate import chosen
 
     chosen.clear()
 
-    seen: list[str] = []
 
-    def fake_remote(installation_id, **_kwargs):
-        from satsgate import chosen
+def _dashboard_then_real_remote(monkeypatch: pytest.MonkeyPatch):
+    from satsgate.navigation import Goto
+    from satsgate.status import dashboard_screen
 
-        chosen.set_chosen(chosen.Chosen(project="my-api", machine="freight-api-server", installation_id=int(installation_id), remote=True))
-        seen.append(f"remote:{installation_id}")
-        return Ran(0, "remote_project")
+    calls = {"n": 0}
 
-    def fake_dashboard(*_a, **_k):
-        seen.append("dashboard")
-        return Exit(0)
-
-    monkeypatch.setattr("satsgate.remote_project.remote_project_screen", fake_remote)
-    monkeypatch.setattr("satsgate.status.dashboard_screen", fake_dashboard)
-
-    nav_out = io.StringIO()
-    nav_err = io.StringIO()
-    code = run_session(
-        "remote_project",
-        stdin=_Lines(["p\n", "\n"]),
-        stdout=nav_out,
-        stderr=nav_err,
-        project_path=None,
-    )
-    # run_session needs current_installation; start from dashboard pick instead.
-    del code
-
-    picked: list[str] = []
-
-    def dash_then_remote(*_a, **_k):
-        picked.append("dashboard")
-        from satsgate.navigation import Goto
-
-        if picked.count("dashboard") == 1:
+    def opener(options, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
             return Goto("remote_project", Path("7"))
-        return Exit(0)
+        return dashboard_screen(options, **kwargs)
 
-    monkeypatch.setattr("satsgate.status.dashboard_screen", dash_then_remote)
-    monkeypatch.setattr("satsgate.remote_project.remote_project_screen", fake_remote)
-    out = io.StringIO()
-    err = io.StringIO()
-    run_session("dashboard", stdin=_Lines(["p\n", "\n"]), stdout=out, stderr=err)
+    monkeypatch.setattr("satsgate.status.dashboard_screen", opener)
+    return calls
+
+
+@pytest.mark.parametrize("option", ["1", "9"])
+def test_real_remote_subflow_return_cards_and_navigation(monkeypatch: pytest.MonkeyPatch, option: str) -> None:
+    _stub_remote_network(monkeypatch)
+    _save_test_account()
+    _dashboard_then_real_remote(monkeypatch)
+
+    out = _TTY()
+    err = _TTY()
+    run_session(
+        "dashboard",
+        stdin=_Lines([*_REMOTE_ANSWERS[option], "p\n", "\n"]),
+        stdout=out,
+        stderr=err,
+    )
     text = out.getvalue() + err.getvalue()
-    assert "p) Return to Project Menu (my-api)" in text
-    assert DASHBOARD_NAV_TEXT in text
-    assert "Choose p (Project Menu), d (Dashboard), or Enter to exit: " in err.getvalue()
-    assert "Go to Satsgate Dashboard: press d from the Project Menu." not in text
-    assert seen.count("remote:7") >= 2
+    _assert_return_cards(text, err.getvalue())
+    assert text.count("PROJECT MENU · my-api") >= 2
+    assert "PROJECT MENU · satsgate" not in text
 
-    seen.clear()
-    picked.clear()
-    monkeypatch.setattr("satsgate.status.dashboard_screen", dash_then_remote)
-    run_session("dashboard", stdin=_Lines(["d\n"]), stdout=io.StringIO(), stderr=io.StringIO())
-    assert "dashboard" in picked
+    _dashboard_then_real_remote(monkeypatch)
+    out = _TTY()
+    err = _TTY()
+    run_session(
+        "dashboard",
+        stdin=_Lines([*_REMOTE_ANSWERS[option], "d\n", "\n"]),
+        stdout=out,
+        stderr=err,
+    )
+    text = out.getvalue() + err.getvalue()
+    _assert_return_cards(text, err.getvalue())
+    assert "SATSGATE DASHBOARD" in text
 
-    picked.clear()
-    seen.clear()
-    monkeypatch.setattr("satsgate.status.dashboard_screen", dash_then_remote)
-    run_session("dashboard", stdin=_Lines(["\n"]), stdout=io.StringIO(), stderr=io.StringIO())
-    assert picked == ["dashboard"]
+    _dashboard_then_real_remote(monkeypatch)
+    out = _TTY()
+    err = _TTY()
+    run_session(
+        "dashboard",
+        stdin=_Lines([*_REMOTE_ANSWERS[option], "\n"]),
+        stdout=out,
+        stderr=err,
+    )
+    text = out.getvalue() + err.getvalue()
+    _assert_return_cards(text, err.getvalue())
     from satsgate import chosen
 
     chosen.clear()
@@ -273,7 +334,26 @@ def test_remote_init_asks_full_questions_and_skips_noop_saves(monkeypatch: pytes
 
 
 def test_rerun_init_and_exit_card(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr("satsgate.ui._real_terminal", lambda stream: True)
+    monkeypatch.setattr(
+        "satsgate.ui._real_terminal",
+        lambda stream: bool(getattr(stream, "isatty", lambda: False)()),
+    )
+    from init_harness import invoke
+    from try_harness import Core
+
+    installed = tmp_path / "installed-api"
+    installed.mkdir()
+    core = Core(tmp_path / "core")
+    code, _body, _out, err = invoke(
+        installed,
+        core.transport,
+        mode="proxy",
+        kind="api",
+        prices=[("/weather", 15)],
+        usdc="off",
+        accept_terms=True,
+    )
+    assert code == 0, err or _out
     opened: list[str] = []
 
     def fake_session(start, **_kwargs):
@@ -308,33 +388,115 @@ def test_rerun_init_and_exit_card(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     fresh = tmp_path / "fresh-api"
     fresh.mkdir()
     monkeypatch.chdir(fresh)
-    monkeypatch.setattr("satsgate.init._execute", lambda *a, **k: None)
-    monkeypatch.setattr("satsgate.init._emit", lambda *a, **k: None)
-    run_init(InitOptions(cwd=fresh, json_mode=True, lightning_address="pay@example.com"), stdin=_Lines([]), stdout=io.StringIO(), stderr=io.StringIO())
-    assert opened == []
+    entered: list[str] = []
 
-    dispatched: list[str] = []
-    monkeypatch.setattr("satsgate.helpcmd._dispatch", lambda name, **k: dispatched.append(name) or 0)
-    outcome = project_screen(stdin=_Lines(["3\n"]), stdout=_TTY(), stderr=_TTY())
-    assert isinstance(outcome, Ran)
-    assert dispatched == ["init"]
+    def first_time(*_a, **_k):
+        entered.append("execute")
+
+    import satsgate.init as init_mod
+
+    real_execute = init_mod._execute
+    real_emit = init_mod._emit
+    monkeypatch.setattr("satsgate.init._execute", first_time)
+    monkeypatch.setattr("satsgate.init._emit", lambda *a, **k: None)
+    fresh_out = _TTY()
+    run_init(InitOptions(cwd=fresh), stdin=_Lines(["\n"]), stdout=fresh_out, stderr=_TTY())
+    assert opened == []
+    assert entered == ["execute"]
+    assert "PROJECT MENU" not in fresh_out.getvalue()
+    assert "SATSGATE DASHBOARD" not in fresh_out.getvalue()
+    monkeypatch.setattr("satsgate.init._execute", real_execute)
+    monkeypatch.setattr("satsgate.init._emit", real_emit)
+
+    try:
+        monkeypatch.setenv("SATSGATE_API_URL", "http://127.0.0.1:9")
+        monkeypatch.setattr(
+            "satsgate.init._validate_saved_key",
+            lambda *a, **k: {"client_id": 1, "payee_lightning_address": "pay@example.com"},
+        )
+        monkeypatch.setattr("satsgate.init._probe", lambda *a, **k: True)
+        asked: list[str] = []
+        real_ask = _Console.ask
+
+        def watch_ask(self, prompt: str) -> str:
+            asked.append(prompt)
+            return real_ask(self, prompt)
+
+        monkeypatch.setattr(_Console, "ask", watch_ask)
+        monkeypatch.chdir(installed)
+        edit_out = _TTY()
+        edit_err = _TTY()
+        outcome = project_screen(
+            stdin=_Lines(["3\n", "\n"]),
+            stdout=edit_out,
+            stderr=edit_err,
+        )
+        edit_text = edit_out.getvalue() + edit_err.getvalue()
+        assert isinstance(outcome, Ran)
+        assert "Change anything?" in edit_text
+        assert "Choice [Enter]:" in " ".join(asked) or "Choice [Enter]:" in edit_text
+        assert "How will you charge?" not in edit_text
+    finally:
+        core.close()
 
     monkeypatch.chdir(project)
-    out = io.StringIO()
-    monkeypatch.setattr("satsgate.helpcmd.project_screen", lambda **k: Exit(0))
-    run_session("project", stdin=_Lines(["\n"]), stdout=out, stderr=io.StringIO(), project_path=project)
+    out = _TTY()
+    run_session("project", stdin=_Lines(["\n"]), stdout=out, stderr=_TTY(), project_path=project)
+    assert "To come back later, you only need to run:" in out.getvalue()
     assert "From this folder it opens the Project Menu of this project." in out.getvalue()
 
+    monkeypatch.setattr("satsgate.account_store.is_home", lambda root: Path(root) == home)
     monkeypatch.chdir(home)
-    out = io.StringIO()
-    monkeypatch.setattr("satsgate.status.dashboard_screen", lambda *a, **k: Exit(0))
-    run_session("dashboard", stdin=_Lines(["\n"]), stdout=out, stderr=io.StringIO())
+    out = _TTY()
+    monkeypatch.setattr("satsgate.status._collect", lambda *a, **k: _account_status_body())
+    run_session("dashboard", stdin=_Lines(["\n"]), stdout=out, stderr=_TTY())
+    assert "To come back later, you only need to run:" in out.getvalue()
     assert "From this folder it opens the Satsgate Dashboard." in out.getvalue()
+
+    _stub_remote_network(monkeypatch)
+    _save_test_account()
+    from satsgate.navigation import Goto
+
+    calls = {"n": 0}
+
+    def opener(options, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return Goto("remote_project", Path("7"))
+        return Exit(0)
+
+    monkeypatch.setattr("satsgate.status.dashboard_screen", opener)
+    monkeypatch.chdir(home)
+    out = _TTY()
+    run_session("dashboard", stdin=_Lines(["\n"]), stdout=out, stderr=_TTY())
+    remote_text = out.getvalue()
+    assert "To come back later, you only need to run:" in remote_text
+    assert "From this folder it opens the Satsgate Dashboard." in remote_text
+
+    _dashboard_then_real_remote(monkeypatch)
+    monkeypatch.chdir(project)
+    out = _TTY()
+    err = _TTY()
+    run_session("dashboard", stdin=_Lines(["1\n", "\n"]), stdout=out, stderr=err)
+    after_subflow = out.getvalue() + err.getvalue()
+    assert "Choose p (Project Menu), d (Dashboard), or Enter to exit: " in err.getvalue()
+    assert "To come back later, you only need to run:" in after_subflow
+    assert "From this folder it opens the Project Menu of this project." in after_subflow
 
     json_out = io.StringIO()
     run_init(InitOptions(cwd=project, json_mode=True), stdin=_Lines([]), stdout=json_out, stderr=io.StringIO())
     assert "Come back later" not in json_out.getvalue()
     assert "To come back later, you only need to run:" not in json_out.getvalue()
+
+    plain_out = io.StringIO()
+    plain_err = io.StringIO()
+    run_init(InitOptions(cwd=project), stdin=io.StringIO("\n"), stdout=plain_out, stderr=plain_err)
+    plain = plain_out.getvalue() + plain_err.getvalue()
+    assert "Come back later" not in plain
+    assert "To come back later, you only need to run:" not in plain
+    from satsgate import chosen
+
+    chosen.clear()
 
 
 def test_local_status_routes_stay_inside_the_proxy_card() -> None:
