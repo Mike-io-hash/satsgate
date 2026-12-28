@@ -17,7 +17,7 @@ CLI `satsgate` 0.19.3, `satsgate-proxy` 0.22.2, and `satsgate-sdk` 0.12.2. Adjus
 - Duplicate proxy routes from OpenAPI `{param}` paths versus YAML `*` globs are stored once. An already-broken `satsgate-proxy.yaml` is collapsed on load so the proxy can start.
 - Proxy-mode notices say the Satsgate proxy is not running, and a running proxy is not described as a queued change.
 - Headless USDC connect links print on one copyable line outside the card border.
-- `protect` charges `HEAD` on a FastAPI `GET` route. FastAPI 0.170 serves that `HEAD`, and an unpaid `HEAD` now gets the same 402 as `GET` instead of running free.
+- `protect` charges `HEAD` on a FastAPI `GET` route only when the installed FastAPI serves that `HEAD`. On FastAPI 0.170.0 an unpaid `HEAD` gets the same 402 as `GET` instead of running free. On a FastAPI that answers that `HEAD` with 405, `protect` leaves the 405 and does not call the Satsgate API.
 - Standalone commands tell the user the runnable Dashboard command. Re-running `init` on an installed project opens the Project Menu or Dashboard. Enter to exit shows how to come back.
 
 ### Changed

@@ -747,6 +747,51 @@ def _head_matches_get(route: Any, child: Any) -> bool:
     return False
 
 
+_FASTAPI_HEAD_ON_GET: bool | None = None
+
+
+def _fastapi_serves_head_on_get() -> bool:
+    """True when the installed FastAPI serves HEAD on a GET route.
+
+    FastAPI 0.170.0 does that in the route handler while ``matches`` still reports a
+    method mismatch. FastAPI 0.169.1 answers the same HEAD with 405. The result is
+    cached because the installed FastAPI does not change during one process.
+    """
+    global _FASTAPI_HEAD_ON_GET
+    if _FASTAPI_HEAD_ON_GET is not None:
+        return _FASTAPI_HEAD_ON_GET
+    try:
+        from fastapi import FastAPI
+        from starlette.testclient import TestClient
+    except Exception:
+        _FASTAPI_HEAD_ON_GET = False
+        return False
+    probe = FastAPI()
+
+    @probe.get("/__satsgate_head_probe")
+    def _head_probe() -> dict[str, bool]:
+        return {"ok": True}
+
+    try:
+        with TestClient(probe) as http:
+            status = http.head("/__satsgate_head_probe").status_code
+    except Exception:
+        status = 405
+    _FASTAPI_HEAD_ON_GET = status != 405
+    return _FASTAPI_HEAD_ON_GET
+
+
+def _route_lists_head(route: Any, child: Any) -> bool:
+    methods = getattr(route, "methods", None) or ()
+    if "HEAD" in methods:
+        return True
+    if isinstance(child, dict):
+        nested = getattr(child.get("route"), "methods", None) or ()
+        if "HEAD" in nested:
+            return True
+    return False
+
+
 def _walk_routes(routes: Any, depth: int = 0):
     if depth > 8:
         return
@@ -1230,8 +1275,14 @@ class _Paywall:
                 match, child = route.matches(scope)
             except Exception:
                 return False, None
-            # FastAPI 0.170 serves HEAD on a GET route, but route.matches still reports a method mismatch.
-            if match == Match.PARTIAL and method == "HEAD" and _head_matches_get(route, child):
+            # Promote HEAD only when the installed app will serve it. FastAPI 0.170
+            # serves HEAD on a GET route; FastAPI 0.169.1 answers that HEAD with 405.
+            if (
+                match == Match.PARTIAL
+                and method == "HEAD"
+                and _head_matches_get(route, child)
+                and (_route_lists_head(route, child) or _fastapi_serves_head_on_get())
+            ):
                 match = Match.FULL
             if match == Match.FULL:
                 endpoint = getattr(route, "endpoint", None)
