@@ -38,7 +38,7 @@ Terms: https://satsgate.org/terms. Source: https://github.com/Mike-io-hash/satsg
 
 It does not ask for a seed, a private key, or a recovery phrase. It does not hold sats or USDC. The account key is not copied into the project `.env`. The project `.env` holds `SATSGATE_API_KEY` (`sgp_`, the project key) and `SATSGATE_ORIGIN_SECRET`.
 
-Run `init` in your project folder. Pick one option and stay with it. After a project is installed, any linked machine opens its complete Project Menu without entering that folder. Entering the project folder is only needed to install with `init`. `--project` selects a project, and `--machine` when it is installed on more than one machine. Do not run `init` in your home folder: the Satsgate account lives in `~/.satsgate`, and `init` in the home folder of a linked machine offers the Dashboard.
+Run `init` in your project folder. Pick one option and stay with it. After a project is installed, any linked machine opens its complete Project Menu without entering that folder. Entering the project folder is only needed to install with `init`. `--project` selects a project, and `--machine` when it is installed on more than one machine. Do not run `init` in your home folder to install a project: the Satsgate account lives in `~/.satsgate`. On a real terminal, `init` in the home folder of a machine that already has an account opens the Satsgate Dashboard. Re-running `init` with no extra flags in an already-installed project folder opens that project's Project Menu.
 
 Option 1 (`uv`):
 

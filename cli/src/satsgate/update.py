@@ -863,7 +863,9 @@ class Console:
         else:
             self.stderr.write(prompt)
         self.stderr.flush()
-        return self.stdin.readline()
+        from satsgate.stdin_pending import read_line
+
+        return read_line(self.stdin)
 
 
 def _say_block(console: Console, text: str) -> None:
@@ -875,13 +877,18 @@ def _say_block(console: Console, text: str) -> None:
 
 def _say_error(console: Console, error: dict[str, Any]) -> None:
     kind = error.get("human")
-    if kind == "message":
-        _say_block(console, str(error["message"]))
-        return
     if kind == "windows":
-        # Not localized: `satsgate.exe` has to be started as `python -m` (or `python3 -m`), not as itself.
         raw = console._raw(console.stdout)
         raw.write(f"! {error['message']} Run: {error['fix']}\n")
+        return
+    if console.human and console.ui.rich:
+        lines = [str(error.get("message") or "Update failed.")]
+        if error.get("fix"):
+            lines.append(str(error["fix"]))
+        console._raw(console.stdout).write("\n".join(console.ui.card("Error", lines, tone="red")) + "\n")
+        return
+    if kind == "message":
+        _say_block(console, str(error["message"]))
         return
     if isinstance(kind, str) and kind not in {"message", "windows"}:
         _say_block(console, kind)
@@ -1538,12 +1545,31 @@ def run(args: Any, **kwargs: Any) -> int:
     stdout = invocation.wrap(raw_stdout)
     stderr = invocation.wrap(raw_stderr)
     console = Console(stdout, stderr, stdin, human=not options.json_mode)
+    if console.human:
+        console.say("Checking for Satsgate updates...")
+        try:
+            console.stdout.flush()
+        except Exception:
+            pass
     install = kwargs.get("install") or detect_install(environ=environ)
     env = child_env(environ)
     if install.block:
         return _stop_blocked(console, stdout, install)
     versions = dict(kwargs["versions"]) if kwargs.get("versions") is not None else installed_versions()
-    looked, failed = _lookup(versions, fetch=fetch, moment=moment, environ=environ)
+    try:
+        looked, failed = _lookup(versions, fetch=fetch, moment=moment, environ=environ)
+    except Exception as exc:
+        error = {
+            "code": "network_unreachable",
+            "message": f"Could not check for Satsgate updates ({exc.__class__.__name__}). Nothing was changed.",
+            "fix": f"Check the internet connection, then run: {invocation.cli()} update",
+        }
+        body = _body(install, [], [], ok=False, status="error", code=1, applied=False, error=error, next_steps=[str(error["fix"])], action=[], warnings=[])
+        if console.human:
+            console._raw(console.stdout).write(
+                "\n".join(console.ui.card("Error", [str(error["message"]), str(error["fix"])], tone="red")) + "\n"
+            ) if console.ui.rich else console.say(str(error["message"]))
+        return _emit(stdout, console, body, error, 1)
     if failed is not None:
         return _stop_lookup(console, stdout, install, versions, looked, failed[1])
     needed = net.python_minor_required(looked["satsgate"].requires_python if "satsgate" in looked else None)

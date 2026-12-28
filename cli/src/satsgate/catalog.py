@@ -1063,7 +1063,7 @@ def route_names(globs: list[str]) -> dict[str, str]:
     names: dict[str, str] = {CATCH_ALL: CATCH_ALL_ROUTE}
     used = {CATCH_ALL_ROUTE}
     for glob in globs:
-        if glob == CATCH_ALL:
+        if glob == CATCH_ALL or glob in names:
             continue
         words = ["any" if part == "*" else "all" if part == "**" else part for part in _segments(glob)]
         base = _NAME_CHARS.sub("-", "-".join(words)).strip("-_")[:56] or "root"
@@ -1147,6 +1147,7 @@ def render(
         free: list[str] = []
         priced: list[tuple[str, int]] = []
         free_prefixes = [to_glob(row.target) for row in catalog.rows if row.free and to_glob(row.target).endswith("/**")]
+        priced_at: dict[str, int] = {}
         for row in catalog.rows:
             glob = to_glob(row.target)
             value = effective(catalog, row)
@@ -1155,7 +1156,10 @@ def render(
                     continue
                 if glob not in free:
                     free.append(glob)
+            elif glob in priced_at:
+                priced[priced_at[glob]] = (glob, int(value))
             else:
+                priced_at[glob] = len(priced)
                 priced.append((glob, int(value)))
         priced.sort(key=lambda item: specificity(item[0]))
         names = route_names([glob for glob, _price in priced])

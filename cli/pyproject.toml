@@ -1,6 +1,6 @@
 [project]
 name = "satsgate"
-version = "0.19.2"
+version = "0.19.3"
 description = "Charge AI agents in Lightning and USDC on the same 402. Payments go straight to your wallet. 500 free unlocks a month."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,8 +14,8 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
-  "satsgate-sdk>=0.12.1,<0.13",
-  "satsgate-proxy>=0.22.1,<0.23",
+  "satsgate-sdk>=0.12.2,<0.13",
+  "satsgate-proxy>=0.22.2,<0.23",
   "segno>=1.6.0",
 ]
 

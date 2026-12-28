@@ -471,12 +471,12 @@ def test_price_live_line_when_proxy_is_not_running(tmp_path: Path, monkeypatch: 
 
 
 def test_plain_mini_card_returns_the_text() -> None:
-    text = "Go to Satsgate Dashboard: python -m satsgate"
+    text = "To open the Satsgate Dashboard, run: python -m satsgate"
     assert Ui(color=False).mini_card(text) == [text]
-    two = "Go to Satsgate Dashboard: press d from the Project Menu."
+    two = "To open the Satsgate Dashboard, run: uvx satsgate"
     assert Ui(color=False).mini_card(two) == [two]
     colored = Ui(color=True, unicode=True, width=100).mini_card(two, tone="orange")
-    assert "press d from the Project Menu" in colored[1]
+    assert "To open the Satsgate Dashboard, run:" in colored[1]
     assert len(colored[0]) <= 100
 
 

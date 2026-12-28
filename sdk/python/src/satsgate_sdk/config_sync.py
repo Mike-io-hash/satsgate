@@ -172,15 +172,45 @@ def detect_service(service_url: str, kind: str, transport: httpx.BaseTransport |
     try:
         with httpx.Client(timeout=3.0, transport=transport, follow_redirects=False) as http:
             if kind == "mcp":
-                response = http.post(
+                headers = {
+                    "Accept": "application/json, text/event-stream",
+                    "Content-Type": "application/json",
+                    "MCP-Protocol-Version": "2025-11-25",
+                }
+                init = http.post(
                     probe,
-                    json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
-                    headers={"Accept": "application/json", "Content-Type": "application/json"},
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2025-11-25",
+                            "capabilities": {},
+                            "clientInfo": {"name": "satsgate-sdk", "version": "1"},
+                        },
+                    },
+                    headers=headers,
                 )
-                if response.status_code >= 500:
+                if init.status_code >= 500:
                     return {"ok": False, "state": "pending_unreachable", "routes": []}
+                session = init.headers.get("mcp-session-id")
+                if session:
+                    headers["Mcp-Session-Id"] = session
+                if init.status_code == 200:
+                    http.post(probe, headers=headers, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+                    listed = http.post(
+                        probe,
+                        headers=headers,
+                        json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                    )
+                else:
+                    listed = http.post(
+                        probe,
+                        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+                        headers={"Accept": "application/json", "Content-Type": "application/json"},
+                    )
                 try:
-                    body = response.json()
+                    body = listed.json()
                 except ValueError:
                     return {"ok": False, "state": "pending_no_listing", "routes": []}
                 tools = ((body.get("result") or {}) if isinstance(body, dict) else {}).get("tools") or []
@@ -199,7 +229,18 @@ def detect_service(service_url: str, kind: str, transport: httpx.BaseTransport |
                 paths = document.get("paths") if isinstance(document, dict) else None
                 if not isinstance(paths, dict):
                     continue
-                routes = [{"path": str(item), "price_sats": 20} for item in paths if str(item).startswith("/")]
+                seen: set[str] = set()
+                routes = []
+                for item in paths:
+                    raw = str(item)
+                    if not raw.startswith("/"):
+                        continue
+                    parts = raw.split("/")[1:]
+                    glob = "/" + "/".join("*" if part.startswith("{") and part.endswith("}") else part for part in parts)
+                    if glob in seen:
+                        continue
+                    seen.add(glob)
+                    routes.append({"path": glob, "price_sats": 20})
                 return {"ok": True, "state": "ok", "routes": routes}
             ping = http.get(url + "/", headers={"Accept": "application/json"})
             if ping.status_code:
@@ -491,21 +532,30 @@ def carry_redetect(document: dict[str, Any], found: dict[str, Any]) -> dict[str,
         default_price = 20 if default is None else int(default)
     except (TypeError, ValueError):
         default_price = 20
+    kind = "mcp" if document.get("kind") == "mcp" else "api"
+
+    def _norm(path: str) -> str:
+        if kind == "mcp" or not path.startswith("/"):
+            return path
+        parts = path.split("/")[1:]
+        return "/" + "/".join("*" if part.startswith("{") and part.endswith("}") else part for part in parts)
+
     old: dict[str, int] = {}
     for item in document.get("routes") or []:
         if not isinstance(item, dict) or not item.get("path"):
             continue
         try:
-            old[str(item["path"])] = int(item.get("price_sats") or 0)
+            old[_norm(str(item["path"]))] = int(item.get("price_sats") or 0)
         except (TypeError, ValueError):
             continue
-    kind = "mcp" if document.get("kind") == "mcp" else "api"
     published: set[str] = set()
     routes: list[dict[str, Any]] = []
     for item in found.get("routes") or []:
         if not isinstance(item, dict) or not item.get("path"):
             continue
-        path = str(item["path"])
+        path = _norm(str(item["path"]))
+        if path in published:
+            continue
         published.add(path)
         if path in old:
             price = old[path]

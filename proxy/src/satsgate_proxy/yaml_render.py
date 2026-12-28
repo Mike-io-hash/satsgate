@@ -28,6 +28,51 @@ def to_glob(target: str) -> str:
     return "/" + "/".join("*" if _PARAM.match(part) else part for part in parts)
 
 
+def normalize_route_path(path: str, *, kind: str = "api") -> str:
+    """Canonical stored path: OpenAPI `{id}` becomes `*`. MCP tool names stay as they are."""
+    text = str(path or "")
+    if kind == "mcp" or not text.startswith("/"):
+        return text
+    return to_glob(text)
+
+
+def collapse_route_entries(routes: list[Any], *, kind: str = "api") -> tuple[list[Any], bool]:
+    """Keep one entry per normalized path and per route name. Later entries win."""
+    if not isinstance(routes, list):
+        return [], False
+    last_for_path: dict[str, int] = {}
+    last_for_name: dict[str, int] = {}
+    for index, item in enumerate(routes):
+        if not isinstance(item, dict):
+            continue
+        path = item.get("path")
+        name = item.get("name")
+        is_mcp = isinstance(item.get("mcp"), dict)
+        # MCP shadowing is a real conflict, not a duplicate to collapse.
+        if isinstance(path, str) and path and not is_mcp:
+            last_for_path[normalize_route_path(path, kind=kind)] = index
+        if isinstance(name, str) and name:
+            last_for_name[name] = index
+    keep_indexes: set[int] = set()
+    for index, item in enumerate(routes):
+        if not isinstance(item, dict):
+            keep_indexes.add(index)
+            continue
+        path = item.get("path")
+        name = item.get("name")
+        is_mcp = isinstance(item.get("mcp"), dict)
+        path_ok = True
+        name_ok = True
+        if isinstance(path, str) and path and not is_mcp:
+            path_ok = last_for_path.get(normalize_route_path(path, kind=kind)) == index
+        if isinstance(name, str) and name:
+            name_ok = last_for_name.get(name) == index
+        if path_ok and name_ok:
+            keep_indexes.add(index)
+    kept = [item for index, item in enumerate(routes) if index in keep_indexes]
+    return kept, len(kept) != len(routes)
+
+
 def _segments(glob: str) -> list[str]:
     return [] if glob in {"/", ""} else glob.split("/")[1:]
 
@@ -55,7 +100,7 @@ def route_names(globs: list[str]) -> dict[str, str]:
     names: dict[str, str] = {CATCH_ALL: "default"}
     used = {"default"}
     for glob in globs:
-        if glob == CATCH_ALL:
+        if glob == CATCH_ALL or glob in names:
             continue
         words = ["any" if part == "*" else "all" if part == "**" else part for part in _segments(glob)]
         base = _NAME_CHARS.sub("-", "-".join(words)).strip("-_")[:56] or "root"
@@ -192,6 +237,7 @@ def render_init_yaml(
         free_prefixes = [
             to_glob(target) for target, price in rows if (price == "free" or target in free_rows) and to_glob(target).endswith("/**")
         ]
+        priced_at: dict[str, int] = {}
         for target, price in rows:
             glob = to_glob(target)
             value = "free" if target in free_rows else _effective(kind, rows, (target, price))
@@ -200,7 +246,10 @@ def render_init_yaml(
                     continue
                 if glob not in free:
                     free.append(glob)
+            elif glob in priced_at:
+                priced[priced_at[glob]] = (glob, int(value))
             else:
+                priced_at[glob] = len(priced)
                 priced.append((glob, int(value)))
         priced.sort(key=lambda item: specificity(item[0]))
         names = route_names([glob for glob, _price in priced])
@@ -247,18 +296,30 @@ def rows_from_yaml(data: dict[str, Any]) -> tuple[str, str, list[tuple[str, int 
     rows = []
     free_rows = set()
     for glob in data.get("free_paths") or []:
-        free_rows.add(str(glob))
-        rows.append((str(glob), "free"))
+        key = to_glob(str(glob))
+        if key in free_rows:
+            continue
+        free_rows.add(key)
+        rows.append((key, "free"))
     default_price_api: int | str = DEFAULT_SATS
     kept: list[tuple[str, int | str | None]] = []
+    seen_globs: dict[str, int] = {}
     for route in routes:
         if not isinstance(route, dict):
             continue
-        glob = str(route.get("path"))
+        glob = to_glob(str(route.get("path")))
         price = int(route.get("price_sats", DEFAULT_SATS))
         if glob == CATCH_ALL:
             default_price_api = price
             continue
+        if glob in seen_globs:
+            kept[seen_globs[glob]] = (glob, price)
+            for index, (target, _old) in enumerate(rows):
+                if target == glob:
+                    rows[index] = (glob, price)
+                    break
+            continue
+        seen_globs[glob] = len(kept)
         kept.append((glob, price))
         rows.append((glob, price))
     rows.append((CATCH_ALL, default_price_api))

@@ -228,7 +228,7 @@ def test_payee_in_other_account_tells_the_next_step(tmp_path: Path) -> None:
         assert "already linked to another Satsgate account" in text
         assert "Your new account" in text
         assert text.count("type a different Lightning Address") == 1
-        assert "Go to Satsgate Dashboard:" in text
+        assert "To open the Satsgate Dashboard, run:" in text
     finally:
         _close(http)
 
@@ -251,7 +251,7 @@ def test_ctrl_c_in_init_is_one_line(tmp_path: Path) -> None:
         assert code == 130, text
         assert "Traceback" not in text
         assert "Stopped. Files already written stay as they are." in text
-        assert "Go to Satsgate Dashboard:" in text
+        assert "To open the Satsgate Dashboard, run:" in text
 
         raw = Buf()
 
@@ -712,7 +712,7 @@ def test_dependency_floors_match_the_tree() -> None:
 
     assert floor("satsgate-proxy") >= version(proxy)
     assert floor("satsgate-sdk") >= version(sdk)
-    assert cli["project"]["version"] == "0.19.2"
+    assert cli["project"]["version"] == "0.19.3"
 
 
 def test_visual_identity_prices_card_is_cyan() -> None:

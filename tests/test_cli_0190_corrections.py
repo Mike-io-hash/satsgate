@@ -449,7 +449,7 @@ def test_remote_status_is_not_a_python_dict(tmp_path: Path) -> None:
         )
         text = stdout.getvalue()
         assert "{'" not in text
-        assert "Service URL:" in text
+        assert "Service address:" in text
         empty_id, _ = _remote_installation(http, project="empty-quotes")
         http.put(
             f"/v1/installations/{empty_id}/config",
@@ -492,7 +492,7 @@ def test_remote_status_is_not_a_python_dict(tmp_path: Path) -> None:
             transport=transport,
             api_url="http://127.0.0.1:9",
         )
-        assert "Nothing is stored yet." in bare_out.getvalue()
+        assert "No routes have been detected yet." in bare_out.getvalue()
         assert "{'" not in bare_out.getvalue()
         assert created.status_code == 201
     finally:
@@ -667,10 +667,14 @@ def test_usdc_headless_card_keeps_aligned_borders() -> None:
     stdout = io.StringIO()
     console = _Console(io.StringIO(), stdout, io.StringIO(), human=True, ui=ui)
     _show_headless_usdc(console, url)
-    lines = [strip_ansi(line) for line in stdout.getvalue().splitlines() if line.strip()]
-    widths = {len(line) for line in lines}
-    assert len(widths) == 1, lines
+    raw_lines = stdout.getvalue().splitlines()
+    boxed = [strip_ansi(line) for line in raw_lines if "│" in strip_ansi(line) or strip_ansi(line).startswith(("╭", "╰"))]
+    widths = {len(line) for line in boxed}
+    assert len(widths) == 1, boxed
     assert widths.pop() == 80
+    url_lines = [strip_ansi(line) for line in raw_lines if url in strip_ansi(line)]
+    assert url_lines == [url]
+    assert "│" not in url_lines[0]
 
 
 def _free_port() -> int:

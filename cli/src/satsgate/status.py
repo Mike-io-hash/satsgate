@@ -84,10 +84,23 @@ def _yaml_summary(root: Path, config: str) -> dict[str, Any] | None:
     host = str(server.get("host") or "127.0.0.1")
     port = server.get("port") or 8080
     routes = []
+    seen_paths: set[str] = set()
+    seen_names: set[str] = set()
+    from satsgate.catalog import to_glob
+
     for item in data.get("routes") or []:
         if not isinstance(item, dict):
             continue
-        entry: dict[str, Any] = {"name": item.get("name"), "path": item.get("path"), "usdc": bool(item.get("x402"))}
+        raw_path = str(item.get("path") or "")
+        path = to_glob(raw_path) if raw_path.startswith("/") else raw_path
+        name = str(item.get("name") or "")
+        if path in seen_paths or (name and name in seen_names):
+            # Keep the latest duplicate: drop the earlier copy.
+            routes = [row for row in routes if row.get("path") != path and row.get("name") != name]
+        seen_paths.add(path)
+        if name:
+            seen_names.add(name)
+        entry: dict[str, Any] = {"name": item.get("name"), "path": path or item.get("path"), "usdc": bool(item.get("x402"))}
         if item.get("x402"):
             entry["usdc_mode"] = str(item.get("x402_mode") or "test")
         if isinstance(item.get("mcp"), dict):
@@ -103,7 +116,7 @@ def _yaml_summary(root: Path, config: str) -> dict[str, Any] | None:
             entry["kind"] = "api"
             entry["price_sats"] = item.get("price_sats")
         routes.append(entry)
-    free = [str(item) for item in data.get("free_paths") or []]
+    free = [to_glob(str(item)) if str(item).startswith("/") else str(item) for item in data.get("free_paths") or []]
     return {"config": config, "readable": True, "host": host, "port": port, "routes": routes, "free_paths": free}
 
 
@@ -845,6 +858,32 @@ def _proxy_line(line: str) -> bool:
     )
 
 
+def _route_human_line(route: dict[str, Any], *, usdc_word: str | None) -> str:
+    route_usdc = usdc_word or ("on" if route.get("usdc") else "off")
+    if route.get("kind") == "mcp":
+        tools = ", ".join(f"{name} {price} sats" for name, price in (route.get("tools") or {}).items())
+        default = route.get("default")
+        other = "other tools free" if default == "free" else f"other tools {default} sats"
+        free = route.get("free_tools") or []
+        listed = ", ".join(part for part in (tools, other, ("free: " + ", ".join(free)) if free else "") if part)
+        return f"Route {route['name']} {route['path']}: MCP, {listed}, USDC {route_usdc}"
+    usdc_label = {"on": "USDC on", "off": "USDC off", "paused": "USDC paused"}.get(route_usdc, f"USDC {route_usdc}")
+    if route.get("usdc") and route.get("usdc_mode") == "test" and route_usdc == "on":
+        usdc_label = "USDC test"
+    path = str(route.get("path") or route.get("name") or "")
+    price = route.get("price_sats")
+    price_text = "free" if price in {0, "free"} else f"{price} sats"
+    return f"{path}  {price_text} · {usdc_label}"
+
+
+def _route_human_lines(body: dict[str, Any]) -> list[str]:
+    mode = body.get("mode")
+    if mode in {"protect", "sdk", "gate"}:
+        return []
+    usdc_word = "paused" if (body.get("usdc") or {}).get("payee_flagged") else None
+    return [_route_human_line(route, usdc_word=usdc_word) for route in body.get("routes") or [] if isinstance(route, dict)]
+
+
 def _status_warning(line: str, body: dict[str, Any]) -> bool:
     if line.startswith(
         (
@@ -873,6 +912,7 @@ def _human_sections(body: dict[str, Any], *, has_referral: bool = False) -> dict
     extra: list[str] = []
     warnings: list[str] = []
     status: str | None = None
+    route_lines = set(_route_human_lines(body))
     for line in lines:
         if line.startswith("Status:") or line.startswith("! Status:"):
             status = line
@@ -882,7 +922,7 @@ def _human_sections(body: dict[str, Any], *, has_referral: bool = False) -> dict
             projects.append(line)
         elif _account_line(line):
             account.append(line)
-        elif _proxy_line(line):
+        elif _proxy_line(line) or line in route_lines:
             proxy.append(line)
         else:
             extra.append(line)
@@ -912,7 +952,7 @@ def _shown(line: str) -> str:
 
 
 _MISSING_ACCOUNT = (
-    "No account in ~/.satsgate. Open your project folder (cd your-project-folder) "
+    "No account in ~/.satsgate. On the machine where your project will run, open your project folder (cd your-project-folder) "
     "and run satsgate init, or run satsgate try to test first."
 )
 _DASHBOARD_ACTIONS = (
@@ -1007,9 +1047,15 @@ def _account_body_lines(body: dict[str, Any]) -> list[str]:
 def _add_project_lines() -> list[str]:
     prefix = invocation.cli()
     return [
-        "Open your project folder in the terminal and run:",
+        "On the machine where your project lives, open a new terminal tab, go to your project folder, and run:",
         "  cd your-project-folder",
         f"  {prefix} init",
+        "",
+        "If the project is on another machine where Satsgate is not installed yet:",
+        "  pip install -U satsgate",
+        "  cd your-project-folder",
+        "  python -m satsgate init",
+        "  If python is not found, use: python3 -m satsgate init",
     ]
 
 
@@ -1045,13 +1091,23 @@ def _project_row_lines(body: dict[str, Any]) -> list[str]:
     return lines or ["! No projects yet."]
 
 
+def _dashboard_framing_lines() -> list[str]:
+    from satsgate.session_ui import viewing_machine_name
+
+    return [
+        "This is the global Dashboard of your Satsgate account. It includes all your linked machines and projects.",
+        f"You are viewing it from {viewing_machine_name()}.",
+    ]
+
+
 def _dashboard_plain(body: dict[str, Any]) -> list[str]:
-    account = body.get("account") or {}
-    preview = account.get("key_preview") or "sg_…"
+    from satsgate.session_ui import COME_BACK_LATER_DASHBOARD
+
     return [
         "SATSGATE DASHBOARD",
+        *_dashboard_framing_lines(),
         "",
-        f"{'This machine' if str(preview).startswith('sgm_') else 'Account'} {preview}",
+        "Account",
         *_account_body_lines(body),
         "",
         "Machines",
@@ -1065,12 +1121,12 @@ def _dashboard_plain(body: dict[str, Any]) -> list[str]:
         "",
         "Account actions",
         *_DASHBOARD_ACTIONS,
+        "",
+        COME_BACK_LATER_DASHBOARD,
     ]
 
 
 def _render_dashboard(ui: Ui, body: dict[str, Any]) -> list[str]:
-    account = body.get("account") or {}
-    preview = account.get("key_preview") or "sg_…"
     account_lines = [_shown(line) for line in _account_body_lines(body)]
     if ui.color and len(account_lines) > 1:
         account_lines[1] = _paint_usdc(ui, account_lines[1])
@@ -1084,11 +1140,23 @@ def _render_dashboard(ui: Ui, body: dict[str, Any]) -> list[str]:
         rows.extend(block)
 
     add(ui.banner("SATSGATE DASHBOARD", tone="orange"))
-    add(ui.card(f"{'This machine' if str(preview).startswith('sgm_') else 'Account'} {preview}", account_lines, tone="orange"))
-    add(ui.card("Machines", [_shown(line) for line in _machine_row_lines(body)], tone="orange"))
+    for line in _dashboard_framing_lines():
+        rows.append(line)
+    add(ui.card("Account", account_lines, tone="orange"))
+    machine_lines = []
+    for line in _machine_row_lines(body):
+        shown = _shown(line)
+        if ui.color and " · this machine · " in shown:
+            shown = shown.replace(" · this machine · ", " · " + ui.paint("green", "this machine") + " · ", 1)
+        machine_lines.append(shown)
+    add(ui.card("Machines", machine_lines, tone="orange"))
     add(ui.card("Projects", [_shown(line) for line in _project_row_lines(body)], tone="orange"))
     add(ui.card("Add a new project", [_shown(line) for line in _add_project_lines()], tone="orange"))
     add(ui.card("Account actions", list(_DASHBOARD_ACTIONS), tone="orange"))
+    from satsgate.session_ui import COME_BACK_LATER_DASHBOARD
+
+    rows.append("")
+    rows.append(COME_BACK_LATER_DASHBOARD)
     return rows
 
 
@@ -1299,7 +1367,7 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
     lines: list[str] = []
     account = body["account"] or {}
     preview = str(account.get("key_preview") or "")
-    title = "This machine" if preview.startswith("sgm_") else "Account"
+    title = "Account"
     lines.append(f"{title} {preview} (fingerprint {account.get('fingerprint')})")
     if account.get("suspended"):
         lines.append("The account is suspended.")
@@ -1362,20 +1430,7 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
     else:
         running = {True: "running", False: "not running", None: "not checked"}[proxy["running"]]
         lines.append(f"Proxy {proxy['listen']}: {running}")
-    usdc_word = "paused" if (body.get("usdc") or {}).get("payee_flagged") else None
-    for route in [] if mode in {"protect", "sdk", "gate"} else body["routes"] or []:
-        route_usdc = usdc_word or ("on" if route["usdc"] else "off")
-        if route.get("kind") == "mcp":
-            tools = ", ".join(f"{name} {price} sats" for name, price in (route.get("tools") or {}).items())
-            default = route.get("default")
-            other = "other tools free" if default == "free" else f"other tools {default} sats"
-            free = route.get("free_tools") or []
-            listed = ", ".join(part for part in (tools, other, ("free: " + ", ".join(free)) if free else "") if part)
-            lines.append(f"Route {route['name']} {route['path']}: MCP, {listed}, USDC {route_usdc}")
-        else:
-            lines.append(
-                f"Route {route['name']} {route['path']}: {route.get('price_sats')} sats, USDC {route_usdc}"
-            )
+    lines.extend(_route_human_lines(body))
     if body.get("free_paths") and mode not in {"protect", "sdk"}:
         lines.append("Free paths: " + ", ".join(body["free_paths"]))
     sites = body["sites"]

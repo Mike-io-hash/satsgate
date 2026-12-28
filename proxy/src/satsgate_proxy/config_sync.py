@@ -19,7 +19,14 @@ from satsgate_proxy.config import ConfigError, Settings, settings_from_mapping
 from satsgate_proxy.dotenv import read_dotenv
 from satsgate_proxy.prices import PriceList, PricesError
 from satsgate_proxy.sync_rules import carry_redetect, decide_without_digest, file_mtime
-from satsgate_proxy.yaml_render import owned, render_owned_yaml, start_from_text
+from satsgate_proxy.yaml_render import (
+    collapse_route_entries,
+    normalize_route_path,
+    owned,
+    render_owned_yaml,
+    start_from_text,
+    to_glob,
+)
 
 log = logging.getLogger("satsgate_proxy")
 
@@ -221,11 +228,13 @@ def patch_yaml(data: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]
         updated["upstream"] = upstream
     usdc = usdc_mode(document.get("usdc"))
     routes = updated.get("routes") if isinstance(updated.get("routes"), list) else []
-    by_path = {
-        str(item.get("path")): item
-        for item in (document.get("routes") or [])
-        if isinstance(item, dict) and item.get("path")
-    }
+    kind_hint = "mcp" if document.get("kind") == "mcp" else "api"
+    by_path: dict[str, dict[str, Any]] = {}
+    for item in document.get("routes") or []:
+        if not isinstance(item, dict) or not item.get("path"):
+            continue
+        key = normalize_route_path(str(item.get("path")), kind=kind_hint)
+        by_path[key] = item
     default = document.get("default_price_sats")
     kind = document.get("kind")
     free_paths = [str(item) for item in (updated.get("free_paths") or []) if isinstance(item, str)]
@@ -264,11 +273,14 @@ def patch_yaml(data: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]
                 )
             kept.append(route)
             continue
-        path = str(route.get("path") or "")
+        path = normalize_route_path(str(route.get("path") or ""), kind="api")
+        route["path"] = path
         if path in {"/**", "*"}:
             catch_all = route
             if default is not None:
                 route["price_sats"] = int(default)
+            continue
+        if path in seen:
             continue
         if path in by_path:
             try:
@@ -278,6 +290,7 @@ def patch_yaml(data: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]
             if sats <= 0:
                 if path not in free_paths:
                     free_paths.append(path)
+                seen.add(path)
                 continue
             route["price_sats"] = sats
             seen.add(path)
@@ -288,6 +301,7 @@ def patch_yaml(data: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]
     if kind != "mcp":
         insert_at = len(kept)
         for path, item in by_path.items():
+            path = normalize_route_path(path, kind="api")
             if path in seen or path in {"/**", "*"}:
                 continue
             try:
@@ -323,7 +337,9 @@ def patch_yaml(data: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]
         if catch_all is not None:
             kept.append(catch_all)
         if free_paths:
-            updated["free_paths"] = free_paths
+            updated["free_paths"] = [to_glob(path) if path.startswith("/") else path for path in free_paths]
+        collapsed, _changed = collapse_route_entries(kept, kind="api")
+        kept = collapsed
     updated["routes"] = kept
     return updated
 
@@ -347,6 +363,107 @@ def _dump_unowned(original: str, patched: dict[str, Any]) -> str:
     return prefix + body
 
 
+def _mcp_messages(response: httpx.Response) -> list[dict[str, Any]]:
+    kind = (response.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    text = response.text or ""
+    if kind == "text/event-stream":
+        found: list[dict[str, Any]] = []
+        data_lines: list[str] = []
+        for line in text.splitlines():
+            if line.startswith("data:"):
+                data_lines.append(line[5:].lstrip())
+            elif not line.strip() and data_lines:
+                try:
+                    item = json.loads("\n".join(data_lines))
+                except ValueError:
+                    item = None
+                if isinstance(item, dict):
+                    found.append(item)
+                data_lines = []
+        if data_lines:
+            try:
+                item = json.loads("\n".join(data_lines))
+            except ValueError:
+                item = None
+            if isinstance(item, dict):
+                found.append(item)
+        return found
+    try:
+        body = response.json()
+    except ValueError:
+        return []
+    if isinstance(body, dict):
+        return [body]
+    if isinstance(body, list):
+        return [item for item in body if isinstance(item, dict)]
+    return []
+
+
+def _mcp_result(response: httpx.Response, request_id: int) -> dict[str, Any] | None:
+    for message in _mcp_messages(response):
+        if message.get("id") == request_id and isinstance(message.get("result"), dict):
+            return message["result"]
+    return None
+
+
+def _detect_mcp_tools(http: httpx.Client, probe: str) -> dict[str, Any]:
+    """Streamable HTTP MCP: initialize, then tools/list. Never raises."""
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2025-11-25",
+    }
+    init = http.post(
+        probe,
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "satsgate-proxy", "version": "1"},
+            },
+        },
+        headers=headers,
+    )
+    if init.status_code >= 500:
+        return {"ok": False, "state": "pending_unreachable", "routes": []}
+    if init.status_code != 200 or _mcp_result(init, 1) is None:
+        # Older servers that answer a bare tools/list still work.
+        listed = http.post(
+            probe,
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+            headers={"Accept": "application/json", "Content-Type": "application/json"},
+        )
+        result = _mcp_result(listed, 1)
+        tools = (result or {}).get("tools") or []
+        names = [str(item.get("name")) for item in tools if isinstance(item, dict) and item.get("name")]
+        if not names:
+            return {"ok": False, "state": "pending_no_listing", "routes": []}
+        return {"ok": True, "state": "ok", "routes": [{"path": name, "price_sats": 20} for name in names]}
+    session = init.headers.get("mcp-session-id")
+    if session:
+        headers["Mcp-Session-Id"] = session
+    http.post(probe, headers=headers, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+    listed = http.post(
+        probe,
+        headers=headers,
+        json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    )
+    result = _mcp_result(listed, 2)
+    tools = (result or {}).get("tools") or []
+    names = [str(item.get("name")) for item in tools if isinstance(item, dict) and item.get("name")]
+    if session:
+        try:
+            http.delete(probe, headers=headers)
+        except httpx.HTTPError:
+            pass
+    if not names:
+        return {"ok": False, "state": "pending_no_listing", "routes": []}
+    return {"ok": True, "state": "ok", "routes": [{"path": name, "price_sats": 20} for name in names]}
+
+
 def detect_service(service_url: str, kind: str, transport: httpx.BaseTransport | None = None) -> dict[str, Any]:
     """Read-only OpenAPI or tools/list probe. Never raises."""
     url = (service_url or "").rstrip("/")
@@ -357,26 +474,7 @@ def detect_service(service_url: str, kind: str, transport: httpx.BaseTransport |
     try:
         with httpx.Client(timeout=3.0, transport=transport, follow_redirects=False) as http:
             if kind == "mcp":
-                response = http.post(
-                    probe,
-                    json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
-                    headers={"Accept": "application/json", "Content-Type": "application/json"},
-                )
-                if response.status_code >= 500:
-                    return {"ok": False, "state": "pending_unreachable", "routes": []}
-                try:
-                    body = response.json()
-                except ValueError:
-                    return {"ok": False, "state": "pending_no_listing", "routes": []}
-                tools = ((body.get("result") or {}) if isinstance(body, dict) else {}).get("tools") or []
-                names = [str(item.get("name")) for item in tools if isinstance(item, dict) and item.get("name")]
-                if not names:
-                    return {"ok": False, "state": "pending_no_listing", "routes": []}
-                return {
-                    "ok": True,
-                    "state": "ok",
-                    "routes": [{"path": name, "price_sats": 20} for name in names],
-                }
+                return _detect_mcp_tools(http, probe)
             for path in ("/openapi.json", "/swagger.json"):
                 response = http.get(url + path, headers={"Accept": "application/json"})
                 if response.status_code != 200:
@@ -388,7 +486,17 @@ def detect_service(service_url: str, kind: str, transport: httpx.BaseTransport |
                 paths = document.get("paths") if isinstance(document, dict) else None
                 if not isinstance(paths, dict):
                     continue
-                routes = [{"path": str(item), "price_sats": 20} for item in paths if str(item).startswith("/")]
+                seen: set[str] = set()
+                routes = []
+                for item in paths:
+                    raw = str(item)
+                    if not raw.startswith("/"):
+                        continue
+                    glob = to_glob(raw)
+                    if glob in seen:
+                        continue
+                    seen.add(glob)
+                    routes.append({"path": glob, "price_sats": 20})
                 return {"ok": True, "state": "ok", "routes": routes}
             ping = http.get(url + "/", headers={"Accept": "application/json"})
             if ping.status_code:
@@ -581,6 +689,15 @@ class ProxySync:
                         original = self.config_path.read_text(encoding="utf-8")
                     except OSError:
                         original = ""
+                    environ = {
+                        self.settings.api_key_env: self.settings.api_key,
+                        "SATSGATE_ORIGIN_SECRET": self.settings.origin_secret,
+                    }
+                    try:
+                        loaded = settings_from_mapping(patched, environ=environ)
+                    except ConfigError:
+                        log.debug("config sync: remote config was rejected")
+                        return
                     try:
                         if owned(original):
                             rendered = render_owned_yaml(
@@ -594,24 +711,15 @@ class ProxySync:
                             persist_text(self.config_path, _dump_unowned(original, patched))
                     except OSError:
                         log.debug("config sync: could not persist %s", self.config_path)
-                    environ = {
-                        self.settings.api_key_env: self.settings.api_key,
-                        "SATSGATE_ORIGIN_SECRET": self.settings.origin_secret,
-                    }
-                    try:
-                        loaded = settings_from_mapping(patched, environ=environ)
-                        new_settings = replace(
-                            loaded,
-                            host=self.settings.host,
-                            port=self.settings.port,
-                            api_key=self.settings.api_key,
-                            origin_secret=self.settings.origin_secret,
-                            dotenv_names=self.settings.dotenv_names,
-                            key_from_dotenv=self.settings.key_from_dotenv,
-                        )
-                    except ConfigError:
-                        log.debug("config sync: remote config was rejected")
-                        return
+                    new_settings = replace(
+                        loaded,
+                        host=self.settings.host,
+                        port=self.settings.port,
+                        api_key=self.settings.api_key,
+                        origin_secret=self.settings.origin_secret,
+                        dotenv_names=self.settings.dotenv_names,
+                        key_from_dotenv=self.settings.key_from_dotenv,
+                    )
             else:
                 origin = origin_of(str(document.get("service_url") or "") or None)
                 if origin:
@@ -689,11 +797,20 @@ def _document_from_yaml(data: dict[str, Any]) -> dict[str, Any]:
             if path in {"/**", "*"}:
                 default = price
             else:
-                routes.append({"path": path, "price_sats": price})
+                glob = to_glob(path)
+                if any(existing["path"] == glob for existing in routes):
+                    for existing in routes:
+                        if existing["path"] == glob:
+                            existing["price_sats"] = price
+                    continue
+                routes.append({"path": glob, "price_sats": price})
     listed = {item["path"] for item in routes}
     for path in data.get("free_paths") or []:
-        if isinstance(path, str) and path and path not in listed:
-            routes.append({"path": path, "price_sats": 0})
+        if isinstance(path, str) and path:
+            glob = to_glob(path)
+            if glob not in listed:
+                routes.append({"path": glob, "price_sats": 0})
+                listed.add(glob)
     return {
         "schema": 1,
         "mode": "proxy",

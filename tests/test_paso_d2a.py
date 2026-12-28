@@ -78,11 +78,139 @@ def test_d2a_protect_head_on_a_priced_route_is_a_402_and_the_handler_does_not_ru
     assert [body["resource"] for body in _challenges(core)] == [_challenges(core)[0]["resource"]] * 2
 
 
-def test_d2a_protect_head_on_fastapi_get_only_is_a_405_without_an_api_call() -> None:
+def _unprotected_fastapi_head_status() -> int:
+    app = FastAPI()
+
+    @app.get("/weather")
+    def weather() -> dict:
+        return {"weather": "sunny"}
+
+    with client(app) as http:
+        return http.head("/weather").status_code
+
+
+def _assert_head_follows_installed_fastapi(http, core: ScriptedCore, *, get_status: int = 402) -> None:
+    if _unprotected_fastapi_head_status() == 405:
+        head = http.head("/weather")
+        assert head.status_code == 405
+        assert core.calls == []
+        return
+    get = http.get("/weather")
+    head = http.head("/weather")
+    assert get.status_code == get_status and head.status_code == 402
+    assert head.headers["www-authenticate"] == get.headers["www-authenticate"]
+    assert head.content == b""
+    assert len(_challenges(core)) == 2
+
+
+def test_d2a_protect_head_probe_matches_the_installed_fastapi() -> None:
+    served = _unprotected_fastapi_head_status() != 405
+    assert protect_module._fastapi_serves_head_on_get() is served
+
+
+def test_d2a_protect_head_on_fastapi_get_route_follows_the_installed_fastapi() -> None:
     core = ScriptedCore()
     app = FastAPI()
 
     @app.get("/weather")
+    def weather() -> dict:
+        return {"weather": "sunny"}
+
+    with client(protect(app, sats=10, transport=core)) as http:
+        _assert_head_follows_installed_fastapi(http, core)
+
+
+def test_d2a_protect_head_on_fastapi_get_route_with_prices_file_follows_the_installed_fastapi() -> None:
+    core = ScriptedCore()
+    app = FastAPI()
+
+    @app.get("/weather")
+    def weather() -> dict:
+        return {"weather": "sunny"}
+
+    prices = {"version": 1, "prices": {"/weather": 15}}
+    with client(protect(app, prices=prices, transport=core)) as http:
+        _assert_head_follows_installed_fastapi(http, core)
+
+
+def test_d2a_protect_head_on_included_router_follows_the_installed_fastapi() -> None:
+    from fastapi import APIRouter
+
+    core = ScriptedCore()
+    app = FastAPI()
+    router = APIRouter()
+
+    @router.get("/weather")
+    def weather() -> dict:
+        return {"weather": "sunny"}
+
+    app.include_router(router)
+    prices = {"version": 1, "prices": {"/weather": 15}}
+    with client(protect(app, prices=prices, transport=core)) as http:
+        _assert_head_follows_installed_fastapi(http, core)
+
+
+def test_d2a_paid_head_on_fastapi_get_route_follows_the_installed_fastapi() -> None:
+    from satsgate_proxy.protect import paid
+
+    core = ScriptedCore()
+    app = FastAPI()
+
+    @app.get("/weather")
+    @paid(sats=10)
+    def weather() -> dict:
+        return {"weather": "sunny"}
+
+    with client(protect(app, transport=core)) as http:
+        head = http.head("/weather")
+    if _unprotected_fastapi_head_status() == 405:
+        assert head.status_code == 405
+        assert core.calls == []
+    else:
+        assert head.status_code == 402
+        assert len(_challenges(core)) == 1
+
+
+def test_d2a_explicit_head_route_is_charged() -> None:
+    core = ScriptedCore()
+    app = FastAPI()
+
+    @app.head("/weather")
+    def weather_head() -> dict:
+        return {"weather": "sunny"}
+
+    with client(protect(app, sats=10, transport=core)) as http:
+        head = http.head("/weather")
+    assert head.status_code == 402
+    assert len(_challenges(core)) == 1
+
+
+@pytest.mark.parametrize("serves_head", [False, True])
+def test_d2a_protect_head_decision_covers_both_fastapi_behaviors(monkeypatch: pytest.MonkeyPatch, serves_head: bool) -> None:
+    monkeypatch.setattr(protect_module, "_fastapi_serves_head_on_get", lambda: serves_head)
+    app = FastAPI()
+
+    @app.get("/weather")
+    def weather() -> dict:
+        return {"weather": "sunny"}
+
+    guarded = protect(app, sats=10, transport=ScriptedCore())
+    with client(guarded):
+        stack = guarded.middleware_stack
+        while stack is not None and not hasattr(stack, "_resolve"):
+            stack = getattr(stack, "app", None)
+        assert stack is not None
+        matched, _endpoint = stack._resolve(
+            {"type": "http", "method": "HEAD", "path": "/weather", "root_path": "", "headers": []}
+        )
+    assert matched is serves_head
+
+
+def test_d2a_protect_head_on_fastapi_post_only_is_a_405_without_an_api_call() -> None:
+    core = ScriptedCore()
+    app = FastAPI()
+
+    @app.post("/weather")
     def weather() -> dict:
         return {"weather": "sunny"}
 

@@ -6,7 +6,7 @@
 
 Satsgate is a paywall for an HTTP API or a remote MCP server. The buyer pays the seller's wallet directly, in Lightning or in USDC on Base, on the same 402. Satsgate keeps a prepaid service balance for the seller and debits a fee after the free quota.
 
-Fastest path: run `init` in your project folder. Pick one option and stay with it. After that, any linked machine opens the complete Project Menu for any project. Entering the project folder is only needed to install with `init`. `--project` selects a project, and `--machine` when it is installed on more than one machine.
+Fastest path: run `init` in your project folder. Pick one option and stay with it. After that, any linked machine opens the complete Project Menu for any project. Entering the project folder is only needed to install with `init`. `--project` selects a project, and `--machine` when it is installed on more than one machine. On a real terminal, `init` in the home folder of a machine that already has an account opens the Satsgate Dashboard. Re-running `init` with no extra flags in an already-installed project folder opens that project's Project Menu.
 
 Option 1 (`uv`):
 

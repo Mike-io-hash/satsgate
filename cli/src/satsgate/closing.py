@@ -6,8 +6,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Iterator
 
-from pathlib import Path
-
 from satsgate import invocation
 
 DASHBOARD_NAV_TEXT = "d) Go to Satsgate Dashboard (account, all projects, topup, email, referral)"
@@ -17,16 +15,9 @@ _MENU_SUPPRESSED: ContextVar[bool] = ContextVar("satsgate_menu_suppressed", defa
 
 def menu_text() -> str:
     cli = invocation.cli()
-    inside = False
-    try:
-        from satsgate.account_store import is_project
-
-        inside = is_project(Path.cwd())
-    except Exception:
-        inside = False
-    if inside:
-        return "Go to Satsgate Dashboard: press d from the Project Menu."
-    return f"Go to Satsgate Dashboard: {cli}"
+    if menu_suppressed():
+        return f"To open the Satsgate Dashboard, run: {cli}"
+    return f"To open the Satsgate Dashboard, run: {cli}"
 
 
 def menu_suppressed() -> bool:

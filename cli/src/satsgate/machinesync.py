@@ -182,19 +182,29 @@ def _clear(api_url: str, key: str, installation_id: Any, kind: str, *, transport
         return
 
 
+def _captured_stdio():
+    """Keep pending-request JSON off the human terminal."""
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    return redirect_stdout(stdout), redirect_stderr(stderr), stdout, stderr
+
+
 def _apply_update(folder: Path, no_files: bool) -> None:
     from types import SimpleNamespace
 
     from satsgate.update import run as run_update
 
     args = SimpleNamespace(check=False, dry_run=False, yes=True, json=True, no_files=no_files, finish=False, stamp=None)
+    out_cm, err_cm, _stdout, _stderr = _captured_stdio()
     try:
-        run_update(args, root=folder)
-    except TypeError:
-        try:
-            run_update(args)
-        except Exception:
-            return
+        with out_cm, err_cm:
+            try:
+                run_update(args, root=folder, stdout=_stdout, stderr=_stderr)
+            except TypeError:
+                run_update(args, stdout=_stdout, stderr=_stderr)
     except Exception:
         return
 
@@ -202,8 +212,15 @@ def _apply_update(folder: Path, no_files: bool) -> None:
 def _apply_deploy(folder: Path, target: str) -> None:
     from satsgate.init import InitOptions, run_init
 
+    out_cm, err_cm, stdout, stderr = _captured_stdio()
     try:
-        run_init(InitOptions(target=target, json_mode=True, cwd=folder, yes=True) if hasattr(InitOptions, "yes") else InitOptions(target=target, json_mode=True, cwd=folder))
+        options = (
+            InitOptions(target=target, json_mode=True, cwd=folder, yes=True)
+            if hasattr(InitOptions, "yes")
+            else InitOptions(target=target, json_mode=True, cwd=folder)
+        )
+        with out_cm, err_cm:
+            run_init(options, stdout=stdout, stderr=stderr)
     except Exception:
         return
 

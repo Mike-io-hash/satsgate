@@ -269,14 +269,14 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
                     "! You are in your home folder, not inside a project folder.\n"
                     "To pick a project, open the SATSGATE DASHBOARD:\n"
                     f"  {prefix}\n"
-                    "Or open your project folder and run init to add a new project:\n"
+                    "Or, on the machine where your project lives, open your project folder and run init to add a new project:\n"
                     "  cd your-project-folder\n"
                     f"  {prefix} init"
                 )
             else:
                 message = (
                     "! You are in your home folder, not inside a project folder.\n"
-                    "Open your project folder and run init first:\n"
+                    "On the machine where your project lives, open your project folder and run init first:\n"
                     "  cd your-project-folder\n"
                     f"  {prefix} init"
                 )
@@ -285,7 +285,7 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
                 message,
                 3,
                 "not_set_up",
-                fix=f"Open your project folder and run {prefix} price --json (or pass --project <name>).",
+                fix=f"On the machine where your project lives, open your project folder and run {prefix} price --json (or pass --project <name>).",
                 file=path.name,
             )
         raise _Stop(
@@ -499,6 +499,14 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
     before = copy.deepcopy(target.table)
     can_toggle = target.table.usdc in {"live", "test"} or _account_wallet_connected(transport=transport)
     console.say(header)
+    if target.kind == "mcp":
+        tools = [row for row in target.table.rows if row.target != target.table.default_target]
+        if not tools:
+            console.say("No individual MCP tools have been detected yet.")
+            console.say(
+                "Make sure your MCP server and the Satsgate proxy are running, "
+                "then run redetect (option 6) to load your tool list."
+            )
 
     def ask(prompt: str) -> str:
         line = console.ask(prompt)

@@ -28,7 +28,7 @@ KEY = "sg_test_account_key_value"
 ADDR = "0xA3B0123456789064ae"
 LINK = "https://connect.example/one-time-wallet-link"
 HEADLESS_LINE = (
-    "No browser on this machine. Copy this link and open it on your computer or "
+    "No browser on this machine. Copy the link below and open it on your computer or "
     "phone, where your USDC wallet is. Do not share it with anyone."
 )
 DETECT_LINE = "This terminal detects the connection automatically when you finish."
@@ -88,8 +88,9 @@ def _plain_headless(text: str, url: str) -> None:
 def _rich_headless(text: str, url: str) -> None:
     plain = strip_ansi(text)
     assert "! Connect USDC wallet" in plain
-    assert "No browser on this machine. Copy this link and open it on your computer or" in plain
-    assert "phone, where your USDC wallet is. Do not share it with anyone." in plain
+    assert "Copy the link below" in plain
+    assert "Do not share it with" in plain
+    assert "your USDC wallet is" in plain
     compact = "".join(plain.split())
     assert "".join(url.split()) in compact or url.split("#")[0] in plain
     assert DETECT_LINE in plain

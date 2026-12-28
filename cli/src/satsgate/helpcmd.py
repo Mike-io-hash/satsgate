@@ -326,7 +326,7 @@ def _welcome_lines() -> list[str]:
     return [
         "No Satsgate account is set up yet.",
         "",
-        "To put a paywall on your API or MCP server, open your project folder and run init:",
+        "To put a paywall on your API or MCP server, on the machine where your project lives, open your project folder and run init:",
         "  cd your-project-folder",
         f"  {prefix} init",
         "",
@@ -454,9 +454,10 @@ def _local_last_change() -> str | None:
 def _menu_groups(info: dict | None = None) -> tuple[tuple[str, tuple[tuple[int, str, str], ...]], ...]:
     rows = _project_menu_rows(info)
     numbered = [(index, name, summary) for index, (name, summary) in enumerate(rows, start=1)]
-    project = tuple(item for item in numbered if item[0] <= 6 or item[0] >= 10)
+    project = tuple(item for item in numbered if item[0] <= 6)
     tools = tuple(item for item in numbered if 7 <= item[0] <= 9)
-    return (("Project", project), ("Tools", tools))
+    settings = tuple(item for item in numbered if item[0] >= 10)
+    return (("Project", project), ("Tools", tools), ("Project settings", settings))
 
 
 def rich_project_menu(
@@ -482,8 +483,13 @@ def rich_project_menu(
         title += f" · {machine_name}"
     if remote:
         title += " · remote"
-    key_bit = f"this machine {preview}" if preview.startswith("sgm_") else f"account {preview}"
-    rows.extend(ui.banner(title, f"Mode {mode_label} · {key_bit}", tone="cyan"))
+    from satsgate.session_ui import viewing_machine_name
+
+    machine_here = viewing_machine_name()
+    rows.extend(ui.banner(title, tone="cyan"))
+    mode_bit = ui.paint("dim", f"Mode {mode_label} · ")
+    here_bit = ui.paint("cyan", f"this machine {machine_here}")
+    rows.append(mode_bit + here_bit)
     change = last_change if last_change is not None else _local_last_change()
     if change:
         rows.append(change)
@@ -527,10 +533,11 @@ def _project_menu_plain(
         title += f" · {machine_name}"
     if remote:
         title += " · remote"
-    key_bit = f"this machine {preview}" if preview.startswith("sgm_") else f"account {preview}"
+    from satsgate.session_ui import viewing_machine_name
+
     lines = [
         title,
-        f"Mode {mode_label} · {key_bit}",
+        f"Mode {mode_label} · this machine {viewing_machine_name()}",
     ]
     change = last_change if last_change is not None else _local_last_change()
     if change:
@@ -569,11 +576,14 @@ def project_screen(*, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> Any:
     except Exception:
         recorded = None
     mode = str((recorded or {}).get("mode") or "proxy")
+    from satsgate.session_ui import viewing_machine_name
+
     start_lines = start_card_lines(
         mode=mode,
         uses_docker=(cwd / "docker-compose.satsgate.yml").is_file(),
         invocation_style=invocation.style() or invocation.detect(),
         python_command=invocation.python_bin(),
+        machine_name=machine_name or viewing_machine_name(),
     )
     rows = _project_menu_rows()
     names = {name.lower(): index for index, (name, _summary) in enumerate(rows)}
@@ -606,7 +616,9 @@ def project_screen(*, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> Any:
         stderr.write(ui.prompt("Choose an option (1-11, command name, d for Dashboard, Enter to exit): "))
         stderr.flush()
         try:
-            answer = stdin.readline()
+            from satsgate.stdin_pending import read_line
+
+            answer = read_line(stdin)
         except KeyboardInterrupt:
             stdout.write("\n")
             return Exit(0)

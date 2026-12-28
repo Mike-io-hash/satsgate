@@ -191,7 +191,7 @@ def _next_human(step: str) -> str:
         return step
     prefix = invocation.cli()
     return (
-        "Next: put the same paywall in front of your API or MCP server:\n"
+        "Next: on the machine where your project will run, put the same paywall in front of your API or MCP server:\n"
         "  cd your-project-folder\n"
         f"  {prefix} init"
     )

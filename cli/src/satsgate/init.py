@@ -879,12 +879,11 @@ def _flush_closing(console: _Console, run: _Run) -> None:
     if run.mode == "proxy":
         start_lines = list(buckets.get("start") or [])
         command = str(run.start_command or start_command())
-        from satsgate.startcard import proxy_run_location_lines
-
+        cleaned = [line for line in start_lines if not str(line).startswith("Start the proxy:")]
         start_lines = [
-            "Proxy is not running yet.",
-            *proxy_run_location_lines(command),
-            *start_lines,
+            "On the machine where your project lives, open a separate terminal window (not this menu), go to your project folder, and run:",
+            f"  {command}",
+            *cleaned,
         ]
         emit_card("To start charging", start_lines)
         emit_card("Optional", buckets.get("opt") or [])
@@ -1871,18 +1870,24 @@ def _validate_yaml(path: Path, api_key: str, origin_secret: str) -> Settings:
 
 def _show_headless_usdc(console: _Console, url: str) -> None:
     lines = [
-        "No browser on this machine. Copy this link and open it on your computer or",
-        "phone, where your USDC wallet is. Do not share it with anyone.",
-        "",
-        url,
-        "",
-        "This terminal detects the connection automatically when you finish.",
+        "No browser on this machine. Copy the link below and open it on your",
+        "computer or phone, where your USDC wallet is. Do not share it with",
+        "anyone.",
     ]
     if console.ui.rich:
         console._write(console.stdout, console.ui.card("! Connect USDC wallet", lines, tone="yellow"))
+        raw = console._raw(console.stdout)
+        raw.write("\n")
+        painted = console.ui.paint("cyan", url) if console.ui.color else url
+        raw.write(painted + "\n\n")
+        raw.write("This terminal detects the connection automatically when you finish.\n")
     else:
-        console.say("No browser on this machine. Copy this link and open it on your computer or phone, where your USDC wallet is. Do not share it with anyone.")
-        console.say(url)
+        console.say(
+            "No browser on this machine. Copy the link below and open it on your computer or phone, where your USDC wallet is. Do not share it with anyone."
+        )
+        console.say("")
+        console.stdout.write(url + "\n")
+        console.say("")
         console.say("This terminal detects the connection automatically when you finish.")
 
 
@@ -3494,6 +3499,14 @@ def _print_proxy_groups(console: _Console, run: _Run) -> bool:
         visible.append((step, group))
     for heading, group in (("info", "info"), ("To start charging:", "start"), ("Optional:", "optional")):
         lines = [step for step, item in visible if item == group]
+        if group == "start":
+            rewritten = []
+            for step in lines:
+                if str(step).startswith("Start the proxy:"):
+                    rewritten.append(str(step).split("Start the proxy:", 1)[1].strip())
+                else:
+                    rewritten.append(step)
+            lines = rewritten
         if not lines:
             continue
         if heading != "info":
@@ -5808,14 +5821,14 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 f"! You are in your home folder. {saved}\n"
                 "To manage your existing projects, open the SATSGATE DASHBOARD:\n"
                 f"  {prefix}\n"
-                "To add a new project, open its folder and run init there:\n"
+                "To add a new project, on the machine where your project lives, open its folder and run init there:\n"
                 "  cd your-project-folder\n"
                 f"  {prefix} init"
             )
         else:
             human_message = (
                 "! You are in your home folder. Your Satsgate account is saved here, so this folder cannot also be a project.\n"
-                "Open your project folder and run init there. If you do not have one yet:\n"
+                "On the machine where your project lives, open your project folder and run init there. If you do not have one yet:\n"
                 "  mkdir my-api\n"
                 "  cd my-api\n"
                 "  satsgate init"
@@ -5827,7 +5840,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 if linked
                 else "Your Satsgate account is saved here, so this folder cannot also be a project. "
             )
-            + "Open your project folder and run init there."
+            + "On the machine where your project lives, open your project folder and run init there."
         )
         _fail(
             run,
@@ -5838,7 +5851,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
             status="usage",
         )
         if not console.human:
-            run.fix = f"Open your project folder, then run: {prefix} init --json"
+            run.fix = f"On the machine where your project lives, open your project folder, then run: {prefix} init --json"
         return
     prior = modes.read_mode(root)
     if prior:
@@ -6724,6 +6737,66 @@ def _route_summary(
     return summary
 
 
+def _init_has_explicit_action(options: InitOptions) -> bool:
+    return bool(
+        options.json_mode
+        or options.redetect
+        or options.usdc is not None
+        or options.want_usdc
+        or options.target
+        or options.lightning_address
+        or options.mode
+        or getattr(options, "yes", False)
+        or options.replace_lightning_address
+        or options.prices
+        or options.upstream
+        or options.kind
+    )
+
+
+def _maybe_open_installed_screen(
+    options: InitOptions,
+    *,
+    stdin: TextIO,
+    stdout: TextIO,
+    stderr: TextIO,
+    human: bool,
+) -> int | None:
+    """Bare human `init` on an already-installed folder opens the menu or Dashboard."""
+    from satsgate.closing import menu_suppressed
+
+    if not human or _init_has_explicit_action(options) or menu_suppressed():
+        return None
+    from satsgate.ui import _real_terminal
+
+    if not (_real_terminal(stdin) and _real_terminal(stdout)):
+        return None
+    from satsgate.account_store import is_project, read_account_key
+    from satsgate.machine_store import read_machine_key, read_session_key
+
+    root = Path(options.cwd) if options.cwd is not None else Path.cwd()
+    if is_project(root):
+        from satsgate.navigation import run_session
+
+        return run_session("project", stdin=stdin, stdout=stdout, stderr=stderr, project_path=root)
+    try:
+        home = account_store.is_home(root)
+    except Exception:
+        home = False
+    if home and (read_account_key() or read_machine_key() or read_session_key()):
+        from satsgate.navigation import run_session
+        from satsgate.status import StatusOptions
+
+        return run_session(
+            "dashboard",
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            options=StatusOptions(account_scope=True),
+        )
+    return None
+
+
 def run_init(
     options: InitOptions,
     *,
@@ -6738,6 +6811,9 @@ def run_init(
     stderr = stderr if stderr is not None else sys.stderr
     stdout, stderr = invocation.wrap(stdout), invocation.wrap(stderr)
     human = _tty(stdin) and not options.json_mode
+    redirected = _maybe_open_installed_screen(options, stdin=stdin, stdout=stdout, stderr=stderr, human=human)
+    if redirected is not None:
+        return redirected
     console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
     console.rich_init = True
     run = _Run(human=human)

@@ -27,6 +27,20 @@ def installation_is_polling(last_seen_at: Any, *, now: int | None = None) -> boo
     return machines.machine_is_online(last_seen_at, now=now)
 
 
+def refresh_polling(info: dict[str, Any], *, transport: Any = None) -> dict[str, Any]:
+    """Reload last_seen_at so a running proxy is not treated as stopped from a stale menu snapshot."""
+    try:
+        fresh = load_remote(int(info["installation_id"]), api_url=str(info["api_url"]), transport=transport)
+    except Exception:
+        return info
+    info["last_seen_at"] = fresh.get("last_seen_at")
+    info["last_applied_revision"] = fresh.get("last_applied_revision")
+    info["invocation_style"] = fresh.get("invocation_style", info.get("invocation_style"))
+    info["python_command"] = fresh.get("python_command", info.get("python_command"))
+    info["uses_docker"] = fresh.get("uses_docker", info.get("uses_docker"))
+    return info
+
+
 def load_remote(installation_id: int, *, api_url: str, transport: Any = None) -> dict[str, Any]:
     key = require_account_key()
     status, config_body = machines.keyed(
@@ -295,7 +309,9 @@ def _write_local_service_url(folder: Any, url: str) -> None:
         return
     if not isinstance(data, dict):
         return
-    data["upstream"] = url
+    upstream = data.get("upstream") if isinstance(data.get("upstream"), dict) else {}
+    upstream["base_url"] = url
+    data["upstream"] = upstream
     files.atomic_write(path, yaml.safe_dump(data, sort_keys=False), mode=0o644)
 
 
@@ -325,25 +341,43 @@ def rename_project(info: dict[str, Any], name: str, *, transport: Any = None) ->
 
 
 def saved_notice_lines(info: dict[str, Any]) -> list[str]:
+    from satsgate.session_ui import folder_instruction
+
     project = str(info.get("project") or "this project")
     machine = str(info.get("machine_name") or "the machine")
-    if installation_is_polling(info.get("last_seen_at")):
+    mode = str(info.get("mode") or "proxy")
+    polling = installation_is_polling(info.get("last_seen_at"))
+    if polling:
+        if mode == "proxy":
+            return [
+                f"Saved in Satsgate. This change applies automatically while the Satsgate proxy is running on {machine}."
+            ]
         return [f"Saved in Satsgate. This change applies automatically while {project} is running on {machine}."]
-    lines = [
-        f"Saved in Satsgate. This change stays queued until {project} starts on {machine}.",
-        "",
-    ]
+    if mode == "proxy":
+        lines = [
+            f"Saved in Satsgate. This change will apply automatically when the Satsgate proxy starts on {machine}.",
+            "",
+            folder_instruction(machine),
+        ]
+    else:
+        lines = [
+            f"Saved in Satsgate. This change stays queued until {project} starts on {machine}.",
+            "",
+        ]
     start = start_card_text(info) or []
     lines.extend(start)
     return lines
 
 
-def print_saved_notice(console: _Console, info: dict[str, Any]) -> None:
+def print_saved_notice(console: _Console, info: dict[str, Any], *, transport: Any = None) -> None:
+    refresh_polling(info, transport=transport)
     lines = saved_notice_lines(info)
     ui = console.ui
     raw = console._raw(console.stdout)
+    mode = str(info.get("mode") or "proxy")
+    stopped_title = "! Proxy not running" if mode == "proxy" else "! Service not running"
     if not installation_is_polling(info.get("last_seen_at")) and ui.rich:
-        raw.write("\n".join(ui.card("! Service not running", lines, tone="yellow")) + "\n")
+        raw.write("\n".join(ui.card(stopped_title, lines, tone="yellow")) + "\n")
     else:
         for line in lines:
             if line:
@@ -409,6 +443,21 @@ def _save_catalog(info: dict[str, Any], catalog: price_table.Catalog, *, transpo
 
 def _run_remote_price(console: _Console, info: dict[str, Any], *, transport: Any = None) -> None:
     catalog = _catalog_from_config(info)
+    if str(info.get("kind") or "") == "mcp":
+        tools = [row for row in catalog.rows if row.target != catalog.default_target]
+        if not tools:
+            machine = str(info.get("machine_name") or "this machine")
+            console.say("No individual MCP tools have been detected yet.")
+            if installation_is_polling(info.get("last_seen_at")):
+                console.say(
+                    f"Make sure your MCP server and the Satsgate proxy are running on {machine}, "
+                    "then run redetect (option 6) to load your tool list."
+                )
+            else:
+                console.say(
+                    f"The Satsgate proxy is not running on {machine}. Start it, make sure your MCP server is running, "
+                    "then run redetect (option 6) to load your tool list."
+                )
     before = json.dumps(price_table.to_json(catalog), sort_keys=True)
 
     def ask(prompt: str) -> str:
@@ -427,29 +476,140 @@ def _run_remote_price(console: _Console, info: dict[str, Any], *, transport: Any
         console.say("No changes.")
         return
     _save_catalog(info, catalog, transport=transport)
-    print_saved_notice(console, info)
+    print_saved_notice(console, info, transport=transport)
+
+
+def _usdc_word(config: dict[str, Any] | None) -> str:
+    usdc = str((config or {}).get("usdc") or "off")
+    if usdc in {"on", "live"}:
+        return "USDC on"
+    if usdc == "test":
+        return "USDC test"
+    return "USDC off"
+
+
+def _route_status_lines(info: dict[str, Any]) -> list[str]:
+    from satsgate.catalog import to_glob
+
+    config = info.get("config") if isinstance(info.get("config"), dict) else {}
+    kind = str(info.get("kind") or (config or {}).get("kind") or "api")
+    usdc = _usdc_word(config if isinstance(config, dict) else None)
+    routes = (config or {}).get("routes") if isinstance((config or {}).get("routes"), list) else []
+    seen: set[str] = set()
+    lines: list[str] = []
+    for item in routes:
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("path") or "")
+        if not path or path in {"*", "/**"}:
+            continue
+        key = path if kind == "mcp" or not path.startswith("/") else to_glob(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        price = item.get("price_sats")
+        price_text = "free" if price in {0, "free"} else f"{price} sats"
+        lines.append(f"{key}  {price_text} · {usdc}")
+    if not lines:
+        if kind == "mcp":
+            lines.append("No individual MCP tools have been detected yet.")
+        else:
+            lines.append("No routes have been detected yet.")
+    return lines
+
+
+def _relative_seen(last_seen_at: Any) -> str:
+    try:
+        seen = int(last_seen_at)
+    except (TypeError, ValueError):
+        return "not seen yet"
+    import time
+
+    delta = max(0, int(time.time()) - seen)
+    if delta < 60:
+        return f"{delta} s ago"
+    minutes = delta // 60
+    if minutes == 1:
+        return "1 min ago"
+    return f"{minutes} min ago"
+
+
+def render_remote_status(ui: Any, info: dict[str, Any], account_body: dict[str, Any]) -> list[str]:
+    from satsgate.status import _account_body_lines, _paint_usdc, _shown
+
+    project = str(info.get("project") or "project")
+    machine = str(info.get("machine_name") or "machine")
+    config = info.get("config") if isinstance(info.get("config"), dict) else {}
+    mode = str(info.get("mode") or (config or {}).get("mode") or "proxy")
+    kind = str(info.get("kind") or (config or {}).get("kind") or "api")
+    service = (config or {}).get("service_url") or "none"
+    default = (config or {}).get("default_price_sats")
+    default_text = "none" if default is None else f"{default} sats"
+    polling = installation_is_polling(info.get("last_seen_at"))
+    title = f"STATUS · {project} · {machine}"
+    if not info.get("this_machine"):
+        title += " · remote"
+    rows: list[str] = []
+
+    def add(block: list[str]) -> None:
+        if not block:
+            return
+        if rows and rows[-1] != "":
+            rows.append("")
+        rows.extend(block)
+
+    if ui.rich:
+        add(ui.banner(title, tone="cyan"))
+    else:
+        rows.append(title)
+        rows.append("")
+    account_lines = [_shown(line) for line in _account_body_lines(account_body)]
+    if ui.color and len(account_lines) > 1:
+        account_lines[1] = _paint_usdc(ui, account_lines[1])
+    add(ui.card("Account", account_lines, tone="cyan") if ui.rich else ["Account", *account_lines])
+    proxy_state = (
+        f"running (last seen {_relative_seen(info.get('last_seen_at'))})"
+        if polling
+        else "not running"
+    )
+    project_lines = [
+        f"Mode: {account_store.mode_label(mode, kind)}",
+        f"Service address: {service}",
+        f"{'Proxy' if mode == 'proxy' else 'Service'}: {proxy_state}",
+        f"Default price: {default_text}",
+    ]
+    if info.get("last_applied_revision") is not None:
+        project_lines.append(f"Applied revision: {info.get('last_applied_revision')}")
+    add(
+        ui.card(f"Project · {project} on {machine}", project_lines, tone="cyan")
+        if ui.rich
+        else [f"Project · {project} on {machine}", *project_lines]
+    )
+    route_title = "Tools" if kind == "mcp" else "Routes"
+    route_lines = _route_status_lines(info)
+    add(ui.card(route_title, route_lines, tone="cyan") if ui.rich else [route_title, *route_lines])
+    if polling:
+        rows.append("")
+        rows.append("Status: OK.")
+    else:
+        warn = saved_notice_lines(info)
+        add(ui.card("! Proxy not running" if mode == "proxy" else "! Service not running", warn, tone="yellow") if ui.rich else warn)
+    return rows
 
 
 def _run_remote_status(console: _Console, info: dict[str, Any], *, stdout: TextIO, json_mode: bool, transport: Any = None) -> None:
     if json_mode:
         stdout.write(json.dumps(change_result(info, status="ok")) + "\n")
         return
-    # Full account cards, then stored routes for this installation. Never inspect the local proxy.
-    from satsgate.status import StatusOptions, _collect, _human_lines, _render_status
+    from satsgate.status import StatusOptions, _collect
 
+    refresh_polling(info, transport=transport)
     body = _collect(StatusOptions(account_scope=True), transport)
+    rows = render_remote_status(console.ui, info, body)
     if console.ui.rich:
-        console._write(console.stdout, _render_status(console.ui, body))
+        console._write(console.stdout, rows)
     else:
-        for line in _human_lines(body):
-            console.say(line)
-    console.say(f"Stored config for {info['project']} on {info['machine_name']}:")
-    for line in format_stored_config(info.get("config") if isinstance(info.get("config"), dict) else None):
-        console.say(line)
-    if not installation_is_polling(info.get("last_seen_at")):
-        console.say(f"{info['project']} is not polling Satsgate on {info['machine_name']}.")
-        start = start_card_text(info) or []
-        for line in start:
+        for line in rows:
             console.say(line)
 
 
@@ -477,7 +637,9 @@ def remote_project_screen(
     api_url: str | None = None,
     json_mode: bool = False,
 ) -> Any:
-    from satsgate.navigation import Exit, Goto
+    from satsgate.closing import suppress_menu
+    from satsgate.navigation import Exit, Goto, Ran
+    from satsgate.stdin_pending import read_line
 
     console = _Console(stdin, stdout, stderr, human=not json_mode, ui=Ui.for_streams(stdout, stderr, human=not json_mode))
     url = resolve_core_url(api_url)
@@ -547,7 +709,7 @@ def remote_project_screen(
             stderr.write(ui.prompt("Choose an option (1-11, command name, d for Dashboard, Enter to exit): "))
             stderr.flush()
         try:
-            answer = stdin.readline()
+            answer = read_line(stdin)
         except KeyboardInterrupt:
             stdout.write("\n")
             chosen.clear()
@@ -580,15 +742,16 @@ def remote_project_screen(
             continue
         command = rows[index][0]
         try:
-            _dispatch_chosen(command, info, console, stdout=stdout, json_mode=json_mode, transport=transport)
+            with suppress_menu():
+                _dispatch_chosen(command, info, console, stdout=stdout, json_mode=json_mode, transport=transport)
+            return Ran(0, "remote_project")
         except KeyboardInterrupt:
             stdout.write("\n")
             chosen.clear()
             return Exit(0)
         except Exception as exc:
             console.show_error(str(getattr(exc, "message", exc)))
-        info = load_remote(installation_id, api_url=url, transport=transport)
-        change = machines.last_change_line(info.get("changes") or [])
+            return Ran(1, "remote_project")
 
 
 def _dispatch_chosen(
@@ -639,17 +802,18 @@ def _dispatch_chosen(
         typed = console.ask(prompt).strip() or current
         if typed:
             change_service_url(info, typed, transport=transport)
-            print_saved_notice(console, info)
+            print_saved_notice(console, info, transport=transport)
         return
     if command == "rename":
         typed = console.ask(f"Project name [{info.get('project')}]: ").strip()
         if typed:
             rename_project(info, typed, transport=transport)
-            print_saved_notice(console, info)
+            print_saved_notice(console, info, transport=transport)
         return
     if command == "redetect":
         from satsgate.redetect import request_remote_redetect
 
+        refresh_polling(info, transport=transport)
         kind, message = request_remote_redetect(info, transport=transport)
         status = "requested" if kind == "online" else "service_not_running"
         if json_mode:
@@ -666,7 +830,8 @@ def _dispatch_chosen(
                 + "\n"
             )
             return
-        title = "Redetection requested" if kind == "online" else "! Service not running"
+        stopped = "! Proxy not running" if str(info.get("mode") or "proxy") == "proxy" else "! Service not running"
+        title = "Redetection requested" if kind == "online" else stopped
         tone = "cyan" if kind == "online" else "yellow"
         if console.ui.rich:
             lines = [message]
@@ -813,8 +978,51 @@ def _print_deploy_preview(console: _Console, info: dict[str, Any], target: str) 
     console.say(f"Deployment is run in the {info['project']} folder on {info['machine_name']}.")
 
 
+def _normalized_config(config: dict[str, Any]) -> dict[str, Any]:
+    from satsgate.catalog import to_glob
+
+    kind = "mcp" if config.get("kind") == "mcp" else "api"
+    routes = []
+    seen: set[str] = set()
+    for item in config.get("routes") or []:
+        if not isinstance(item, dict) or not item.get("path"):
+            continue
+        path = str(item["path"])
+        key = path if kind == "mcp" or not path.startswith("/") else to_glob(path)
+        if key in seen:
+            routes = [row for row in routes if row.get("path") != key]
+        seen.add(key)
+        routes.append({"path": key, "price_sats": item.get("price_sats")})
+    return {
+        "mode": config.get("mode"),
+        "kind": config.get("kind"),
+        "service_url": config.get("service_url") or None,
+        "usdc": config.get("usdc") or "off",
+        "default_price_sats": config.get("default_price_sats"),
+        "routes": routes,
+    }
+
+
+def _saved_lightning_address(info: dict[str, Any], *, transport: Any = None) -> str:
+    """The Lightning Address currently saved for the account, as status shows it."""
+    try:
+        status, body = machines.keyed(
+            info["api_url"],
+            "GET",
+            "/v1/client",
+            key=info["key"],
+            transport=transport,
+        )
+    except Exception:
+        return ""
+    if status >= 400 or not isinstance(body, dict):
+        return ""
+    return str(body.get("payee_lightning_address") or "").strip()
+
+
 def _remote_init_edit(console: _Console, info: dict[str, Any], *, transport: Any = None) -> None:
     config = _base_config(info)
+    before = _normalized_config(config)
     machine = str(info.get("machine_name") or "that machine")
     current = str(config.get("service_url") or "")
     typed = console.ask(
@@ -822,10 +1030,70 @@ def _remote_init_edit(console: _Console, info: dict[str, Any], *, transport: Any
     ).strip() or current
     if typed:
         config["service_url"] = typed
+    if typed and ("127.0.0.1" in typed or "localhost" in typed) and not info.get("this_machine"):
+        console.say(
+            f"This other machine cannot probe {typed} directly. The address is saved for {machine}."
+        )
     lightning = console.ask("Lightning Address (Enter to keep the saved one): ").strip()
+    saved_lightning = _saved_lightning_address(info, transport=transport)
+    lightning_changed = bool(lightning) and lightning != saved_lightning
+    default = config.get("default_price_sats")
+    default_text = "free" if default in {0, "free"} else ("" if default is None else str(default))
+    typed_default = console.ask(
+        f"Default price in sats (or free) [{default_text}]: " if default_text else "Default price in sats (or free): "
+    ).strip()
+    if typed_default:
+        config["default_price_sats"] = 0 if typed_default.lower() == "free" else int(typed_default)
+    edit_routes = console.ask("Edit route or tool prices? [y/N] ").strip().lower()
+    catalog = _catalog_from_config(info)
+    if config.get("default_price_sats") is not None:
+        row = catalog.find(catalog.default_target)
+        if row is not None:
+            row.price = config.get("default_price_sats")
+    if edit_routes in {"y", "yes"}:
+        def ask(prompt: str) -> str:
+            line = console.ask(prompt)
+            if line == "":
+                raise EOFError
+            return line
+
+        try:
+            price_table.review(catalog, ask, console.say, can_toggle_usdc=True, usdc_on_mode="live", ui=console.ui)
+        except (KeyboardInterrupt, EOFError):
+            console.say("Stopped. Nothing was changed.")
+            return
+        routes = []
+        default_price = config.get("default_price_sats")
+        for row in catalog.rows:
+            if row.target == catalog.default_target:
+                default_price = 0 if row.price == "free" else row.price
+                continue
+            price = 0 if row.price == "free" else row.price
+            if price is None:
+                continue
+            routes.append({"path": row.target, "price_sats": price})
+        config["routes"] = routes
+        config["default_price_sats"] = default_price
+        config["usdc"] = "on" if catalog.usdc in {"live", "on"} else catalog.usdc
+    current_usdc = str(config.get("usdc") or "off")
+    usdc_answer = console.ask(
+        f"USDC on Base (on/test/off) [{current_usdc}]: "
+    ).strip().lower()
+    if usdc_answer in {"on", "live", "yes"}:
+        config["usdc"] = "on"
+    elif usdc_answer in {"test"}:
+        config["usdc"] = "test"
+    elif usdc_answer in {"off", "no"}:
+        config["usdc"] = "off"
+    if config.get("usdc") in {"on", "live", "test"}:
+        console.say("If a USDC wallet is not connected yet, connect it from the Satsgate Dashboard with c) usdc.")
+    after = _normalized_config(config)
+    if after == before and not lightning_changed:
+        console.say("No changes.")
+        return
     _save_config(info, config, "Edited paywall", transport=transport)
     info["config"] = config
-    if lightning:
+    if lightning_changed:
         machines.keyed(
             info["api_url"],
             "POST",
@@ -834,4 +1102,4 @@ def _remote_init_edit(console: _Console, info: dict[str, Any], *, transport: Any
             transport=transport,
             json_body={"lightning_address": lightning},
         )
-    print_saved_notice(console, info)
+    print_saved_notice(console, info, transport=transport)

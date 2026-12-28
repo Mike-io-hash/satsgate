@@ -32,8 +32,8 @@ from satsgate.status import _short_evm, _usdc_plain
 from satsgate.ui import Ui
 
 _JSON_NEXT = (
-    "To turn USDC on or off for one project, open its folder and run: "
-    "satsgate price (press u), or satsgate init --usdc."
+    "To turn USDC on or off for one project, open that project's complete Project Menu from the Dashboard "
+    "and use option 2, or run satsgate price --project <name>."
 )
 
 
