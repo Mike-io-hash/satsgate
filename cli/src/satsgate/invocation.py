@@ -58,6 +58,7 @@ def python_bin(
 def set_python_bin(value: str | None) -> None:
     global _python_override
     _python_override = value
+    _refresh_maps()
 
 
 def module_prefix(python: str | None = None) -> str:

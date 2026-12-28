@@ -413,19 +413,6 @@ def test_pending_json_is_captured(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
 
 
 def test_stale_phrases_are_gone() -> None:
-    banned = (
-        "Stored config for",
-        "This machine sgm_",
-        "Open your project folder in the terminal and run:",
-        "Go to Satsgate Dashboard: press d from the Project Menu.",
-    )
-    roots = [ROOT / "cli" / "src", ROOT / "cli" / "README.md", ROOT / "README.md"]
-    hits: list[str] = []
-    for root in roots:
-        paths = [root] if root.is_file() else list(root.rglob("*.py"))
-        for path in paths:
-            text = path.read_text(encoding="utf-8")
-            for phrase in banned:
-                if phrase in text:
-                    hits.append(f"{path}: {phrase}")
-    assert hits == []
+    from test_pr115_correction_r1 import test_stale_phrases_are_gone_from_user_facing_tree
+
+    test_stale_phrases_are_gone_from_user_facing_tree()
