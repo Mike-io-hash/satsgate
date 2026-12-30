@@ -644,7 +644,9 @@ def project_screen(*, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> Any:
                 stdout.write(note + "\n")
             continue
         try:
-            with suppress_menu():
+            from satsgate.closing import project_menu_scope
+
+            with suppress_menu(), project_menu_scope():
                 code = _dispatch(rows[index][0], stdin=stdin, stdout=stdout, stderr=stderr)
             return Ran(code, "project")
         except KeyboardInterrupt:

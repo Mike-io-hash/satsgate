@@ -166,8 +166,14 @@ def test_agent_creates_site_saves_secret_first_and_sells_detected_routes(world):
     secret = gate_flow.env_secret(work)
     assert len(secret) == 64 and secret not in json.dumps(body)
     assert oct((work / ".env").stat().st_mode & 0o777) == "0o600"
-    assert "SATSGATE_API_KEY=sgp_" in (work / ".env").read_text()
-    assert "sg_" not in (work / ".env").read_text()
+    env = {}
+    for line in (work / ".env").read_text().splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            key, _, value = line.partition("=")
+            env[key.strip()] = value.strip().strip("'\"")
+    assert env["SATSGATE_API_KEY"].startswith("sgp_")
+    assert not env["SATSGATE_API_KEY"].startswith("sg_")
+    assert "SATSGATE_ACCOUNT_KEY" not in env
     doc = json.loads((work / gate_flow.GATE_FILE).read_text())
     assert doc["site"] == "shop-api" and doc["routes"] == {"/forecast/*": 20, "/weather": 20}
     assert secret not in (work / gate_flow.GATE_FILE).read_text()

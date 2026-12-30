@@ -643,6 +643,99 @@ def _reject_mcp_shadows(routes: tuple[Route, ...], free_patterns: tuple[re.Patte
                 raise ConfigError(f"route {route.name} is shadowed by route {earlier.name}")
 
 
+def _file_digest(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _repair_empty_public_base(
+    data: dict[str, object], raw_text: str, config_path: Path
+) -> dict[str, object] | None:
+    """Heal an owned YAML that enabled x402 with an empty public_base so the proxy can start."""
+    if config_path.is_symlink():
+        return None
+    from satsgate_proxy.yaml_render import owned, render_owned_yaml, start_from_text
+
+    if not owned(raw_text):
+        return None
+    server = data.get("server") if isinstance(data.get("server"), dict) else {}
+    public_base = str(server.get("public_base") or "").strip() if isinstance(server, dict) else ""
+    routes = data.get("routes") if isinstance(data.get("routes"), list) else []
+    x402_on = any(isinstance(route, dict) and route.get("x402") for route in routes)
+    if public_base or not x402_on:
+        return None
+    mode = "test" if any(
+        isinstance(route, dict) and route.get("x402") and str(route.get("x402_mode") or "") == "test"
+        for route in routes
+    ) else "live"
+    updated = json_copy(data)
+    new_server = dict(updated.get("server") or {}) if isinstance(updated.get("server"), dict) else {}
+    new_server.pop("public_base", None)
+    updated["server"] = new_server
+    new_routes = []
+    for route in updated.get("routes") or []:
+        if not isinstance(route, dict):
+            new_routes.append(route)
+            continue
+        copy = dict(route)
+        copy.pop("x402", None)
+        copy.pop("x402_mode", None)
+        new_routes.append(copy)
+    updated["routes"] = new_routes
+    try:
+        text = render_owned_yaml(
+            updated,
+            start=start_from_text(raw_text, config_path.name),
+            config_name=config_path.name,
+        )
+        tmp = config_path.with_name(config_path.name + ".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(config_path)
+    except OSError:
+        log.warning("could not rewrite %s while pausing USDC without a public URL", config_path)
+        return None
+    _record_healed_pending(config_path, raw_text, mode)
+    log.warning(
+        "Recovered satsgate-proxy.yaml: USDC was enabled without a public URL, so x402 is paused until a public HTTPS URL is set."
+    )
+    return updated
+
+
+def json_copy(data: dict[str, object]) -> dict[str, object]:
+    import json
+
+    return json.loads(json.dumps(data))
+
+
+def _record_healed_pending(config_path: Path, raw_text: str, mode: str) -> None:
+    state_path = config_path.parent / ".satsgate" / "sync-state.json"
+    if not state_path.is_file() or state_path.is_symlink():
+        return
+    import json
+
+    try:
+        loaded = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        loaded = {}
+    state = loaded if isinstance(loaded, dict) else {}
+    previous = state.get("digest")
+    pre_digest = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
+    state["sync_warning"] = "usdc_needs_public_url"
+    state["pending_usdc_mode"] = mode
+    if previous == pre_digest:
+        after = _file_digest(config_path)
+        if after:
+            state["digest"] = after
+    tmp = state_path.with_name("sync-state.json.tmp")
+    try:
+        tmp.write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
+        tmp.replace(state_path)
+    except OSError:
+        return
+
+
 def _repair_duplicate_routes(data: dict[str, object]) -> dict[str, object] | None:
     routes = data.get("routes")
     if not isinstance(routes, list):
@@ -864,6 +957,9 @@ def load_settings(path: str | Path, *, env_file: str | Path | None = None) -> Se
             tmp.replace(config_path)
         except OSError:
             log.warning("collapsed duplicate routes in memory; could not rewrite %s", config_path)
+    healed = _repair_empty_public_base(data, raw_text, config_path)
+    if healed is not None:
+        data = healed
     if env_file is None:
         return settings_from_mapping(data)
     from satsgate_proxy.dotenv import read_dotenv

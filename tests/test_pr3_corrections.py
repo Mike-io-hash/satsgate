@@ -497,7 +497,7 @@ def test_usdc_toggle_turns_live_on_from_off(tmp_path: Path, monkeypatch: pytest.
         buf, err = Buf(tty=True), Buf()
         code = run_price(
             PriceOptions(cwd=work, json_mode=False),
-            stdin=Scripted(["u\n", "\n"], tty=True),
+            stdin=Scripted(["u\n", "\n", "https://api.example.com\n"], tty=True),
             stdout=buf,
             stderr=err,
             transport=transport,

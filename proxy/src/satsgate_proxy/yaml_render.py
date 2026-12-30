@@ -181,7 +181,7 @@ def render_init_yaml(
     """Render the init YAML, including the checksum line."""
     free_rows = free_rows or set()
     server = "server:\n  host: 127.0.0.1\n  port: 8080\n"
-    if usdc != "off":
+    if public_base.strip():
         server += f"  public_base: {json.dumps(public_base)}\n"
     head = (
         "# satsgate-proxy config written by `satsgate init`.\n"

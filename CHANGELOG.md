@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+CLI `satsgate` 0.19.5, `satsgate-proxy` 0.22.4, and core 0.23.5. Adjustments from the Windows and Linux retest of CLI 0.19.4. `satsgate-sdk` stays at 0.12.2. `satsgate-mcp` stays at 0.15.2. Hosted gate stays at 0.15.9.
+
+### Added
+- Core stores optional `public_url` on schema 1. Older CLIs and proxies that omit the field keep the stored value.
+- Proxy mode can set the public URL from `satsgate price`, the price editor (`url=https://...`), and `satsgate price --public-url`.
+- When USDC is on without a public URL, local and remote `status` show `USDC pending` and keep Lightning healthy.
+
+### Fixed
+- Enabling USDC without a public URL no longer writes `public_base: ""` with `x402: true`, and a later price edit no longer turns USDC off.
+- An owned proxy config that already has that broken pair is healed on proxy start so Lightning keeps working.
+
+## [0.23.4] - 2026-12-30
+
 CLI `satsgate` 0.19.4, `satsgate-proxy` 0.22.3, and core 0.23.4. Adjustments from the Windows and Linux retest of CLI 0.19.3. `satsgate-sdk` stays at 0.12.2. `satsgate-mcp` stays at 0.15.2. Hosted gate stays at 0.15.9.
 
 ### Added

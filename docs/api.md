@@ -684,8 +684,10 @@ Document schema 1, at most 64 KiB:
 {"schema": 1, "mode": "proxy", "kind": "api", "service_url": "http://127.0.0.1:8001", "usdc": "off", "routes": [{"path": "/rates", "price_sats": 20}], "default_price_sats": 20, "detection": "ok"}
 ```
 
-- `GET /v1/installations/{id}/config?since_revision=3` returns `changed: false` when the revision matches. An installation key may pass `applied_revision` and `redetect_done=1`.
-- `PUT /v1/installations/{id}/config` with `{"config": {...}, "base_revision": 3, "summary": "20 sats on /rates"}`. The last saved change wins. An older `base_revision` still saves and returns `overwrote_newer: true`.
+Optional public_url (http:// or https:// origin with no path, query, or fragment; at most 2048 characters) sets server.public_base on proxy installations; omitting it on `PUT` keeps the stored value.
+
+- `GET /v1/installations/{id}/config?since_revision=3` returns `changed: false` when the revision matches. An installation key may pass applied_revision, sync_warning, and redetect_done=1.
+- `PUT /v1/installations/{id}/config` with `{"config": {...}, "base_revision": 3, "summary": "20 sats on /rates"}`. The last saved change wins. An older `base_revision` still saves and returns `overwrote_newer: true`. With if_revision_matches: true, a changed revision returns 409 revision_conflict instead of overwriting.
 - `POST /v1/installations/{id}/redetect` stores a redetect request. The installation sees it on the next config read.
 - `GET /v1/installations/{id}/changes` returns recent changes, newest first, for a line such as `Last change: 20 sats on /rates · 23 Dec 00:30 · from notebook`.
 

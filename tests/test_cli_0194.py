@@ -164,8 +164,8 @@ def test_r9_stopped_status_uses_real_folder() -> None:
     }
     rendered = "\n".join(render_remote_status(ui, info, body))
     visible = strip_ansi(rendered)
-    assert "Sync: prices applied · USDC waiting for a public URL" in visible
-    assert "(server.public_base)" in visible
+    assert "USDC pending" in visible
+    assert "Public URL: not set" in visible
     assert YELLOW in rendered
     assert "Applied revision:" not in visible
     card = ui.card("! Proxy not running", lines, tone="yellow")
@@ -202,7 +202,7 @@ def test_h1_docs_and_compose(tmp_path: Path) -> None:
     anywhere = (root / "docs" / "deploy-anywhere.md").read_text(encoding="utf-8")
     assert "## Without Docker (systemd)" in anywhere
     assert "WorkingDirectory=/path/to/your-project-folder" in anywhere
-    assert "ghcr.io/mike-io-hash/satsgate-proxy:0.22.3" in anywhere
+    assert "ghcr.io/mike-io-hash/satsgate-proxy:0.22.4" in anywhere
     assert "0.21.2" not in anywhere
     readme = (root / "cli" / "README.md").read_text(encoding="utf-8")
     assert "docker compose -f docker-compose.satsgate.yml up -d" in readme
@@ -217,10 +217,6 @@ def test_h1_docs_and_compose(tmp_path: Path) -> None:
 def test_b2_usdc_note_respects_off_and_first_enable() -> None:
     from satsgate.remote_project import _usdc_public_url_note
 
-    note = (
-        "Note: Lightning prices apply right away. USDC on the proxy also needs "
-        "server.public_base (your public HTTPS URL) in satsgate-proxy.yaml."
-    )
     assert (
         _usdc_public_url_note(
             {
@@ -241,7 +237,7 @@ def test_b2_usdc_note_respects_off_and_first_enable() -> None:
                 "last_sync_warning": None,
             }
         )
-        == note
+        is None
     )
 
 
@@ -276,7 +272,7 @@ def test_b3_place_file_updates_legacy_compose_and_protects_edits(tmp_path: Path)
     yaml_path.write_text("routes: []\n", encoding="utf-8")
     compose = tmp_path / "docker-compose.satsgate.yml"
     legacy = render_compose(yaml_path, tmp_path, include_restart=False).replace(
-        "ghcr.io/mike-io-hash/satsgate-proxy:0.22.3",
+        "ghcr.io/mike-io-hash/satsgate-proxy:0.22.4",
         "ghcr.io/mike-io-hash/satsgate-proxy:0.22.2",
     )
     compose.write_text(legacy, encoding="utf-8")
@@ -294,7 +290,7 @@ def test_b3_place_file_updates_legacy_compose_and_protects_edits(tmp_path: Path)
     assert placed == compose
     assert run.files["docker-compose.satsgate.yml"] == "updated"
     updated = compose.read_text(encoding="utf-8")
-    assert "0.22.3" in updated
+    assert "0.22.4" in updated
     assert "restart: unless-stopped" in updated
 
     edited = updated.replace("127.0.0.1:8080:8080", "127.0.0.1:9090:8080")

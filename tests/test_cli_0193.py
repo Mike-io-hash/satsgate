@@ -391,7 +391,7 @@ def test_update_prints_progress_before_lookup(monkeypatch: pytest.MonkeyPatch) -
             platform="linux",
             public=lambda: {"method": "pip"},
         ),
-        versions={"satsgate": "0.19.4"},
+        versions={"satsgate": "0.19.5"},
     )
     assert "Checking for Satsgate updates..." in stdout.getvalue()
     assert stdout.getvalue().index("Checking for Satsgate updates...") == 0 or "Checking for Satsgate updates..." in stdout.getvalue()

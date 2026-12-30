@@ -203,6 +203,7 @@ class ConfigWriteIn(BaseModel):
     base_revision: int | None = None
     summary: str | None = None
     project_folder: str | None = None
+    if_revision_matches: bool = False
 
 
 def _core():
@@ -865,6 +866,7 @@ def v1_installation_config_put(
             machine_name=machine_name,
             kind=kind,
             project_folder=body.project_folder,
+            if_revision_matches=bool(body.if_revision_matches),
         )
     except MachineError as exc:
         return _error(exc)
