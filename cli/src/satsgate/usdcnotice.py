@@ -109,12 +109,15 @@ def update_cmd_for_machine(info: dict[str, Any]) -> str:
     return f"{prefix} update"
 
 
-def http_note_outside(*, remote: bool = False) -> str:
+def http_note_outside(*, remote: bool = False, project: str | None = None) -> str:
     if in_project_menu():
         return (
             "Note: external USDC buyers typically need a public https:// URL. "
             "You can update it anytime in 2) price with url=https://your-api.example"
         )
     cli = invocation.cli()
-    cmd = f"{cli} price --public-url https://your-api.example"
+    if remote:
+        cmd = f"{cli} price --project {project or 'this-project'} --public-url https://your-api.example"
+    else:
+        cmd = f"{cli} price --public-url https://your-api.example"
     return f"Note: external USDC buyers typically need a public https:// URL. You can update it anytime with: {cmd}"

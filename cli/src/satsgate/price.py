@@ -324,11 +324,25 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
     if pending or (x402_on and not table.public_url):
         mode = pending if pending in {"live", "test"} else ("test" if table.usdc == "test" else "live")
         if pending == "unknown":
-            mode = _resolve_unknown_pending(root)
-            if mode is None:
-                mode = "live"
-        table.usdc = mode if mode in {"live", "test"} else "live"
-        table.usdc_pending = True
+            resolved = _resolve_unknown_pending(root)
+            if resolved == "off":
+                table.usdc = "off"
+                table.usdc_pending = False
+                table.usdc_unknown = False
+                mode = "off"
+            elif resolved in {"live", "test"}:
+                mode = resolved
+                table.usdc = mode
+                table.usdc_pending = True
+            else:
+                table.usdc_unknown = True
+                table.usdc_pending = True
+                if table.usdc == "off":
+                    table.usdc = "live"
+                mode = table.usdc
+        else:
+            table.usdc = mode if mode in {"live", "test"} else "live"
+            table.usdc_pending = True
     core = data.get("core") or {}
     upstream = (data.get("upstream") or {}).get("base_url") or ""
     mcp_path = data["routes"][0].get("path") if table.kind == "mcp" else "/mcp"
@@ -463,7 +477,7 @@ def _wants_editor(options: PriceOptions, stdout: TextIO, stdin: TextIO) -> bool:
     return (
         not options.changes
         and options.default is None
-        and not options.public_url
+        and options.public_url is None
         and not options.dry_run
         and not options.json_mode
         and _tty(stdout)
@@ -479,7 +493,7 @@ def _overlay_docker_core_state(root: Path, target: _Target, *, transport: Any = 
         return
     try:
         from satsgate.coreurl import resolve_core_url
-        from satsgate.machine_store import read_session_key
+        from satsgate.machine_store import read_machine, read_session_key
         from satsgate.machines import _installation_id_for, keyed
 
         key = read_session_key() or account_store.read_account_key() or _project_key(root)
@@ -487,7 +501,11 @@ def _overlay_docker_core_state(root: Path, target: _Target, *, transport: Any = 
             return
         recorded = account_store.read_project(root) or {}
         project = str(recorded.get("name") or root.name)
-        found = _installation_id_for(resolve_core_url(), key, project=project, machine_id=None, transport=transport)
+        machine = read_machine()
+        machine_id = int(machine["id"]) if machine and machine.get("id") is not None else None
+        found = _installation_id_for(
+            resolve_core_url(), key, project=project, machine_id=machine_id, transport=transport
+        )
         if found is None:
             return
         status, body = keyed(
@@ -618,8 +636,11 @@ def _record_pending_state(root: Path, path: Path, table: price_table.Catalog, *,
         record_digest(root, path, sync_warning="", pending_usdc_mode=None)
         return
     if pending:
-        mode = "test" if table.usdc == "test" else "live"
-        record_digest(root, path, sync_warning="usdc_needs_public_url", pending_usdc_mode=mode)
+        if getattr(table, "usdc_unknown", False):
+            record_digest(root, path, sync_warning="usdc_needs_public_url")
+        else:
+            mode = "test" if table.usdc == "test" else "live"
+            record_digest(root, path, sync_warning="usdc_needs_public_url", pending_usdc_mode=mode)
         table.usdc_pending = True
         return
     record_digest(root, path, sync_warning="", pending_usdc_mode=None)
@@ -637,30 +658,21 @@ def _print_local_save_notices(
     live: bool,
 ) -> None:
     from satsgate.publicurl import OLD_CORE_LOCAL, UPLOAD_FAIL_OFF, UPLOAD_FAIL_PENDING, UPLOAD_FAIL_URL
-    from satsgate.syncstate import record_digest
     from satsgate.usdcnotice import pending_hint, yaml_owned
 
     status = getattr(upload, "status", "ok")
     test_mode = target.table.usdc == "test"
     hint = pending_hint(test_mode=test_mode, remote=False, owned_yaml=yaml_owned(root, target.path.name))
+    _record_failed_upload(root, target, pending=pending, url_changed=url_changed, turned_off=turned_off, upload=upload)
     if status == "failed":
         if pending:
-            record_digest(
-                root,
-                target.path,
-                sync_warning="usdc_needs_public_url",
-                pending_usdc_mode="test" if test_mode else "live",
-                pending_upload=True,
-            )
             _say_yellow(console, UPLOAD_FAIL_PENDING)
             _say_yellow(console, hint)
             return
         if url_changed:
-            record_digest(root, target.path, sync_warning="", pending_usdc_mode=None, pending_upload=True)
             _say_yellow(console, UPLOAD_FAIL_URL)
             return
         if turned_off:
-            record_digest(root, target.path, sync_warning="", pending_usdc_mode=None, pending_upload=True)
             _say_yellow(console, UPLOAD_FAIL_OFF)
             return
     if status == "old_core_public_url" and url_changed:
@@ -674,9 +686,24 @@ def _print_local_save_notices(
         console.say(LIVE_SAVED)
 
 
+def _record_failed_upload(root: Path, target: _Target, *, pending: bool, url_changed: bool, turned_off: bool, upload) -> None:
+    from satsgate.syncstate import record_digest
+
+    if getattr(upload, "status", "ok") != "failed":
+        return
+    test_mode = target.table.usdc == "test"
+    if pending:
+        kwargs: dict[str, Any] = {"sync_warning": "usdc_needs_public_url", "pending_upload": True}
+        if not getattr(target.table, "usdc_unknown", False):
+            kwargs["pending_usdc_mode"] = "test" if test_mode else "live"
+        record_digest(root, target.path, **kwargs)
+        return
+    if url_changed or turned_off:
+        record_digest(root, target.path, sync_warning="", pending_usdc_mode=None, pending_upload=True)
+
+
 def _say_yellow(console: _Console, text: str) -> None:
     if console.ui.rich:
-        console._raw(console.stderr if hasattr(console, "stderr") else console.stdout)
         writer = console._raw(console.stdout)
         writer.write(console.ui.paint("yellow", invocation.localize(text)) + "\n")
     else:
@@ -740,8 +767,10 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
         old = before.public_url or "not set"
         new = target.table.public_url or "not set"
         changed_lines.append(f"Public URL: {old} -> {new}")
-    if before.usdc != target.table.usdc or before.usdc_pending != target.table.usdc_pending or (
-        before.usdc != "off" and not before.public_url and target.table.public_url
+    if target.mode == "proxy" and (
+        before.usdc != target.table.usdc
+        or before.usdc_pending != target.table.usdc_pending
+        or (before.usdc != "off" and not before.public_url and target.table.public_url)
     ):
         changed_lines.append(_usdc_transition(before, target.table))
     if console.ui.rich and changed_lines:
@@ -756,9 +785,15 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
         explicit_usdc_off=target.table.usdc == "off",
     )
     _warn_running(target, console, transport=None)
-    pending = target.table.allow_public_url and target.table.usdc != "off" and not target.table.public_url
+    pending = target.mode == "proxy" and target.table.allow_public_url and target.table.usdc != "off" and not target.table.public_url
     live = _applies_live(target, target.path.parent, None)
-    if live or pending:
+    turned_off = bool(before.usdc_pending) and target.table.usdc == "off"
+    if not live:
+        command = target.restart
+        console.say(
+            f"Redeploy to apply it: {command}" if command.startswith(("fly deploy ", cf_deploy.DEPLOY)) else command
+        )
+    if target.mode == "proxy":
         _print_local_save_notices(
             console,
             target,
@@ -766,25 +801,11 @@ def _review_prices(target: _Target, console: _Console, stdin: TextIO, file_name:
             upload,
             url_changed=before.public_url != target.table.public_url,
             pending=pending,
-            turned_off=before.usdc != "off" and target.table.usdc == "off",
+            turned_off=turned_off,
             live=live,
         )
-    else:
-        command = target.restart
-        console.say(
-            f"Redeploy to apply it: {command}" if command.startswith(("fly deploy ", cf_deploy.DEPLOY)) else command
-        )
-        if pending:
-            from satsgate.usdcnotice import pending_hint, yaml_owned
-
-            _say_yellow(
-                console,
-                pending_hint(
-                    test_mode=target.table.usdc == "test",
-                    remote=False,
-                    owned_yaml=yaml_owned(target.path.parent, target.path.name),
-                ),
-            )
+    elif live:
+        console.say(LIVE_SAVED)
     emit_menu(console)
     return 0
 
@@ -871,7 +892,7 @@ def run_price(
         target = _locate(root, options)
         _overlay_docker_core_state(root, target, transport=transport)
         body.update(mode=target.mode, kind=target.kind, file=target.label or target.path.name)
-        if options.public_url:
+        if options.public_url is not None:
             if target.mode != "proxy":
                 raise _Stop("public_url_proxy_only", "--public-url only applies to proxy mode.", 2, "usage")
             from satsgate.publicurl import complete_public_url, INVALID_PUBLIC_URL
@@ -888,7 +909,8 @@ def run_price(
                     raise _Stop("usdc_mode_unknown", UNKNOWN_MODE, 3, "failed")
             target.table.public_url = completed
             target.table.usdc_pending = False
-        wants_change = bool(options.changes) or options.default is not None or bool(options.public_url)
+            target.table.usdc_unknown = False
+        wants_change = bool(options.changes) or options.default is not None or options.public_url is not None
         unknown = _undetected_routes(target.table, options.changes) if wants_change else []
         if wants_change:
             try:
@@ -896,11 +918,23 @@ def run_price(
             except price_table.CatalogError as exc:
                 raise _Stop("bad_price", str(exc), 2, "usage", file=target.path.name) from None
             changed = any(item["before"] != item["after"] or item.get("removed") for item in body["changes"])
-            url_changed = bool(options.public_url)
+            url_changed = options.public_url is not None
+            upload = None
             if (changed or url_changed) and not options.dry_run:
                 files.atomic_write(target.path, target.write(target.table), mode=0o644)
                 _record_pending_state(root, target.path, target.table)
-                _upload_local_config(root, transport=transport, explicit_usdc_off=target.table.usdc == "off")
+                upload = _upload_local_config(root, transport=transport, explicit_usdc_off=target.table.usdc == "off")
+                pending_now = target.mode == "proxy" and target.table.usdc != "off" and not target.table.public_url
+                _record_failed_upload(
+                    root,
+                    target,
+                    pending=pending_now,
+                    url_changed=url_changed,
+                    turned_off=False,
+                    upload=upload,
+                )
+                body["_upload"] = upload
+                body["_url_changed"] = url_changed
             changed = changed or url_changed
             body["status"] = "unchanged" if not changed else ("dry_run" if options.dry_run else "updated")
             live = changed and not options.dry_run and _applies_live(target, root, transport)
@@ -953,6 +987,8 @@ def run_price(
         body["pinned"] = pinned
     route_notes = body.pop("_route_notes", None) or []
     restart_note = body.pop("_restart_note", None)
+    upload = body.pop("_upload", None)
+    url_changed = bool(body.pop("_url_changed", False))
     if not human:
         stdout.write(json.dumps(body) + "\n")
         return int(body["exit_code"])
@@ -987,16 +1023,8 @@ def run_price(
     if body["status"] in {"shown", "updated", "dry_run", "unchanged"}:
         shown_lines.append(f"Prices in {body['file']} ({body['mode']}, {'MCP tools' if body['kind'] == 'mcp' else 'HTTP routes'}):")
     table = price_table.table_lines(target.table)
+    painted = _paint_price_table(console, table) if console.ui.rich else table
     if console.ui.rich:
-        painted = []
-        for line in table:
-            if "USDC on Base:" in line:
-                prefix, _, value = line.partition("USDC on Base:")
-                value = value.strip()
-                color = "green" if value == "on" else ("red" if value == "off" else "cyan")
-                painted.append(prefix + console.ui.paint("cyan", "USDC on Base:") + " " + console.ui.paint(color, value))
-            else:
-                painted.append(line)
         if shown_lines:
             console._write(console.stdout, console.ui.card("Prices", shown_lines + painted, tone="cyan"))
         else:
@@ -1013,7 +1041,34 @@ def run_price(
         console.say(
             f"{count} listed {word} keep their price; only routes that are not listed now cost {options.default} sats."
         )
-    if body["status"] == "updated" and not body["restart_required"] and body.get("restart_command") is None and _project_key(root):
+    if body["status"] == "updated" and target.mode == "proxy":
+        pending = bool(target.table.usdc != "off" and not target.table.public_url)
+        live = not body["restart_required"] and body.get("restart_command") is None and _project_key(root) and _applies_live(target, root, transport)
+        if body["restart_required"]:
+            command = body["restart_command"]
+            console.say(
+                f"Redeploy to apply it: {command}" if command.startswith(("fly deploy ", cf_deploy.DEPLOY)) else command
+            )
+        if upload is not None:
+            _print_local_save_notices(
+                console,
+                target,
+                root,
+                upload,
+                url_changed=url_changed,
+                pending=pending,
+                turned_off=False,
+                live=bool(live),
+            )
+        elif live and not pending:
+            console.say(LIVE_SAVED)
+        if url_changed and target.table.public_url:
+            from satsgate.publicurl import http_or_loopback_note
+            from satsgate.usdcnotice import http_note_outside
+
+            if http_or_loopback_note(target.table.public_url):
+                _say_yellow(console, http_note_outside(remote=False))
+    elif body["status"] == "updated" and not body["restart_required"] and body.get("restart_command") is None and _project_key(root):
         if _applies_live(target, root, transport):
             console.say(LIVE_SAVED)
     elif body["restart_required"]:

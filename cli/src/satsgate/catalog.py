@@ -80,6 +80,7 @@ class Catalog:
     usdc_pending: bool = False
     allow_public_url: bool = False
     infer_pending: bool = True
+    usdc_unknown: bool = False
 
     @property
     def default_target(self) -> str:
@@ -1032,7 +1033,14 @@ def _paint_usdc_line(line: str, ui: Any) -> str:
     return prefix + ui.paint("cyan", "USDC on Base:") + " " + ui.paint(color, value)
 
 
-def _ask_public_url(ask: Callable[[str], str], say: Callable[[str], None], ui: Any = None) -> str | None:
+def _ask_public_url(
+    ask: Callable[[str], str],
+    say: Callable[[str], None],
+    ui: Any = None,
+    *,
+    remote: bool = False,
+    project: str | None = None,
+) -> str | None:
     """Return a completed URL, empty string to leave for later, or None when cancelled."""
     from satsgate.publicurl import (
         INVALID_PUBLIC_URL_PROMPT,
@@ -1065,9 +1073,9 @@ def _ask_public_url(ask: Callable[[str], str], say: Callable[[str], None], ui: A
             continue
         note = http_or_loopback_note(completed)
         if note:
-            from satsgate.publicurl import EDITOR_HTTP_NOTE
+            from satsgate.usdcnotice import http_note_outside
 
-            say(EDITOR_HTTP_NOTE)
+            say(http_note_outside(remote=remote, project=project))
         return completed
 
 

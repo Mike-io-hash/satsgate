@@ -97,7 +97,7 @@ def pending_usdc_mode(root: Path, *, yaml_data: dict[str, Any] | None = None) ->
                 import yaml
 
                 loaded = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except (OSError, ValueError, yaml.YAMLError):
                 loaded = None
             yaml_data = loaded if isinstance(loaded, dict) else None
     if _yaml_has_live_usdc(yaml_data):

@@ -3784,19 +3784,53 @@ def _store_installation_config(run: _Run) -> None:
             modes.save_detection(root, state, saved_url)
         from satsgate.machines import store_project_config_result
 
-        store_project_config_result(
+        explicit_off = bool(
+            run.options is not None
+            and getattr(run.options, "usdc", None) == "off"
+            and not getattr(run, "usdc_pending_public_url", False)
+        )
+        result = store_project_config_result(
             run.api_url,
             run.account_key,
             root,
             installation_id=run.installation_id,
             transport=run.sdk_transport,
+            explicit_usdc_off=explicit_off,
         )
+        run._upload_result = result
+        if getattr(result, "status", "") == "failed" and (run.mode or "proxy") == "proxy":
+            pending = bool(getattr(run, "usdc_pending_public_url", False))
+            previous = str(getattr(run, "explicit_public", None) or "")
+            current = str((run.options.public_url if run.options is not None else None) or "")
+            url_changed = bool(current) and current != previous
+            turned_off = explicit_off
+            if pending or url_changed or turned_off:
+                _record_init_upload_failure(
+                    root,
+                    pending=pending,
+                    url_changed=url_changed,
+                    turned_off=turned_off,
+                    mode=getattr(run, "usdc_pending_mode", None),
+                )
     except Exception:
+        run._upload_result = None
         return
 
 
 def _finish_success(run: _Run, console: _Console) -> None:
     _store_installation_config(run)
+    result = getattr(run, "_upload_result", None)
+    if result is not None and (run.mode or "proxy") == "proxy":
+        previous = str(getattr(run, "explicit_public", None) or "")
+        current = str((run.options.public_url if run.options is not None else None) or "")
+        _print_init_upload_notice(
+            console,
+            result,
+            pending=bool(getattr(run, "usdc_pending_public_url", False)),
+            url_changed=bool(current) and current != previous,
+            turned_off=bool(run.options is not None and getattr(run.options, "usdc", None) == "off"),
+            test_mode=getattr(run, "usdc_pending_mode", None) == "test",
+        )
     if run.account_key:
         run.account = {
             "client_id": run.client_id,
@@ -5508,13 +5542,66 @@ def _summarize_hosted_gate(
         console.say(f"Run {invocation.cli()} status to see what is left.")
 
 
-def _upload_after_usdc(run: _Run, root: Path, *, explicit_off: bool = False) -> None:
+def _print_init_upload_notice(
+    console: _Console | None,
+    result: Any,
+    *,
+    pending: bool,
+    url_changed: bool,
+    turned_off: bool,
+    test_mode: bool,
+) -> None:
+    if console is None or not console.human:
+        return
+    from satsgate.publicurl import OLD_CORE_LOCAL, UPLOAD_FAIL_OFF, UPLOAD_FAIL_PENDING, UPLOAD_FAIL_URL
+    from satsgate.usdcnotice import pending_hint
+
+    status = getattr(result, "status", "ok")
+    if status == "failed":
+        if pending:
+            console.say(UPLOAD_FAIL_PENDING)
+            console.say(pending_hint(test_mode=test_mode, remote=False))
+        elif url_changed:
+            console.say(UPLOAD_FAIL_URL)
+        elif turned_off:
+            console.say(UPLOAD_FAIL_OFF)
+        return
+    if status == "old_core_public_url" and url_changed:
+        console.say(OLD_CORE_LOCAL)
+
+
+def _record_init_upload_failure(root: Path, *, pending: bool, url_changed: bool, turned_off: bool, mode: str | None) -> None:
+    from satsgate.syncstate import record_digest
+
+    yaml_path = root / "satsgate-proxy.yaml"
+    if not yaml_path.is_file():
+        return
+    if pending:
+        kwargs: dict[str, Any] = {"sync_warning": "usdc_needs_public_url", "pending_upload": True}
+        if mode in {"live", "test"}:
+            kwargs["pending_usdc_mode"] = mode
+        record_digest(root, yaml_path, **kwargs)
+    elif url_changed or turned_off:
+        record_digest(root, yaml_path, sync_warning="", pending_usdc_mode=None, pending_upload=True)
+
+
+def _upload_after_usdc(
+    run: _Run,
+    root: Path,
+    *,
+    explicit_off: bool = False,
+    console: _Console | None = None,
+    pending: bool = False,
+    url_changed: bool = False,
+    turned_off: bool = False,
+    mode: str | None = None,
+) -> None:
     if not run.api_url or not run.account_key:
         return
     from satsgate.machines import store_project_config_result
 
     try:
-        store_project_config_result(
+        result = store_project_config_result(
             run.api_url,
             run.account_key,
             root,
@@ -5523,7 +5610,84 @@ def _upload_after_usdc(run: _Run, root: Path, *, explicit_off: bool = False) -> 
             explicit_usdc_off=explicit_off,
         )
     except Exception:
+        result = None
+    if result is None or getattr(result, "status", "") == "failed":
+        if (run.options is None or (run.options.mode or run.mode or "proxy") == "proxy") and (
+            pending or url_changed or turned_off
+        ):
+            _record_init_upload_failure(root, pending=pending, url_changed=url_changed, turned_off=turned_off, mode=mode)
+            _print_init_upload_notice(
+                console,
+                result or type("R", (), {"status": "failed"})(),
+                pending=pending,
+                url_changed=url_changed,
+                turned_off=turned_off,
+                test_mode=mode == "test",
+            )
         return
+    _print_init_upload_notice(
+        console,
+        result,
+        pending=pending,
+        url_changed=url_changed,
+        turned_off=turned_off,
+        test_mode=mode == "test",
+    )
+
+
+def _prompt_focused_public_url(
+    options: InitOptions,
+    console: _Console,
+    run: _Run,
+    root: Path,
+    existing: _Existing,
+    request: str,
+    *,
+    wallet_just_connected: bool,
+) -> str | None:
+    """Return 'saved', 'pending', or None when the user stopped."""
+    if not (
+        console.human
+        and (options.mode or run.mode or "proxy") == "proxy"
+        and not options.public_url
+        and not existing.public_base
+    ):
+        return "saved"
+    from satsgate.catalog import _ask_public_url
+
+    try:
+        chosen_url = _ask_public_url(console.ask, console.say, console.ui)
+    except (KeyboardInterrupt, EOFError):
+        chosen_url = None
+    if chosen_url is None:
+        if wallet_just_connected:
+            console.say("Stopped. Your wallet is connected, and the proxy config was not changed.")
+        else:
+            console.say("Stopped. Nothing was changed.")
+        return None
+    if chosen_url:
+        options.public_url = chosen_url
+        return "saved"
+    from satsgate.syncstate import record_digest
+    from satsgate.usdcnotice import pending_hint
+
+    run.x402 = False
+    run.usdc_status = "off"
+    run.usdc_mode = None
+    run.usdc_pending_public_url = True
+    run.usdc_pending_mode = request
+    yaml_path = _yaml_path(root, options)
+    if yaml_path.is_file():
+        record_digest(
+            root,
+            yaml_path,
+            sync_warning="usdc_needs_public_url",
+            pending_usdc_mode=request,
+        )
+    _upload_after_usdc(run, root, console=console, pending=True, mode=request)
+    console.say(pending_hint(test_mode=request == "test", remote=False))
+    console.say("Ready.")
+    return "pending"
 
 
 def _store_usdc_mode(options: InitOptions, root: Path, existing: _Existing, api_url: str, mode: str) -> None:
@@ -5573,51 +5737,30 @@ def _focused_usdc(
             yaml_path = _yaml_path(root, options)
             if yaml_path.is_file():
                 record_digest(root, yaml_path, sync_warning="", pending_usdc_mode=None)
-            _upload_after_usdc(run, root, explicit_off=True)
+            _upload_after_usdc(run, root, explicit_off=True, console=console, turned_off=True, mode="off")
             console.say("USDC is off.")
             console.say("Ready.")
             return True
         if info.get("payee_evm_verified"):
             run.evm_verified = True
+            outcome = _prompt_focused_public_url(
+                options, console, run, root, existing, request, wallet_just_connected=False
+            )
+            if outcome is None:
+                return True
+            if outcome == "pending":
+                return True
             run.usdc_status = "on"
             run.usdc_mode = request
             run.x402 = True
-            if (
-                console.human
-                and (options.mode or run.mode or "proxy") == "proxy"
-                and not options.public_url
-                and not existing.public_base
-            ):
-                from satsgate.catalog import _ask_public_url
-
-                try:
-                    chosen_url = _ask_public_url(console.ask, console.say, console.ui)
-                except (KeyboardInterrupt, EOFError):
-                    console.say("Stopped. Nothing was changed.")
-                    return True
-                if chosen_url is None:
-                    console.say("Stopped. Nothing was changed.")
-                    return True
-                if chosen_url:
-                    options.public_url = chosen_url
-                else:
-                    from satsgate.syncstate import record_digest
-
-                    run.usdc_pending_public_url = True
-                    run.usdc_pending_mode = request
-                    yaml_path = _yaml_path(root, options)
-                    if yaml_path.is_file():
-                        record_digest(
-                            root,
-                            yaml_path,
-                            sync_warning="usdc_needs_public_url",
-                            pending_usdc_mode=request,
-                        )
-                    _upload_after_usdc(run, root)
-                    console.say("Ready.")
-                    return True
             _store_usdc_mode(options, root, existing, run.api_url, request)
-            _upload_after_usdc(run, root)
+            _upload_after_usdc(
+                run,
+                root,
+                console=console,
+                url_changed=bool(options.public_url) and options.public_url != existing.public_base,
+                mode=request,
+            )
             console.say("Wallet connected. USDC is on.")
             console.say("Ready.")
             return True
@@ -5647,11 +5790,24 @@ def _focused_usdc(
                     pass
         if _wait_for_wallet(console, client, int(link.get("expires_at") or 0), run=run):
             run.evm_verified = True
+            outcome = _prompt_focused_public_url(
+                options, console, run, root, existing, request, wallet_just_connected=True
+            )
+            if outcome is None:
+                return True
+            if outcome == "pending":
+                return True
             run.usdc_status = "on"
             run.usdc_mode = request
             run.x402 = True
             _store_usdc_mode(options, root, existing, run.api_url, request)
-            _upload_after_usdc(run, root)
+            _upload_after_usdc(
+                run,
+                root,
+                console=console,
+                url_changed=bool(options.public_url) and options.public_url != existing.public_base,
+                mode=request,
+            )
             console.say("Ready.")
         elif run.payee_flagged:
             run.error_spoken = True
@@ -6653,27 +6809,18 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 if run.status == "redetect_failed":
                     _mark(run, root, _yaml_path(root, options), "unchanged", restricted=True)
                 return
-            mode = _decide_usdc(
-                run, root, console, client, options, request, table.usdc, automatic=existing.state != "own" or request is not None
-            )
-            if mode is None:
-                return
-            table.usdc = mode
-            table.public_url = (options.public_url or existing.public_base or "") or ""
-            run.kept_usdc = existing.state == "own" and request is None and mode != "off"
             pending_existing = None
+            yaml_now = None
             try:
                 from satsgate.syncstate import pending_usdc_mode
 
-                pending_existing = pending_usdc_mode(root)
+                yaml_path_now = _yaml_path(root, options)
+                if yaml_path_now.is_file():
+                    yaml_now = yaml.safe_load(files.read_text(yaml_path_now))
+                pending_existing = pending_usdc_mode(root, yaml_data=yaml_now if isinstance(yaml_now, dict) else None)
             except Exception:
                 pending_existing = None
-            if pending_existing in {"live", "test"}:
-                table.usdc = pending_existing
-                table.usdc_pending = True
-                mode = pending_existing
-            elif pending_existing == "unknown":
-                resolved = None
+            if pending_existing == "unknown":
                 try:
                     from satsgate.price import _resolve_unknown_pending
 
@@ -6681,9 +6828,25 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 except Exception:
                     resolved = None
                 if resolved in {"live", "test"}:
-                    table.usdc = resolved
-                    table.usdc_pending = True
-                    mode = resolved
+                    pending_existing = resolved
+                elif resolved == "off":
+                    pending_existing = None
+            current_usdc = table.usdc
+            if request is None and pending_existing in {"live", "test"}:
+                current_usdc = pending_existing
+            mode = _decide_usdc(
+                run, root, console, client, options, request, current_usdc, automatic=existing.state != "own" or request is not None
+            )
+            if mode is None:
+                return
+            table.usdc = mode
+            table.public_url = (options.public_url or existing.public_base or "") or ""
+            run.kept_usdc = existing.state == "own" and request is None and mode != "off"
+            if pending_existing == "unknown" and request is None:
+                table.usdc_unknown = True
+                table.usdc_pending = True
+            elif pending_existing in {"live", "test"} and mode in {"live", "test"}:
+                table.usdc_pending = True
             fly_proxy = options.target == "fly" and (options.mode or run.mode) == "proxy"
             if console.human:
                 console.step(_prices_intro(table))
@@ -6735,7 +6898,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                     mode = "off"
             elif table.usdc_pending and mode in {"live", "test"} and not options.public_url:
                 run.usdc_pending_public_url = True
-                run.usdc_pending_mode = mode
+                run.usdc_pending_mode = None if getattr(table, "usdc_unknown", False) else mode
                 table.usdc = "off"
                 mode = "off"
             yaml_text = _render_table(options, raw_url, table)
@@ -6765,12 +6928,20 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
         if getattr(run, "usdc_pending_public_url", False):
             from satsgate.syncstate import record_digest
 
-            record_digest(
-                root,
-                yaml_path,
-                sync_warning="usdc_needs_public_url",
-                pending_usdc_mode=getattr(run, "usdc_pending_mode", None) or "live",
-            )
+            pending_mode = getattr(run, "usdc_pending_mode", None)
+            if pending_mode in {"live", "test"}:
+                record_digest(
+                    root,
+                    yaml_path,
+                    sync_warning="usdc_needs_public_url",
+                    pending_usdc_mode=pending_mode,
+                )
+            else:
+                record_digest(root, yaml_path, sync_warning="usdc_needs_public_url")
+        elif mode == "off" and not getattr(run, "usdc_pending_public_url", False):
+            from satsgate.syncstate import record_digest
+
+            record_digest(root, yaml_path, sync_warning="", pending_usdc_mode=None)
         elif options.public_url:
             from satsgate.syncstate import record_digest
 

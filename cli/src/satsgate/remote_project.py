@@ -234,6 +234,7 @@ def _base_config(info: dict[str, Any]) -> dict[str, Any]:
 def _save_config(info: dict[str, Any], config: dict[str, Any], summary: str, *, transport: Any = None) -> dict[str, Any]:
     from satsgate.publicurl import old_core_public_url, omit_empty_public_url, strip_public_url
 
+    info["old_core_public_url"] = False
     payload = omit_empty_public_url(config)
     status, body = machines.keyed(
         info["api_url"],
@@ -409,6 +410,7 @@ def stopped_status_lines(info: dict[str, Any]) -> list[str]:
 
 
 def saved_notice_lines(info: dict[str, Any]) -> list[str]:
+    info.pop("_saved_extra", None)
     project = str(info.get("project") or "this project")
     machine = str(info.get("machine_name") or "the machine")
     mode = str(info.get("mode") or "proxy")
@@ -454,10 +456,10 @@ def _remote_proxy_saved_lines(info: dict[str, Any], machine: str) -> list[str]:
         extra.append(
             f"This Satsgate server does not support syncing a public URL remotely yet. Prices were saved; set server.public_base in satsgate-proxy.yaml on {machine}."
         )
-        info["_saved_extra"] = extra
         return extra[:1]
     support = proxy_supports_public_url(info)
-    if url_changed and (config or {}).get("public_url") and support is not True:
+    url_changed = bool(info.get("_public_url_changed"))
+    if url_changed and support is not True:
         versions = info.get("versions") if isinstance(info.get("versions"), dict) else {}
         ver = versions.get("satsgate-proxy") if isinstance(versions, dict) else None
         cmd = update_cmd_for_machine(info)
@@ -474,7 +476,6 @@ def _remote_proxy_saved_lines(info: dict[str, Any], machine: str) -> list[str]:
                 + machine
                 + " (or set server.public_base in satsgate-proxy.yaml there)."
             )
-        info["_saved_extra"] = extra
         return extra[:1]
     if pending:
         extra.append(
@@ -502,10 +503,21 @@ def print_saved_notice(console: _Console, info: dict[str, Any], *, transport: An
         raw.write("\n".join(ui.card(stopped_title, lines, tone="yellow")) + "\n")
     else:
         for line in lines:
-            if line:
+            if not line:
+                continue
+            yellow = line.startswith("This Satsgate server") or (
+                line.startswith("Saved in Satsgate.")
+                and ("does not sync public URLs remotely yet" in line or "0.22.4 or later" in line)
+            )
+            if yellow and ui.rich:
+                raw.write(ui.paint("yellow", line) + "\n")
+            else:
                 console.say(line)
     extra = info.pop("_saved_extra", None) or []
+    info.pop("_public_url_changed", None)
     for line in extra:
+        if line in lines:
+            continue
         if ui.rich:
             raw.write(ui.paint("yellow", line) + "\n")
         else:
@@ -571,17 +583,23 @@ def _save_catalog(info: dict[str, Any], catalog: price_table.Catalog, *, transpo
     config["default_price_sats"] = default
     config["usdc"] = "on" if catalog.usdc in {"live", "on"} else catalog.usdc
     previous_url = str((_base_config(info).get("public_url") or ""))
-    if catalog.public_url:
-        config["public_url"] = catalog.public_url
+    submitted_url = str(catalog.public_url or "")
+    if submitted_url:
+        config["public_url"] = submitted_url
     else:
         config.pop("public_url", None)
-    info["_public_url_changed"] = previous_url != str(catalog.public_url or "")
+    info["_public_url_changed"] = previous_url != submitted_url
     saved = _save_config(info, config, "Updated prices", transport=transport)
-    info["config"] = config
+    if info.get("old_core_public_url"):
+        from satsgate.publicurl import strip_public_url
+
+        info["config"] = strip_public_url(config)
+    else:
+        info["config"] = config
     info["revision"] = saved.get("revision", info.get("revision"))
 
 
-def _run_remote_price(console: _Console, info: dict[str, Any], *, transport: Any = None) -> None:
+def _run_remote_price(console: _Console, info: dict[str, Any], *, transport: Any = None) -> int:
     catalog = _catalog_from_config(info)
     if str(info.get("kind") or "") == "mcp":
         tools = [row for row in catalog.rows if row.target != catalog.default_target]
@@ -624,7 +642,7 @@ def _run_remote_price(console: _Console, info: dict[str, Any], *, transport: Any
         )
     except (KeyboardInterrupt, EOFError):
         console.say("Stopped. Nothing was changed.")
-        return
+        return 130
     after = (
         json.dumps(price_table.to_json(catalog), sort_keys=True),
         catalog.public_url,
@@ -633,9 +651,10 @@ def _run_remote_price(console: _Console, info: dict[str, Any], *, transport: Any
     )
     if before == after:
         console.say("No changes.")
-        return
+        return 0
     _save_catalog(info, catalog, transport=transport)
     print_saved_notice(console, info, transport=transport)
+    return 0
 
 
 def _usdc_word(config: dict[str, Any] | None, *, pending: bool = False) -> str:
@@ -673,10 +692,7 @@ def _route_status_lines(info: dict[str, Any]) -> list[str]:
         seen.add(key)
         price = item.get("price_sats")
         price_text = "free" if price in {0, "free"} else f"{price} sats"
-        label = usdc if price not in {0, "free"} else "USDC off"
-        if pending and price not in {0, "free"}:
-            label = usdc
-        lines.append(f"{key}  {price_text} · {label}")
+        lines.append(f"{key}  {price_text} · {usdc}")
     if not lines:
         if kind == "mcp":
             lines.append("No individual MCP tools have been detected yet.")
@@ -1391,7 +1407,13 @@ def _remote_init_edit(console: _Console, info: dict[str, Any], *, transport: Any
         from satsgate.catalog import _ask_public_url
 
         try:
-            chosen_url = _ask_public_url(console.ask, console.say, console.ui)
+            chosen_url = _ask_public_url(
+                console.ask,
+                console.say,
+                console.ui,
+                remote=True,
+                project=str(info.get("project") or ""),
+            )
         except (KeyboardInterrupt, EOFError):
             console.say("Stopped. Nothing was changed.")
             return
@@ -1404,8 +1426,16 @@ def _remote_init_edit(console: _Console, info: dict[str, Any], *, transport: Any
     if after == before and not lightning_changed:
         console.say("No changes.")
         return
+    previous_url = str(before.get("public_url") or "")
+    submitted_url = str(config.get("public_url") or "")
+    info["_public_url_changed"] = previous_url != submitted_url
     _save_config(info, config, "Edited paywall", transport=transport)
-    info["config"] = config
+    if info.get("old_core_public_url"):
+        from satsgate.publicurl import strip_public_url
+
+        info["config"] = strip_public_url(config)
+    else:
+        info["config"] = config
     if lightning_changed:
         machines.keyed(
             info["api_url"],
@@ -1416,6 +1446,60 @@ def _remote_init_edit(console: _Console, info: dict[str, Any], *, transport: Any
             json_body={"lightning_address": lightning},
         )
     print_saved_notice(console, info, transport=transport)
+
+
+def _remote_price_error(
+    *,
+    json_mode: bool,
+    human: bool,
+    stdout: TextIO,
+    console: _Console,
+    code: str,
+    message: str,
+    exit_code: int,
+    status: str,
+) -> int:
+    import json
+
+    body = {
+        "schema_version": 1,
+        "ok": False,
+        "exit_code": exit_code,
+        "status": status,
+        "error": {"code": code, "message": message},
+        "next_steps": [],
+        "public_url": None,
+        "usdc_pending_public_url": False,
+    }
+    if json_mode or not human:
+        stdout.write(json.dumps(body) + "\n")
+    else:
+        console.show_error(message)
+    return exit_code
+
+
+def _project_catalog_config(info: dict[str, Any], catalog: price_table.Catalog) -> dict[str, Any]:
+    config = _base_config(info)
+    routes = []
+    default = None
+    for row in catalog.rows:
+        if row.target == catalog.default_target:
+            default = 0 if row.price == "free" else row.price
+            continue
+        if row.price in {None, "free"} and row.target in price_table.FREE_DEFAULTS:
+            continue
+        price = 0 if row.price == "free" else row.price
+        if price is None:
+            continue
+        routes.append({"path": row.target, "price_sats": price})
+    config["routes"] = routes
+    config["default_price_sats"] = default
+    config["usdc"] = "on" if catalog.usdc in {"live", "on"} else catalog.usdc
+    if catalog.public_url:
+        config["public_url"] = catalog.public_url
+    else:
+        config.pop("public_url", None)
+    return config
 
 
 def run_remote_price_command(
@@ -1431,7 +1515,7 @@ def run_remote_price_command(
     import json
 
     from satsgate.init import _Console, _tty
-    from satsgate.price import _apply
+    from satsgate.price import _apply, _change_text, _editor_lines
     from satsgate.publicurl import INVALID_PUBLIC_URL, complete_public_url
     from satsgate.ui import Ui
 
@@ -1439,88 +1523,143 @@ def run_remote_price_command(
     human = _tty(stdout) and not json_mode
     console = _Console(stdin, stdout, stderr, human=human, ui=Ui.for_streams(stdout, stderr, human=human))
     mode = str(info.get("mode") or "proxy")
-    if getattr(options, "public_url", None) and mode != "proxy":
-        body = {
-            "schema_version": 1,
-            "ok": False,
-            "exit_code": 2,
-            "status": "usage",
-            "error": {"code": "public_url_proxy_only", "message": "--public-url only applies to proxy mode."},
-        }
-        if json_mode or not human:
-            stdout.write(json.dumps(body) + "\n")
-        else:
-            console.show_error("--public-url only applies to proxy mode.")
-        return 2
+    if getattr(options, "usage_error", None) is not None:
+        return _remote_price_error(
+            json_mode=json_mode,
+            human=human,
+            stdout=stdout,
+            console=console,
+            code="bad_price",
+            message=str(options.usage_error),
+            exit_code=2,
+            status="usage",
+        )
+    if getattr(options, "public_url", None) is not None and mode != "proxy":
+        return _remote_price_error(
+            json_mode=json_mode,
+            human=human,
+            stdout=stdout,
+            console=console,
+            code="public_url_proxy_only",
+            message="--public-url only applies to proxy mode.",
+            exit_code=2,
+            status="usage",
+        )
+    if mode == "gate" and options.default is not None:
+        return _remote_price_error(
+            json_mode=json_mode,
+            human=human,
+            stdout=stdout,
+            console=console,
+            code="gate_no_default",
+            message=(
+                "The hosted gate has no default price: it sells only the routes it lists. "
+                "Price each route, or a group, for example satsgate price '/reports/**=20'."
+            ),
+            exit_code=2,
+            status="usage",
+        )
     catalog = _catalog_from_config(info)
+    before_catalog = _catalog_from_config(info)
     wants_editor = (
         not options.changes
         and options.default is None
-        and not getattr(options, "public_url", None)
+        and options.public_url is None
         and not options.dry_run
         and not json_mode
         and _tty(stdout)
         and _tty(stdin)
     )
     if wants_editor:
-        _run_remote_price(console, info, transport=transport)
-        return 0
-    if getattr(options, "public_url", None):
+        try:
+            return _run_remote_price(console, info, transport=transport)
+        except ApiError as exc:
+            return _remote_price_error(
+                json_mode=json_mode,
+                human=human,
+                stdout=stdout,
+                console=console,
+                code=exc.code,
+                message=exc.message,
+                exit_code=3,
+                status="failed",
+            )
+    if getattr(options, "public_url", None) is not None:
         completed = complete_public_url(str(options.public_url))
         if not completed:
-            if json_mode or not human:
-                stdout.write(
-                    json.dumps(
-                        {
-                            "schema_version": 1,
-                            "ok": False,
-                            "exit_code": 2,
-                            "status": "usage",
-                            "error": {"code": "invalid_public_url", "message": INVALID_PUBLIC_URL},
-                        }
-                    )
-                    + "\n"
-                )
-            else:
-                console.show_error(INVALID_PUBLIC_URL)
-            return 2
+            return _remote_price_error(
+                json_mode=json_mode,
+                human=human,
+                stdout=stdout,
+                console=console,
+                code="invalid_public_url",
+                message=INVALID_PUBLIC_URL,
+                exit_code=2,
+                status="usage",
+            )
         catalog.public_url = completed
         catalog.usdc_pending = False
-    wants_change = bool(options.changes) or options.default is not None or bool(getattr(options, "public_url", None))
+    wants_change = bool(options.changes) or options.default is not None or options.public_url is not None
     if wants_change:
         try:
             if options.changes or options.default is not None:
                 _apply(catalog, options)
         except Exception as exc:
-            message = str(exc)
-            if json_mode or not human:
-                stdout.write(
-                    json.dumps(
-                        {
-                            "schema_version": 1,
-                            "ok": False,
-                            "exit_code": 2,
-                            "status": "usage",
-                            "error": {"code": "bad_price", "message": message},
-                        }
-                    )
-                    + "\n"
-                )
-            else:
-                console.show_error(message)
-            return 2
+            return _remote_price_error(
+                json_mode=json_mode,
+                human=human,
+                stdout=stdout,
+                console=console,
+                code="bad_price",
+                message=str(exc),
+                exit_code=2,
+                status="usage",
+            )
+        projected = dict(info)
+        projected["config"] = _project_catalog_config(info, catalog)
         if options.dry_run:
-            body = change_result(info, status="dry_run")
+            body = change_result(projected, status="dry_run")
+            body["catalog"] = price_table.to_json(catalog)
             if json_mode or not human:
                 stdout.write(json.dumps(body) + "\n")
-            else:
-                console.say("Dry run: nothing was saved.")
+                return 0
+            for item in _editor_lines(before_catalog, catalog):
+                line = _change_text(item)
+                if line:
+                    console.say(line)
+            console.say("Dry run: nothing was saved.")
             return 0
-        _save_catalog(info, catalog, transport=transport)
+        try:
+            _save_catalog(info, catalog, transport=transport)
+        except ApiError as exc:
+            return _remote_price_error(
+                json_mode=json_mode,
+                human=human,
+                stdout=stdout,
+                console=console,
+                code=exc.code,
+                message=exc.message,
+                exit_code=3,
+                status="failed",
+            )
         if json_mode or not human:
             stdout.write(json.dumps(change_result(info, status="saved")) + "\n")
             return 0
+        for item in _editor_lines(before_catalog, catalog):
+            line = _change_text(item)
+            if line:
+                console.say(line)
         print_saved_notice(console, info, transport=transport)
+        if options.public_url is not None and catalog.public_url:
+            from satsgate.publicurl import http_or_loopback_note
+            from satsgate.usdcnotice import http_note_outside
+
+            if http_or_loopback_note(catalog.public_url):
+                note = http_note_outside(remote=True, project=str(info.get("project") or ""))
+                if console.ui.rich:
+                    console._raw(console.stdout).write(console.ui.paint("yellow", note) + "\n")
+                else:
+                    console.say(note)
         return 0
     if json_mode or not human:
         body = change_result(info, status="shown")
