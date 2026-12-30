@@ -189,6 +189,7 @@ class InstallationCreateIn(BaseModel):
     machine_id: int | None = None
     copy_config: bool = True
     reissue_key: bool = False
+    project_folder: str | None = None
 
 
 class InstallationAttachIn(BaseModel):
@@ -201,6 +202,7 @@ class ConfigWriteIn(BaseModel):
     config: dict
     base_revision: int | None = None
     summary: str | None = None
+    project_folder: str | None = None
 
 
 def _core():
@@ -388,14 +390,22 @@ def v1_machines_self_sync(
                 path=body.account_env_path,
             )
         for item in body.installations:
-            if not isinstance(item, dict) or item.get("id") is None or "uses_docker" not in item:
+            if not isinstance(item, dict) or item.get("id") is None:
                 continue
-            db_machines.save_installation_docker(
-                config.DB_PATH,
-                client_id=auth.client.id,
-                installation_id=int(item["id"]),
-                uses_docker=bool(item.get("uses_docker")),
-            )
+            if "uses_docker" in item:
+                db_machines.save_installation_docker(
+                    config.DB_PATH,
+                    client_id=auth.client.id,
+                    installation_id=int(item["id"]),
+                    uses_docker=bool(item.get("uses_docker")),
+                )
+            if item.get("project_folder"):
+                db_machines.save_installation_folder(
+                    config.DB_PATH,
+                    client_id=auth.client.id,
+                    installation_id=int(item["id"]),
+                    project_folder=item.get("project_folder"),
+                )
         pending = db_machines.pending_for_machine(
             config.DB_PATH, client_id=auth.client.id, machine_id=int(machine_id)
         )
@@ -701,6 +711,7 @@ def v1_installations_create(
             writer_machine_id=auth.machine_id,
             writer_machine_name=auth.machine_name,
             writer_kind=writer_kind,
+            project_folder=body.project_folder,
         )
     except MachineError as exc:
         return _error(exc)
@@ -792,6 +803,7 @@ def v1_installation_config_get(
     since_revision: int | None = Query(default=None),
     applied_revision: int | None = Query(default=None),
     redetect_done: int | None = Query(default=None),
+    sync_warning: str | None = Query(default=None),
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
 ):
     """Read stored configuration. since_revision skips the document when nothing changed."""
@@ -813,6 +825,7 @@ def v1_installation_config_get(
             applied_revision=applied_revision if installation_caller else None,
             redetect_done=bool(redetect_done) and installation_caller,
             installation_caller=installation_caller,
+            sync_warning=sync_warning if installation_caller else None,
         )
     except MachineError as exc:
         return _error(exc)
@@ -851,6 +864,7 @@ def v1_installation_config_put(
             machine_id=machine_id,
             machine_name=machine_name,
             kind=kind,
+            project_folder=body.project_folder,
         )
     except MachineError as exc:
         return _error(exc)

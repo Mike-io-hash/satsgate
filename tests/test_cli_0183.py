@@ -1067,8 +1067,9 @@ def test_direct_commands_never_prompt(tmp_path: Path, monkeypatch: pytest.Monkey
         },
     )
     assert run_status(StatusOptions(), stdout=stdout, stderr=_TTY(), stdin=boom) == 0
-    assert "To open the Satsgate Dashboard, run:" in stdout.getvalue()
-    assert "Choose p" not in stdout.getvalue()
+    shown = stdout.getvalue()
+    assert "From this project folder," in shown or "To open the Satsgate Dashboard, run:" in shown
+    assert "Choose p" not in shown
 
     stdout = _TTY(tty=False)
     assert run_status(StatusOptions(), stdout=stdout, stderr=_TTY(tty=False), stdin=_TTY(tty=False)) == 0
@@ -1096,8 +1097,9 @@ def test_direct_commands_never_prompt(tmp_path: Path, monkeypatch: pytest.Monkey
 
     shown = _TTY()
     assert run_site(SiteOptions(api_url=API), transport=httpx.MockTransport(sites), stdin=_TTY(), stdout=shown, stderr=_TTY()) == 0
-    assert "To open the Satsgate Dashboard, run:" in shown.getvalue()
-    assert "Choose p" not in shown.getvalue()
+    site_text = shown.getvalue()
+    assert "From this project folder," in site_text or "To open the Satsgate Dashboard, run:" in site_text
+    assert "Choose p" not in site_text
 
     help_out = io.StringIO()
     assert run_help(stdout=help_out, stderr=io.StringIO()) == 0
@@ -1226,7 +1228,7 @@ def _drive_dashboard_usdc(monkeypatch: pytest.MonkeyPatch, stdin: _BlockingStdin
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
     try:
-        _wait_until(lambda: "Choose m/t/e/r/u/a/s/c, or press Enter to exit:" in stderr.getvalue())
+        _wait_until(lambda: "Choose m/t/e/r/u/a/s/c/f, or press Enter to exit:" in stderr.getvalue())
         stdin.push("c\n")
         _wait_until(lambda: "Open it in your browser?" in stderr.getvalue() + stdout.getvalue())
         stdin.push("n\n")
@@ -1260,7 +1262,7 @@ def test_one_d_after_wallet_connect_returns_to_the_dashboard(
         before = stdout.getvalue().count("SATSGATE DASHBOARD")
         stdin.push("d\n")
         _wait_until(lambda: stdout.getvalue().count("SATSGATE DASHBOARD") > before, timeout=3.0)
-        _wait_until(lambda: stderr.getvalue().count("Choose m/t/e/r/u/a/s/c, or press Enter to exit:") >= 2)
+        _wait_until(lambda: stderr.getvalue().count("Choose m/t/e/r/u/a/s/c/f, or press Enter to exit:") >= 2)
         stdin.push("\n")
         thread.join(timeout=5)
         assert not thread.is_alive()

@@ -16,7 +16,7 @@ from satsgate.helpcmd import _menu_groups, project_screen, rich_project_menu
 from satsgate.init import _Console, _show_headless_usdc
 from satsgate.navigation import Ran
 from satsgate.remote_project import render_remote_status, saved_notice_lines
-from satsgate.session_ui import COME_BACK_LATER_DASHBOARD, come_back_lines
+from satsgate.session_ui import come_back_later_dashboard, come_back_lines
 from satsgate.startcard import start_card_lines
 from satsgate.status import _add_project_lines, _dashboard_plain, _render_dashboard
 from satsgate.ui import Ui, strip_ansi
@@ -111,7 +111,7 @@ def test_dashboard_copy_matches_the_approved_wording(monkeypatch: pytest.MonkeyP
         assert "You are viewing it from notebook." in plain
         assert "\nAccount\n" in plain or plain.splitlines()[3] == "Account"
         assert "This machine sgm_" not in plain
-        assert COME_BACK_LATER_DASHBOARD in plain
+        assert come_back_later_dashboard() in plain
         rich = strip_ansi("\n".join(_render_dashboard(Ui(color=True, unicode=True, width=80), body)))
         assert "Account" in rich
         assert "this machine" in rich
@@ -132,8 +132,10 @@ def test_standalone_closing_never_says_press_d(monkeypatch: pytest.MonkeyPatch, 
         (project / ".satsgate").mkdir()
         (project / ".satsgate" / "project.json").write_text('{"name":"api"}\n', encoding="utf-8")
         monkeypatch.chdir(project)
-        assert menu_text() == "To open the Satsgate Dashboard, run: python3 -m satsgate"
-        assert "press d from the Project Menu" not in menu_text()
+        text = menu_text()
+        assert "From this project folder, python3 -m satsgate opens this project's Menu" in text
+        assert "cd ~" in text
+        assert "press d from the Project Menu" not in text
     finally:
         invocation.set_style(None)
         invocation.set_python_bin(None)
@@ -389,7 +391,7 @@ def test_update_prints_progress_before_lookup(monkeypatch: pytest.MonkeyPatch) -
             platform="linux",
             public=lambda: {"method": "pip"},
         ),
-        versions={"satsgate": "0.19.3"},
+        versions={"satsgate": "0.19.4"},
     )
     assert "Checking for Satsgate updates..." in stdout.getvalue()
     assert stdout.getvalue().index("Checking for Satsgate updates...") == 0 or "Checking for Satsgate updates..." in stdout.getvalue()

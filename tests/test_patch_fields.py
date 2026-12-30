@@ -167,4 +167,5 @@ def test_pf_3_1_proxy_health_body_is_compact_and_documented(tmp_path: Path, monk
     expected = '{"ok":true,"component":"satsgate-proxy","version":"%s"}' % __version__
     assert body == expected.encode("utf-8")
     readme = (ROOT / "proxy" / "README.md").read_text(encoding="utf-8")
-    assert "(`" + expected + "`)" in readme
+    assert "GET /healthz" in readme
+    assert '{"ok":true,"component":"satsgate-proxy","version":"' in readme

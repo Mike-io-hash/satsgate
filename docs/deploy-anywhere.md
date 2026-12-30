@@ -1,10 +1,10 @@
 # Deploy the Satsgate proxy anywhere
 
-The proxy is one container. This guide gets it running on any VPS or container platform that lets you run a long-lived process behind your own domain. It does not need a specific provider. For Render, Railway and Cloud Run, which give you no file to mount, jump to [Render, Railway and Cloud Run](#render-railway-and-cloud-run).
+The proxy is one long-lived process. This guide gets it running on any VPS or container platform that lets you keep it behind your own domain, with Docker or without Docker (`systemd` on a Linux VPS). It does not need a specific provider. For Render, Railway and Cloud Run, which give you no file to mount, jump to [Render, Railway and Cloud Run](#render-railway-and-cloud-run). For a pip install on a Linux VPS, see [Without Docker (systemd)](#without-docker-systemd).
 
 You need:
 
-- Docker with Compose on the machine that will run the proxy.
+- Docker with Compose, or Python 3 and `systemd` on a Linux VPS.
 - Your API at a URL the proxy can reach (for example `https://api.example.com`).
 - A Lightning Address that receives the payments. Payments go straight to it; Satsgate never holds them.
 
@@ -75,9 +75,39 @@ You should get `402 Payment Required` with a Lightning invoice. Nothing is paid 
 
 To change a price: `satsgate price /route=SATS` (with pip: `python -m satsgate price /route=SATS`). The current proxy applies saved prices automatically. Restart with `docker compose -f docker-compose.satsgate.yml restart` only for an older proxy.
 
+## Without Docker (systemd)
+
+On a Linux VPS where you installed with pip, run the proxy as a `systemd` service so closing SSH does not stop charging. The proxy reads `./.env` from its working directory.
+
+`/etc/systemd/system/satsgate-proxy.service`:
+
+```
+[Unit]
+Description=Satsgate proxy
+After=network.target
+
+[Service]
+WorkingDirectory=/path/to/your-project-folder
+ExecStart=/usr/bin/python3 -m satsgate_proxy --config satsgate-proxy.yaml
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Use the permanent Python path (`/usr/bin/python3`, or your virtualenv `python`). Do not use an ephemeral `uvx` cache path.
+
+```
+sudo systemctl daemon-reload && sudo systemctl enable --now satsgate-proxy
+journalctl -u satsgate-proxy -f
+```
+
+If a server runs more than one Satsgate project, give each project its own service name (for example `satsgate-proxy-myapi.service`) and port.
+
 ## Render, Railway and Cloud Run
 
-These platforms run the public proxy image `ghcr.io/mike-io-hash/satsgate-proxy:0.21.2` and give you environment variables, but no file to mount. So you paste the config as one variable. The proxy reads it, and listens on `0.0.0.0` and on the port the platform gives it in `PORT`. You do not set a start command. This applies only when the config comes from `SATSGATE_PROXY_YAML`. If you run the proxy from a config file (Docker Compose, a VPS, Fly.io), `PORT` is ignored, as before.
+These platforms run the public proxy image `ghcr.io/mike-io-hash/satsgate-proxy:0.22.3` and give you environment variables, but no file to mount. So you paste the config as one variable. The proxy reads it, and listens on `0.0.0.0` and on the port the platform gives it in `PORT`. You do not set a start command. This applies only when the config comes from `SATSGATE_PROXY_YAML`. If you run the proxy from a config file (Docker Compose, a VPS, Fly.io), `PORT` is ignored, as before.
 
 You need `satsgate-proxy` 0.20.1 or later. The image tag below pins it.
 
@@ -95,9 +125,9 @@ Or with pip: `pip install -U satsgate`, then `python -m satsgate init --upstream
 
 | Platform | Where |
 |---|---|
-| Render | New > Web Service > Existing Image: `ghcr.io/mike-io-hash/satsgate-proxy:0.21.2` |
-| Railway | New Project > Empty > Add a Service > Docker Image: `ghcr.io/mike-io-hash/satsgate-proxy:0.21.2` |
-| Cloud Run | Deploy container > existing image: `ghcr.io/mike-io-hash/satsgate-proxy:0.21.2`. Allow unauthenticated invocations so buyers can reach it. |
+| Render | New > Web Service > Existing Image: `ghcr.io/mike-io-hash/satsgate-proxy:0.22.3` |
+| Railway | New Project > Empty > Add a Service > Docker Image: `ghcr.io/mike-io-hash/satsgate-proxy:0.22.3` |
+| Cloud Run | Deploy container > existing image: `ghcr.io/mike-io-hash/satsgate-proxy:0.22.3`. Allow unauthenticated invocations so buyers can reach it. |
 
 Leave the start command empty.
 
@@ -113,7 +143,7 @@ Your API must be reachable from the internet at the `upstream.base_url` in the Y
 
 ### 4. Check it
 
-Open `https://<your-service-url>/healthz`. You should see `{"ok":true,"component":"satsgate-proxy","version":"0.21.2"}`.
+Open `https://<your-service-url>/healthz`. You should see `{"ok":true,"component":"satsgate-proxy","version":"0.22.3"}`.
 
 ```
 curl -i https://<your-service-url>/your-priced-route
@@ -151,7 +181,7 @@ When a new `satsgate-proxy` is out, change the tag of `ghcr.io/mike-io-hash/sats
   ```
   { echo 'SATSGATE_PROXY_YAML: |'; sed 's/^/  /' satsgate-proxy.yaml
     echo "SATSGATE_API_KEY: '<value from .env>'"; echo "SATSGATE_ORIGIN_SECRET: '<value from .env>'"; } > env.yaml
-  gcloud run deploy my-proxy --image ghcr.io/mike-io-hash/satsgate-proxy:0.21.2 --allow-unauthenticated --env-vars-file env.yaml
+  gcloud run deploy my-proxy --image ghcr.io/mike-io-hash/satsgate-proxy:0.22.3 --allow-unauthenticated --env-vars-file env.yaml
   ```
   To change one variable later, use `--update-env-vars`. `--set-env-vars` replaces the whole list.
 

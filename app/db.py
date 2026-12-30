@@ -1138,6 +1138,9 @@ def _migrate_machines(conn: sqlite3.Connection) -> None:
     )
     _add_column(conn, "clients", "account_env_machine", "ALTER TABLE clients ADD COLUMN account_env_machine TEXT")
     _add_column(conn, "clients", "account_env_path", "ALTER TABLE clients ADD COLUMN account_env_path TEXT")
+    # 0.23.4: optional sync warning and project folder. NULL by default. Older clients keep working.
+    _add_column(conn, "installations", "last_sync_warning", "ALTER TABLE installations ADD COLUMN last_sync_warning TEXT")
+    _add_column(conn, "installations", "project_folder", "ALTER TABLE installations ADD COLUMN project_folder TEXT")
 
 
 def hash_api_key(api_key: str) -> str:

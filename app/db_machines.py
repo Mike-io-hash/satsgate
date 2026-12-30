@@ -36,6 +36,8 @@ _CONFIG_FIELDS = frozenset(
     {"schema", "mode", "kind", "service_url", "usdc", "routes", "default_price_sats", "detection"}
 )
 _ROUTE_FIELDS = frozenset({"path", "price_sats", "price_usd"})
+_SYNC_WARNING = re.compile(r"^[a-z0-9_.-]{0,64}$")
+_PROJECT_FOLDER_MAX = 512
 
 MACHINE_REMOVED_FIX = "This machine was removed from the account. Link it again with a new link code."
 LINK_EXPIRED_DETAIL = "That code expired. Run init again on that machine to get a new one."
@@ -178,6 +180,34 @@ def _optional_int(row, name: str) -> int | None:
     if value is None:
         return None
     return int(value)
+
+
+def clean_project_folder(value: object) -> str | None:
+    if value is None:
+        return None
+    text = "".join(ch for ch in str(value) if ord(ch) >= 32 and ord(ch) != 127).strip()
+    if not text:
+        return None
+    return text[:_PROJECT_FOLDER_MAX]
+
+
+def parse_sync_warning(value: object) -> tuple[bool, str | None]:
+    """(apply, stored). Invalid values are ignored so a poll never fails."""
+    if value is None:
+        return False, None
+    text = str(value).strip()
+    if text == "":
+        return True, None
+    if len(text) > 64 or _SYNC_WARNING.fullmatch(text) is None:
+        return False, None
+    return True, text
+
+
+def _installation_extra(row) -> dict:
+    return {
+        "last_sync_warning": _optional_text(row, "last_sync_warning"),
+        "project_folder": _optional_text(row, "project_folder"),
+    }
 
 
 def _versions_of(row) -> dict | None:
@@ -801,6 +831,7 @@ def get_machine(db_path: str, *, client_id: int, machine_id: int) -> dict:
                 "redetect_requested_at": None
                 if inst["redetect_requested_at"] is None
                 else int(inst["redetect_requested_at"]),
+                **_installation_extra(inst),
             }
         )
     body = _machine_view(row)
@@ -1487,6 +1518,7 @@ def create_installation(
     writer_machine_id: int | None,
     writer_machine_name: str | None,
     writer_kind: str,
+    project_folder: str | None = None,
 ) -> tuple[int, dict]:
     try:
         cleaned = normalize_project_name(project)
@@ -1524,7 +1556,13 @@ def create_installation(
                 """,
                 (int(project_row["id"]), int(machine_id)),
             ).fetchone()
+            folder = clean_project_folder(project_folder)
             if existing is not None:
+                if folder:
+                    conn.execute(
+                        "UPDATE installations SET project_folder = ? WHERE id = ?",
+                        (folder, int(existing["id"])),
+                    )
                 if reissue_key:
                     conn.execute(
                         """
@@ -1552,6 +1590,8 @@ def create_installation(
                         "machine_id": int(machine_id),
                         "machine_name": machine["name"],
                         "config_revision": 0 if stored is None else int(stored["revision"]),
+                        "project_folder": folder or _optional_text(existing, "project_folder"),
+                        "last_sync_warning": _optional_text(existing, "last_sync_warning"),
                     },
                     "config_copied_from": None,
                 }
@@ -1573,6 +1613,11 @@ def create_installation(
                 project=cleaned,
                 now=now,
             )
+            if folder:
+                conn.execute(
+                    "UPDATE installations SET project_folder = ? WHERE id = ?",
+                    (folder, int(installation["id"])),
+                )
             if copy_config:
                 source = _copy_source_config(
                     conn,
@@ -1608,6 +1653,8 @@ def create_installation(
             "machine_id": int(machine_id),
             "machine_name": machine["name"],
             "config_revision": 0 if stored is None else int(stored["revision"]),
+            "project_folder": folder,
+            "last_sync_warning": None,
         },
         "installation_key": issued,
         "config_copied_from": copied_from,
@@ -1668,6 +1715,7 @@ def list_installations(db_path: str, *, client_id: int, project: str | None, mac
                     "update_requested_at": _optional_int(row, "update_requested_at"),
                     "deploy_target": _optional_text(row, "deploy_target"),
                     "rotate_key_requested_at": _optional_int(row, "rotate_key_requested_at"),
+                    **_installation_extra(row),
                 }
             )
     return {"ok": True, "installations": items}
@@ -1688,6 +1736,7 @@ def installation_self(db_path: str, *, client_id: int, installation_id: int) -> 
             "project": row["project_name"],
             "machine_id": int(row["machine_id"]),
             "config_revision": 0 if stored is None else int(stored["revision"]),
+            **_installation_extra(row),
         },
         "project": row["project_name"],
         "machine": {
@@ -1811,6 +1860,7 @@ def read_config(
     applied_revision: int | None,
     redetect_done: bool,
     installation_caller: bool,
+    sync_warning: str | None = None,
 ) -> dict:
     now = _now()
     with _connect(db_path) as conn:
@@ -1841,6 +1891,14 @@ def read_config(
                     (int(installation_id),),
                 )
             row = _installation_for_account(conn, client_id, installation_id)
+        if installation_caller:
+            apply_warning, stored_warning = parse_sync_warning(sync_warning)
+            if apply_warning:
+                conn.execute(
+                    "UPDATE installations SET last_sync_warning = ? WHERE id = ?",
+                    (stored_warning, int(installation_id)),
+                )
+                row = _installation_for_account(conn, client_id, installation_id)
         pending = _pending_fields(row)
         if since_revision is not None and int(since_revision) == revision:
             return {
@@ -1894,8 +1952,10 @@ def write_config(
     machine_id: int | None,
     machine_name: str | None,
     kind: str,
+    project_folder: str | None = None,
 ) -> dict:
     cleaned = validate_config(document)
+    folder = clean_project_folder(project_folder)
     if summary is not None:
         if not isinstance(summary, str) or len(summary) > _SUMMARY_MAX or _reject_controls(summary):
             raise MachineError(
@@ -1914,6 +1974,11 @@ def write_config(
                 raise _installation_missing()
             stored = _config_row(conn, installation_id)
             current_revision = 0 if stored is None else int(stored["revision"])
+            if folder:
+                conn.execute(
+                    "UPDATE installations SET project_folder = ? WHERE id = ?",
+                    (folder, int(installation_id)),
+                )
             if stored is not None and stored["config_json"] == _canonical_config(cleaned):
                 conn.execute("COMMIT")
                 return {
@@ -2021,6 +2086,7 @@ def _pending_fields(row) -> dict:
         "deploy_target": _optional_text(row, "deploy_target"),
         "rotate_key_requested_at": _optional_int(row, "rotate_key_requested_at"),
         "last_seen_at": _optional_int(row, "last_seen_at"),
+        **_installation_extra(row),
     }
 
 
@@ -2117,6 +2183,26 @@ def save_installation_docker(
         conn.execute(
             "UPDATE installations SET uses_docker = ? WHERE id = ?",
             (1 if uses_docker else 0, int(installation_id)),
+        )
+
+
+def save_installation_folder(
+    db_path: str,
+    *,
+    client_id: int,
+    installation_id: int,
+    project_folder: object,
+) -> None:
+    folder = clean_project_folder(project_folder)
+    if folder is None:
+        return
+    with _connect(db_path) as conn:
+        row = _installation_for_account(conn, client_id, installation_id)
+        if row is None:
+            raise _installation_missing()
+        conn.execute(
+            "UPDATE installations SET project_folder = ? WHERE id = ?",
+            (folder, int(installation_id)),
         )
 
 

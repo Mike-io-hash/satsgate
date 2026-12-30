@@ -14,11 +14,11 @@ from test_paso_e2 import ORIGIN, Origin
 from try_harness import Core
 
 LISTEN = (
-    "The proxy listens on 127.0.0.1:8080. Buyers reach it through your public URL: "
+    "The proxy listens on 127.0.0.1:8080. Put your public domain in front of it so buyers can reach it. Guide: "
     "https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md"
 )
 LISTEN_DOCKER = (
-    "The proxy listens on port 8080 on this machine. Buyers reach it through your public URL: "
+    "The proxy listens on port 8080 on this machine. Put your public domain in front of it so buyers can reach it. Guide: "
     "https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md"
 )
 OLD_USDC = "Also accept USDC on Base? You need to connect a wallet (about 2 minutes). [y/N] "

@@ -287,7 +287,7 @@ def test_dashboard_shortcuts_and_invalid_m(monkeypatch: pytest.MonkeyPatch) -> N
     text = stdout.getvalue() + stderr.getvalue()
     assert code == 0, text
     assert "MACHINES" in text or "machines" in text.lower()
-    assert stderr.getvalue().count("Choose m/t/e/r/u/a/s/c") >= 1
+    assert stderr.getvalue().count("Choose m/t/e/r/u/a/s/c/f") >= 1
 
 
 def test_dashboard_opens_project_menu_and_missing_folder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

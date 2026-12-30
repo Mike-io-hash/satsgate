@@ -543,20 +543,58 @@ def machines_screen(
             if body.get("status") == "stopped":
                 for line in body.get("_lines") or []:
                     console.say(str(line))
-                return Goto("machines")
-            if body.get("exit_code") == 0:
+            elif body.get("exit_code") == 0:
                 for line in body.get("_lines") or []:
                     console.say(str(line))
             else:
                 error = body.get("error") or {}
                 console.show_error(str(error.get("message") or ""))
-            return Goto("machines")
+            return _approve_nav(console, stdin=stdin, stdout=stdout, stderr=stderr)
         if items and answer.isdigit():
             index = int(answer)
             if 1 <= index <= len(items):
                 return Goto("machine", Path(str(items[index - 1]["id"])))
         note = "! That is not an option. Pick a machine number, a, or d."
         console.say(note)
+
+
+def _approve_nav(console: _Console, *, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> Any:
+    from satsgate.navigation import Exit, Goto
+    from satsgate.stdin_pending import read_line
+
+    ui = console.ui
+    raw = console._raw(stdout)
+    cards = [
+        ("m) Return to Linked machines", "orange"),
+        (DASHBOARD_NAV_TEXT, "orange"),
+    ]
+    raw.write("\n")
+    for text, tone in cards:
+        if ui.color:
+            raw.write("\n".join(ui.mini_card(text, tone=tone)) + "\n")
+        else:
+            stdout.write(text + "\n")
+    prompt = "Choose m (Linked machines), d (Dashboard), or Enter to exit: "
+    invalid = "! Type m, d, or press Enter to exit."
+    while True:
+        stderr.write(ui.prompt(prompt))
+        stderr.flush()
+        try:
+            answer = read_line(stdin)
+        except KeyboardInterrupt:
+            stdout.write("\n")
+            return Exit(0)
+        picked = (answer or "").strip().lower()
+        if picked in {"", "q", "quit"}:
+            return Exit(0)
+        if picked in {"m", "machines"}:
+            return Goto("machines")
+        if picked in {"d", "dashboard"}:
+            return Goto("dashboard")
+        if ui.rich:
+            raw.write("\n".join(ui.line(invalid)) + "\n")
+        else:
+            stdout.write(invalid + "\n")
 
 
 def machine_screen(

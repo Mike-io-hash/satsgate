@@ -791,7 +791,7 @@ def test_deploy_anywhere_covers_render_railway_and_cloud_run() -> None:
     for phrase in (
         "SATSGATE_PROXY_YAML",
         "/healthz",
-        "ghcr.io/mike-io-hash/satsgate-proxy:0.21.2",
+        "ghcr.io/mike-io-hash/satsgate-proxy:0.22.3",
         "--update-env-vars",
         "healthcheck.railway.app",
     ):
@@ -870,7 +870,7 @@ def _app_version() -> str:
     return re.search(r'^APP_VERSION = "([^"]+)"', text, re.M).group(1)
 
 
-_CORE_VERSION = "0.23.3"
+_CORE_VERSION = "0.23.4"
 _VERSION_REFRESH = "core version changed: refresh the OpenAPI snapshot and its expected delta"
 _OPENAPI_SHA256 = "f93c71e3b43da7f9fe3acaabefeaa3ce559c09e7cb998713518f84fdc1f4ff8b"
 _FORECAST_OLD = "Pace of recent paid unlocks, in milisatoshis. Never names a pack."
@@ -886,7 +886,7 @@ _TOPUP_NEW = (
     "key cannot top up. The credited millisatoshis include the per-top-up bonus."
 )
 _OPENAPI_DELTA = (
-    (("info", "version"), "0.20.3", "0.23.3"),
+    (("info", "version"), "0.20.3", "0.23.4"),
     (("paths", "/v1/usage/forecast", "get", "description"), _FORECAST_OLD, _FORECAST_NEW),
     (("paths", "/v1/topup/lightning", "post", "description"), _TOPUP_OLD, _TOPUP_NEW),
 )

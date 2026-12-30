@@ -27,6 +27,62 @@ class AccountOptions:
     cwd: Path | None = None
 
 
+def _enrich_account_projects(
+    built: list[dict[str, Any]], api_url: str, key: str, transport: Any
+) -> list[dict[str, Any]]:
+    """Fill mode, kind, and machine for remote projects from GET /v1/installations."""
+    try:
+        status, body = request(api_url, "GET", "/v1/installations", key=key, transport=transport)
+    except Exception:
+        return built
+    if status >= 400 or not isinstance(body, dict) or not isinstance(body.get("installations"), list):
+        return built
+    from satsgate import machine_store
+
+    this_id = None
+    local_machine = machine_store.read_machine()
+    if local_machine and local_machine.get("id") is not None:
+        this_id = int(local_machine["id"])
+    by_name = {str(row.get("name") or ""): row for row in built}
+    expanded: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in body["installations"]:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("project") or "")
+        if not name:
+            continue
+        seen.add(name)
+        base = dict(by_name.get(name) or {"name": name, "modes": [], "live": False, "path": None, "usage": {}, "kind": None})
+        row = dict(base)
+        row["installation_id"] = item.get("id")
+        row["machine_id"] = item.get("machine_id")
+        row["machine_name"] = item.get("machine_name")
+        row["on_machine"] = item.get("machine_name")
+        saved_mode = item.get("mode")
+        saved_kind = item.get("kind")
+        if saved_mode:
+            row["modes"] = [saved_mode]
+            row["mode_saved"] = True
+        if saved_kind:
+            row["kind"] = saved_kind
+        path = row.get("path")
+        local = bool(path and Path(str(path)).is_dir())
+        row["remote"] = this_id is not None and int(item.get("machine_id") or 0) != this_id
+        if not local:
+            row["path"] = None
+        if item.get("project_folder") and not row.get("path"):
+            row["path"] = item.get("project_folder")
+            if row.get("remote"):
+                row["path"] = None
+        expanded.append(row)
+    for row in built:
+        name = str(row.get("name") or "")
+        if name and name not in seen:
+            expanded.append(row)
+    return expanded or built
+
+
 def _account_env_location(api_url: str, key: str, transport: Any) -> dict[str, Any]:
     try:
         status, data = request(api_url, "GET", "/v1/client", key=key, transport=transport)
@@ -299,6 +355,7 @@ def run_account(
     root = Path(options.cwd) if options.cwd is not None else Path.cwd()
     mapping = account_store.read_projects()
     built = projects_view.build_rows(info.get("projects") or [], mapping, current=root)
+    built = _enrich_account_projects(built, api_url, key, transport)
     title = "This machine" if key.startswith("sgm_") else "Account"
     lines = [
         f"{title} {preview} (fingerprint {fingerprint})",

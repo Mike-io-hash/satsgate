@@ -27,6 +27,11 @@ def _proxy_command(style: str | None, python_command: str | None) -> str:
     return f"{prefix} --config satsgate-proxy.yaml"
 
 
+def _folder_cd(folder: str | None) -> str:
+    text = str(folder or "").strip()
+    return f"cd {text}" if text else f"cd {FOLDER_LINE.split(' ', 1)[1]}"
+
+
 def start_card_lines(
     *,
     mode: str,
@@ -34,6 +39,7 @@ def start_card_lines(
     invocation_style: str | None,
     python_command: str | None,
     machine_name: str | None = None,
+    folder: str | None = None,
 ) -> list[str] | None:
     """Lines inside the Start Card, or None when the card is omitted (gate mode)."""
     if mode == "gate":
@@ -59,9 +65,9 @@ def start_card_lines(
             if machine_name
             else START_APP_INTRO
         )
-        lines.extend([app_intro, f"  {FOLDER_LINE}", "  <start your project's app>", APPLY_APP_LINE])
+        lines.extend([app_intro, f"  {_folder_cd(folder)}", "  <start your project's app>", APPLY_APP_LINE])
         return lines
-    lines.extend([intro, f"  {FOLDER_LINE}"])
+    lines.extend([intro, f"  {_folder_cd(folder)}"])
     docker_known = uses_docker is True
     docker_unknown = uses_docker is None
     prefix_unknown = not invocation_style
@@ -105,12 +111,14 @@ def start_card_lines(
 
 
 def start_card_text(info: dict[str, Any]) -> list[str] | None:
+    folder = info.get("folder") or info.get("project_folder")
     return start_card_lines(
         mode=str(info.get("mode") or "proxy"),
         uses_docker=info.get("uses_docker"),
         invocation_style=info.get("invocation_style"),
         python_command=info.get("python_command"),
         machine_name=str(info.get("machine_name") or "") or None,
+        folder=str(folder) if folder else None,
     )
 
 

@@ -7,22 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-CLI `satsgate` 0.19.3, `satsgate-proxy` 0.22.2, and `satsgate-sdk` 0.12.2. Adjustments from the Windows from-scratch test of CLI 0.19.2. Hosted gate stays at 0.15.9. Core stays at 0.23.3. MCP stays at 0.15.2.
+CLI `satsgate` 0.19.4, `satsgate-proxy` 0.22.3, and core 0.23.4. Adjustments from the Windows and Linux retest of CLI 0.19.3. `satsgate-sdk` stays at 0.12.2. `satsgate-mcp` stays at 0.15.2. Hosted gate stays at 0.15.9.
+
+### Added
+- Core stores optional `last_sync_warning` and `project_folder` on each installation. Older proxies and CLIs that omit these fields keep working.
+- The Dashboard has an orange `Dashboard actions` card with `f) refresh`. The remote Project Menu also accepts `f` to reload.
+- `docs/deploy-anywhere.md` includes a `Without Docker (systemd)` section for a pip install on a Linux VPS.
 
 ### Fixed
-- No Project Menu subflow closes on its own. After every option the result stays on screen and waits for `p`, `d`, or Enter.
-- Remote `status` shows that project's status cards. It never opens the Dashboard and never prints a plain `Stored config` block.
-- Switching to the Dashboard with `d` no longer prints pending-request JSON.
-- `satsgate update` prints progress immediately and fails with a clear error instead of hanging.
-- Duplicate proxy routes from OpenAPI `{param}` paths versus YAML `*` globs are stored once. An already-broken `satsgate-proxy.yaml` is collapsed on load so the proxy can start.
-- Proxy-mode notices say the Satsgate proxy is not running, and a running proxy is not described as a queued change.
-- Headless USDC connect links print on one copyable line outside the card border.
-- `protect` charges `HEAD` on a FastAPI `GET` route only when the installed FastAPI serves that `HEAD`. On FastAPI 0.170.0 an unpaid `HEAD` gets the same 402 as `GET` instead of running free. On a FastAPI that answers that `HEAD` with 405, `protect` leaves the 405 and does not call the Satsgate API.
-- Standalone commands tell the user the runnable Dashboard command. Re-running `init` on an installed project opens the Project Menu or Dashboard. Enter to exit shows how to come back.
+- When USDC is on and `server.public_base` is missing, the proxy still applies prices, routes, and the service URL, keeps x402 off, records `usdc_needs_public_url`, and logs one WARNING. Remote `status` shows a `Sync:` line instead of `Applied revision`.
+- Pending redetect uses exponential backoff (60 s, 5 min, 15 min) so a failed apply cannot flood the origin with `/openapi.json` probes.
+- The `Add a new project` block for another machine always shows `python -m satsgate init`, then `python3 -m satsgate init`.
+- After approving a link code, Linked machines stays on the confirmation with `m)` and `d)` cards.
+- `To start charging` prints the proxy start command once and points buyers at the deploy guide.
+- Inside a project folder, the closing card is `Next`: this folder opens the Project Menu, and `cd ~` opens the Dashboard.
+- Remote `status` shows a clean yellow `! Proxy not running` card with the real project folder when it is known.
+- Remote `service-url` and `rename` print `No changes.` and do not write when the value is unchanged. Remote `rename` updates the Project Menu card immediately.
+- `a) account` shows the real mode and status of a project that lives on another machine.
+- Remote Fly deploy files use the `satsgate-proxy` version, wrap cleanly, and print the preview without rewriting `satsgate-proxy`.
 
 ### Changed
-- Dashboard framing, `Account` card title, green `this machine`, Project Menu header with the viewing machine name, numeric option order 1–11, and the `Add a new project` machine wording including the install block for another machine.
-- Remote `init` asks the full paywall-edit questions and does not save when nothing changed.
+- The Dashboard come-back line is `To come back later, open a terminal and run <prefix>.` in orange, using this machine's real prefix.
+- Generated `docker-compose.satsgate.yml` sets `restart: unless-stopped`. An unedited compose file from an older CLI updates; a hand-edited file is left alone.
 
 ## [0.23.3] - 2026-12-27
 
