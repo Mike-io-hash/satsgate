@@ -247,6 +247,11 @@ def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
     price.add_argument("--config", default="satsgate-proxy.yaml", help="Proxy config to edit. Default: satsgate-proxy.yaml.")
     price.add_argument("--prices", default=None, help="Prices file to edit (protect or SDK). Default: the one init recorded.")
     price.add_argument("--dry-run", action="store_true", help="Show what would change and write nothing.")
+    price.add_argument(
+        "--public-url",
+        default=None,
+        help="Public HTTPS URL for USDC on a proxy. Example: --public-url https://api.example.com.",
+    )
 
     status = sub.add_parser("status", help="Show the account, the Lightning Address check, the quota, and the proxy.")
     status.add_argument("--json", action="store_true", help="Print one JSON object.")
@@ -494,6 +499,7 @@ def price_options_from(args: argparse.Namespace, parser: argparse.ArgumentParser
         config=args.config,
         prices=args.prices,
         dry_run=bool(args.dry_run),
+        public_url=getattr(args, "public_url", None),
         usage_error=problem,
     )
 

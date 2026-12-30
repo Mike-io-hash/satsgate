@@ -117,7 +117,16 @@ def _yaml_summary(root: Path, config: str) -> dict[str, Any] | None:
             entry["price_sats"] = item.get("price_sats")
         routes.append(entry)
     free = [to_glob(str(item)) if str(item).startswith("/") else str(item) for item in data.get("free_paths") or []]
-    return {"config": config, "readable": True, "host": host, "port": port, "routes": routes, "free_paths": free}
+    public_base = str(server.get("public_base") or "")
+    return {
+        "config": config,
+        "readable": True,
+        "host": host,
+        "port": port,
+        "routes": routes,
+        "free_paths": free,
+        "public_base": public_base,
+    }
 
 
 def _local_target(host: str) -> str | None:
@@ -285,6 +294,9 @@ def run_status(
         body.pop("_machines", None)
         body.pop("_pending_links", None)
         body.pop("_this_machine_id", None)
+        body.pop("_pending_upload", None)
+        body.pop("_pending_usdc_mode", None)
+        body.pop("_owned_yaml", None)
         stdout.write(json.dumps(finish(body)) + "\n")
     return int(body["exit_code"])
 
@@ -452,6 +464,8 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
         "action_required": [],
         "warnings": [],
         "error": None,
+        "public_url": None,
+        "usdc_pending_public_url": False,
     }
     body["_config"] = options.config
     problem = validate_api_url(api_url)
@@ -646,6 +660,27 @@ def _collect(options: StatusOptions, transport: Any, *, say: Any = None) -> dict
         "payee_flagged": bool(info.get("payee_flagged")),
         "routes": usdc_routes,
     }
+    from satsgate.publicurl import http_base
+    from satsgate.syncstate import is_usdc_pending, pending_upload, pending_usdc_mode
+    from satsgate.usdcnotice import next_step_command, yaml_owned
+
+    public = ""
+    if summary_yaml and summary_yaml.get("readable"):
+        public = http_base(str(summary_yaml.get("public_base") or ""))
+    pending = False
+    if body.get("mode") == "proxy" or (summary_yaml and summary_yaml.get("readable")):
+        pending = is_usdc_pending(root)
+        if not pending and usdc_routes and not public:
+            pending = True
+    body["public_url"] = public or None
+    body["usdc_pending_public_url"] = bool(pending)
+    body["_pending_upload"] = pending_upload(root)
+    body["_pending_usdc_mode"] = pending_usdc_mode(root)
+    body["_owned_yaml"] = yaml_owned(root, options.config)
+    if pending and yaml_owned(root, options.config):
+        step = next_step_command(remote=False)
+        if step not in body["next_steps"]:
+            body["next_steps"].append(step)
     if body["usdc"]["payee_flagged"]:
         attention.append("usdc_payee_flagged")
         body["next_steps"].append(
@@ -848,6 +883,9 @@ def _proxy_line(line: str) -> bool:
             "Your code:",
             "Proxy ",
             "Proxy config:",
+            "Public URL:",
+            "Sync:",
+            "Note: public URL",
             "Route ",
             "Free paths:",
             "Hosted gate:",
@@ -880,7 +918,15 @@ def _route_human_lines(body: dict[str, Any]) -> list[str]:
     if mode in {"protect", "sdk", "gate"}:
         return []
     usdc_word = "paused" if (body.get("usdc") or {}).get("payee_flagged") else None
-    return [_route_human_line(route, usdc_word=usdc_word) for route in body.get("routes") or [] if isinstance(route, dict)]
+    pending = bool(body.get("usdc_pending_public_url"))
+    if pending and usdc_word != "paused":
+        usdc_word = "test pending" if body.get("_pending_usdc_mode") == "test" else "pending"
+    lines = []
+    for route in body.get("routes") or []:
+        if not isinstance(route, dict):
+            continue
+        lines.append(_route_human_line(route, usdc_word=usdc_word))
+    return lines
 
 
 def _status_warning(line: str, body: dict[str, Any]) -> bool:
@@ -914,7 +960,10 @@ def _human_sections(body: dict[str, Any], *, has_referral: bool = False) -> dict
     route_lines = set(_route_human_lines(body))
     for line in lines:
         if line.startswith("Status:") or line.startswith("! Status:"):
-            status = line
+            if status is None:
+                status = line
+            else:
+                extra.append(line)
         elif _status_warning(line, body):
             warnings.append(line)
         elif line.startswith("Projects") or line.startswith("  ") and body.get("scope") == "account":
@@ -1353,14 +1402,37 @@ def _render_status(ui: Ui, body: dict[str, Any], *, has_referral: bool = False) 
     if sections.get("projects"):
         add(ui.card("Projects", [_shown(line) for line in sections["projects"]], tone="cyan"))
     if sections["proxy"]:
-        add(ui.card(_proxy_card_title(body), [_shown(line) for line in sections["proxy"]], tone="cyan"))
+        painted_proxy = []
+        for line in sections["proxy"]:
+            shown = _shown(line)
+            if shown == "Public URL: not set":
+                painted_proxy.append("Public URL: " + ui.paint("yellow", "not set"))
+            elif shown.startswith("Sync: ") and "USDC pending" in shown:
+                painted_proxy.append("Sync: " + ui.paint("yellow", shown[len("Sync: ") :]))
+            elif "USDC pending" in shown or "USDC test pending" in shown:
+                painted_proxy.append(
+                    shown.replace("USDC test pending", ui.paint("yellow", "USDC test pending")).replace(
+                        "USDC pending", ui.paint("yellow", "USDC pending")
+                    )
+                )
+            elif shown.startswith("Note: public URL"):
+                painted_proxy.append(ui.paint("yellow", shown))
+            else:
+                painted_proxy.append(shown)
+        add(ui.card(_proxy_card_title(body), painted_proxy, tone="cyan"))
     for line in sections["extra"]:
-        add(ui.line(_shown(line)))
+        shown = _shown(line)
+        if shown.startswith("USDC ") or shown.startswith("Status: Lightning OK"):
+            add([ui.paint("yellow", shown)])
+        else:
+            add(ui.line(shown))
     for line in sections["warnings"]:
         add(ui.card("! Warning", [_shown(line)], tone="yellow"))
     if sections["status"]:
         status = _shown(str(sections["status"]))
-        if sections["warnings"] and not status.startswith("! "):
+        if "USDC pending" in status:
+            add([ui.paint("yellow", status)])
+        elif sections["warnings"] and not status.startswith("! "):
             add([ui.paint("yellow", ui.warn) + " " + ui.inline(status)])
         else:
             add(ui.line(status))
@@ -1459,6 +1531,21 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
     else:
         running = {True: "running", False: "not running", None: "not checked"}[proxy["running"]]
         lines.append(f"Proxy {proxy['listen']}: {running}")
+        public = body.get("public_url")
+        pending = bool(body.get("usdc_pending_public_url"))
+        if public:
+            lines.append(f"Public URL: {public}")
+        elif pending:
+            lines.append("Public URL: not set")
+        if pending:
+            proxy_running = proxy.get("running") is True and not body.get("_pending_upload")
+            sync = "Sync: prices applied · USDC pending" if proxy_running else "Sync: waiting for proxy · USDC pending"
+            lines.append(sync)
+        from satsgate.publicurl import http_or_loopback_note
+
+        note = http_or_loopback_note(str(public)) if public and not pending else None
+        if note and any(isinstance(route, dict) and route.get("usdc") for route in body.get("routes") or []):
+            lines.append(note)
     lines.extend(_route_human_lines(body))
     if body.get("free_paths") and mode not in {"protect", "sdk"}:
         lines.append("Free paths: " + ", ".join(body["free_paths"]))
@@ -1478,10 +1565,17 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
                 )
     lud21_unsupported = bool(lud21 and lud21.get("supported") is False)
     guide_fix = guide.guide_step("init", replace=True)
+    pending_step = None
+    if body.get("usdc_pending_public_url"):
+        from satsgate.usdcnotice import next_step_command
+
+        pending_step = next_step_command(remote=False)
     for step in body["next_steps"]:
         if lud21_unsupported and step == guide_fix:
             continue
         if _proxy_down(body) and str(step).startswith("The proxy is not answering."):
+            continue
+        if pending_step and step == pending_step:
             continue
         lines.append(step)
     lud21_said = False
@@ -1497,6 +1591,9 @@ def _human_lines(body: dict[str, Any], *, has_referral: bool = False) -> list[st
         if sentence and sentence not in lines:
             lines.append(sentence)
     lines.append(_status_line(body))
+    hint = _pending_status_hint(body)
+    if hint and hint != lines[-1]:
+        lines.append(hint)
     return lines
 
 
@@ -1604,6 +1701,26 @@ def _status_line(body: dict[str, Any]) -> str:
     gate = body.get("gate") if isinstance(body.get("gate"), dict) else None
     if mode == "gate" and (not gate or not gate.get("live") or (sites and sites.get("live") == 0 and sites.get("count"))):
         return "! Status: site not live yet"
+    if body.get("usdc_pending_public_url") and body.get("exit_code") == 0 and not _proxy_down(body):
+        from satsgate.usdcnotice import pending_status_line
+
+        owned = body.get("_owned_yaml")
+        if owned is None:
+            owned = True
+        return pending_status_line(remote=False, owned_yaml=bool(owned))
     if _address_not_checked(body):
         return "Status: OK. Lightning Address not checked yet."
     return "Status: OK."
+
+
+def _pending_status_hint(body: dict[str, Any]) -> str | None:
+    if not body.get("usdc_pending_public_url"):
+        return None
+    from satsgate.usdcnotice import pending_hint, pending_status_line
+
+    owned = body.get("_owned_yaml")
+    owned_yaml = True if owned is None else bool(owned)
+    if body.get("exit_code") == 0 and not _proxy_down(body):
+        return pending_status_line(remote=False, owned_yaml=owned_yaml)
+    test_mode = body.get("_pending_usdc_mode") == "test"
+    return pending_hint(test_mode=test_mode, remote=False, owned_yaml=owned_yaml)

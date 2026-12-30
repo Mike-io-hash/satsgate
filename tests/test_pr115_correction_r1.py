@@ -86,7 +86,7 @@ _REMOTE_ANSWERS = {
     "5": ["5\n"],
     "6": ["6\n"],
     "7": ["7\n", "n\n"],
-    "8": ["8\n", "\n"],
+    "8": ["8\n"],
     "9": ["9\n"],
     "10": ["10\n", "\n"],
     "11": ["11\n", "\n"],
@@ -214,7 +214,7 @@ def test_real_remote_subflow_shows_return_cards_and_prompt(monkeypatch: pytest.M
     assert cards_at > menu_at
     _assert_return_cards(text, err.getvalue())
     assert err.getvalue().endswith(_RETURN_PROMPT)
-    assert "unused-line\n" in stdin.lines
+    assert stdin.lines == ["unused-line\n"]
     from satsgate import chosen
 
     chosen.clear()

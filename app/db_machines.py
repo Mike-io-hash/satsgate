@@ -33,8 +33,14 @@ _KINDS = frozenset({"api", "mcp"})
 _USDC = frozenset({"off", "on", "test"})
 _DETECTION = frozenset({"ok", "pending_unreachable", "pending_no_listing"})
 _CONFIG_FIELDS = frozenset(
-    {"schema", "mode", "kind", "service_url", "usdc", "routes", "default_price_sats", "detection"}
+    {"schema", "mode", "kind", "service_url", "usdc", "routes", "default_price_sats", "detection", "public_url"}
 )
+_PUBLIC_URL_MAX = 2048
+_PUBLIC_URL_DETAIL = (
+    "public_url must be an http or https origin with no path, query, or fragment "
+    "(for example: https://api.example.com)."
+)
+_PUBLIC_URL_FIX = "Set public_url to your proxy's public URL, or omit it."
 _ROUTE_FIELDS = frozenset({"path", "price_sats", "price_usd"})
 _SYNC_WARNING = re.compile(r"^[a-z0-9_.-]{0,64}$")
 _PROJECT_FOLDER_MAX = 512
@@ -344,6 +350,35 @@ def _canonical_config(document: dict) -> str:
     return json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def _invalid_public_url() -> MachineError:
+    return MachineError(
+        "invalid_config",
+        400,
+        _PUBLIC_URL_DETAIL,
+        _PUBLIC_URL_FIX,
+        field="public_url",
+    )
+
+
+def normalize_public_url(value: object) -> str:
+    """Return a canonical http(s) origin, or raise invalid_config for public_url."""
+    if not isinstance(value, str):
+        raise _invalid_public_url()
+    text = value.strip()
+    if not text or len(text) > _PUBLIC_URL_MAX or _reject_controls(text):
+        raise _invalid_public_url()
+    parts = urlsplit(text)
+    if parts.scheme not in {"http", "https"} or not parts.netloc:
+        raise _invalid_public_url()
+    if parts.username or parts.password:
+        raise _invalid_public_url()
+    if parts.query or parts.fragment:
+        raise _invalid_public_url()
+    if parts.path not in {"", "/"}:
+        raise _invalid_public_url()
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 def validate_config(document: object) -> dict:
     if not isinstance(document, dict):
         raise MachineError(
@@ -507,6 +542,10 @@ def validate_config(document: object) -> dict:
         "default_price_sats": default_price,
         "detection": detection,
     }
+    if "public_url" in document:
+        public_url = document.get("public_url")
+        if public_url is not None:
+            cleaned_doc["public_url"] = normalize_public_url(public_url)
     encoded = _canonical_config(cleaned_doc)
     if len(encoded.encode("utf-8")) > _CONFIG_MAX_BYTES:
         raise MachineError(
@@ -1953,9 +1992,11 @@ def write_config(
     machine_name: str | None,
     kind: str,
     project_folder: str | None = None,
+    if_revision_matches: bool = False,
 ) -> dict:
     cleaned = validate_config(document)
     folder = clean_project_folder(project_folder)
+    incoming_has_public_url = isinstance(document, dict) and "public_url" in document
     if summary is not None:
         if not isinstance(summary, str) or len(summary) > _SUMMARY_MAX or _reject_controls(summary):
             raise MachineError(
@@ -1979,6 +2020,28 @@ def write_config(
                     "UPDATE installations SET project_folder = ? WHERE id = ?",
                     (folder, int(installation_id)),
                 )
+            stored_doc: dict | None = None
+            if stored is not None:
+                try:
+                    loaded = json.loads(stored["config_json"])
+                except (TypeError, ValueError):
+                    loaded = None
+                if isinstance(loaded, dict):
+                    stored_doc = loaded
+            if (
+                not incoming_has_public_url
+                and stored_doc is not None
+                and isinstance(stored_doc.get("public_url"), str)
+                and stored_doc.get("public_url")
+            ):
+                cleaned["public_url"] = stored_doc["public_url"]
+            if if_revision_matches and base_revision is not None and int(base_revision) != current_revision:
+                raise MachineError(
+                    "revision_conflict",
+                    409,
+                    "Configuration changed on another machine.",
+                    "Read the latest configuration before retrying.",
+                )
             if stored is not None and stored["config_json"] == _canonical_config(cleaned):
                 conn.execute("COMMIT")
                 return {
@@ -1987,6 +2050,31 @@ def write_config(
                     "revision": current_revision,
                     "overwrote_newer": False,
                 }
+            if (
+                if_revision_matches
+                and stored is not None
+                and stored_doc is not None
+                and base_revision is not None
+                and int(base_revision) == current_revision
+                and not stored_doc.get("public_url")
+                and cleaned.get("public_url")
+            ):
+                without_url = dict(cleaned)
+                without_url.pop("public_url", None)
+                stored_without = dict(stored_doc)
+                stored_without.pop("public_url", None)
+                if _canonical_config(without_url) == _canonical_config(stored_without):
+                    conn.execute(
+                        "UPDATE installation_configs SET config_json = ? WHERE installation_id = ?",
+                        (_canonical_config(cleaned), int(installation_id)),
+                    )
+                    conn.execute("COMMIT")
+                    return {
+                        "ok": True,
+                        "unchanged": False,
+                        "revision": current_revision,
+                        "overwrote_newer": False,
+                    }
             overwrote = base_revision is not None and int(base_revision) < current_revision
             new_revision = current_revision + 1
             _store_config(

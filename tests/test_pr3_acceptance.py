@@ -66,7 +66,7 @@ def test_api_root_json_guide(tmp_path: Path) -> None:
         ]
         assert body["ok"] is True
         assert body["service"] == "Satsgate API"
-        assert body["version"] == "0.23.4"
+        assert body["version"] == "0.23.5"
         assert body["docs"].endswith("/docs")
         assert body["openapi"].endswith("/openapi.json")
         assert body["health"].endswith("/health")

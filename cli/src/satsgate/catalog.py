@@ -76,6 +76,11 @@ class Catalog:
     rows: list[Row] = field(default_factory=list)
     usdc: str = "off"
     detection: dict[str, Any] = field(default_factory=dict)
+    public_url: str = ""
+    usdc_pending: bool = False
+    allow_public_url: bool = False
+    infer_pending: bool = True
+    usdc_unknown: bool = False
 
     @property
     def default_target(self) -> str:
@@ -613,16 +618,41 @@ def needs_groups(catalog: Catalog) -> bool:
     return catalog.kind == "api" and len([row for row in catalog.rows if row.target != CATCH_ALL]) > GROUP_THRESHOLD
 
 
+def effectively_pending(catalog: Catalog) -> bool:
+    return bool(
+        catalog.allow_public_url
+        and catalog.usdc != "off"
+        and not catalog.public_url
+        and (catalog.usdc_pending or catalog.infer_pending)
+    )
+
+
+def _usdc_footer_label(catalog: Catalog) -> str:
+    if effectively_pending(catalog):
+        if catalog.usdc == "test":
+            return "pending (test mode, needs public URL)"
+        return "pending (needs public URL)"
+    return {"live": "on", "test": "test (Base Sepolia)", "off": "off"}[catalog.usdc]
+
+
+def _usdc_cell(catalog: Catalog, value: int | str) -> str:
+    if value == "free" or catalog.usdc == "off":
+        return "-"
+    if effectively_pending(catalog):
+        return "pending"
+    return "yes"
+
+
 def table_lines(catalog: Catalog, expanded: set[str] | None = None, *, numbered: bool = False) -> list[str]:
     expanded = expanded if expanded is not None else set()
     if numbered:
         return _numbered_table_lines(catalog, expanded)
     head = "Tool" if catalog.kind == "mcp" else "Route"
-    usdc = {"live": "on", "test": "test (Base Sepolia)", "off": "off"}[catalog.usdc]
+    usdc = _usdc_footer_label(catalog)
     lines = [f"  {head:<34} {'Price':<10} USDC"]
 
     def line(label: str, value: int | str) -> str:
-        on = "-" if value == "free" or catalog.usdc == "off" else "yes"
+        on = _usdc_cell(catalog, value)
         return f"  {label:<34} {_price_text(value):<10} {on}"
 
     default = catalog.find(catalog.default_target)
@@ -655,6 +685,10 @@ def table_lines(catalog: Catalog, expanded: set[str] | None = None, *, numbered:
     if defaults:
         lines.append("  Default free paths: " + ", ".join(defaults) + " (free unless you give them a price).")
     lines.append(f"  USDC on Base: {usdc}")
+    if catalog.allow_public_url and catalog.public_url:
+        lines.append(f"  Public URL: {catalog.public_url}")
+    elif effectively_pending(catalog):
+        lines.append("  Public URL: not set")
     return lines
 
 
@@ -716,6 +750,10 @@ def _footer(catalog: Catalog, usdc: str) -> list[str]:
     if defaults:
         lines.append("  Default free paths: " + ", ".join(defaults) + " (free unless you give them a price).")
     lines.append(f"  USDC on Base: {usdc}")
+    if catalog.allow_public_url and catalog.public_url:
+        lines.append(f"  Public URL: {catalog.public_url}")
+    elif effectively_pending(catalog):
+        lines.append("  Public URL: not set")
     return lines
 
 
@@ -723,12 +761,12 @@ def _numbered_table_lines(catalog: Catalog, expanded: set[str]) -> list[str]:
     shown = _shown_rows(catalog, expanded)
     width = _label_width([_label(catalog, row) for row in shown])
     head = "Tool" if catalog.kind == "mcp" else "Route"
-    usdc = {"live": "on", "test": "test (Base Sepolia)", "off": "off"}[catalog.usdc]
+    usdc = _usdc_footer_label(catalog)
     lines = [f"{'#':>4}  {head:<{width}} {'Price':<10} USDC"]
 
     def line(number: int, row: Row) -> str:
         value = effective(catalog, row)
-        on = "-" if value == "free" or catalog.usdc == "off" else "yes"
+        on = _usdc_cell(catalog, value)
         return f"{number:>4}  {_label(catalog, row):<{width}} {_price_text(value):<10} {on}"
 
     if _collapsed(catalog, expanded):
@@ -826,7 +864,14 @@ def _added_route_notice(catalog: Catalog, new_row: Row, expanded: set[str]) -> s
 def editor_help(catalog: Catalog, expanded: set[str] | None = None) -> str:
     """Help for the table on screen. The examples are rows from the view on screen."""
     expanded = expanded if expanded is not None else set()
-    tail = " Separate several changes with commas. `u` turns USDC on or off. Press Enter on an empty line to confirm."
+    url_help = ""
+    if catalog.allow_public_url and (catalog.usdc != "off" or catalog.usdc_pending):
+        url_help = " `url=https://...` sets the public URL."
+    tail = (
+        " Separate several changes with commas. `u` turns USDC on or off."
+        + url_help
+        + " Press Enter on an empty line to confirm."
+    )
     shown = _shown_rows(catalog, expanded)
     listed = _listed_example(catalog, expanded)
     if catalog.kind == "mcp":
@@ -883,10 +928,47 @@ def _named_tool(catalog: Catalog, target: str) -> bool:
     return catalog.kind == "mcp" and any(row.target == target for row in catalog.rows)
 
 
+def _price_like(value: str) -> bool:
+    text = value.strip().lower()
+    if text in {"free", "remove", "delete"}:
+        return True
+    try:
+        parse_price(value)
+        return True
+    except CatalogError:
+        return False
+
+
+def _apply_url(catalog: Catalog, item: str, say: Callable[[str], None] | None = None) -> str | None:
+    """Apply url=<value> when allowed. None means this item was not a URL command."""
+    if not catalog.allow_public_url:
+        return None
+    raw = item.strip()
+    if not raw.lower().startswith("url="):
+        return None
+    value = raw.split("=", 1)[1]
+    if _named_tool(catalog, "url") and _price_like(value):
+        return None
+    from satsgate.publicurl import EDITOR_HTTP_NOTE, INVALID_PUBLIC_URL, complete_public_url, http_or_loopback_note
+
+    completed = complete_public_url(value)
+    if not completed:
+        return INVALID_PUBLIC_URL
+    catalog.public_url = completed
+    catalog.usdc_pending = False
+    note = http_or_loopback_note(completed)
+    if note and say is not None:
+        say(EDITOR_HTTP_NOTE)
+    return ""
+
+
 def _apply_one(
     catalog: Catalog, item: str, expanded: set[str], *, in_batch: bool, added: list[Row] | None = None
 ) -> str | None:
     """Apply one price change to `catalog`. An error string means nothing in this call was applied."""
+    url_error = _apply_url(catalog, item)
+    if url_error is not None:
+        return url_error or None
     grouped = _collapsed(catalog, expanded)
     if in_batch and (item.lower() in _BATCH_WORDS or (grouped and item.isdigit())):
         return _missing_price(item)
@@ -924,15 +1006,77 @@ def _apply_one(
 
 def _take_rows(catalog: Catalog, other: Catalog) -> None:
     catalog.rows = other.rows
+    catalog.public_url = other.public_url
+    catalog.usdc_pending = other.usdc_pending
+    catalog.usdc = other.usdc
 
 
 def _paint_usdc_line(line: str, ui: Any) -> str:
-    if ui is None or not getattr(ui, "rich", False) or "USDC on Base:" not in line:
+    if ui is None or not getattr(ui, "rich", False):
+        return line
+    if "Public URL:" in line:
+        prefix, _, value = line.partition("Public URL:")
+        value = value.strip()
+        color = "yellow" if value == "not set" else "cyan"
+        painted_value = ui.paint("yellow", value) if value == "not set" else value
+        return prefix + ui.paint("cyan", "Public URL:") + " " + painted_value
+    if "USDC on Base:" not in line:
+        if line.rstrip().endswith(" pending"):
+            return line[: line.rfind("pending")] + ui.paint("yellow", "pending")
         return line
     prefix, _, value = line.partition("USDC on Base:")
     value = value.strip()
-    color = "green" if value == "on" else ("red" if value == "off" else "cyan")
+    if value.startswith("pending"):
+        color = "yellow"
+    else:
+        color = "green" if value == "on" else ("red" if value == "off" else "cyan")
     return prefix + ui.paint("cyan", "USDC on Base:") + " " + ui.paint(color, value)
+
+
+def _ask_public_url(
+    ask: Callable[[str], str],
+    say: Callable[[str], None],
+    ui: Any = None,
+    *,
+    remote: bool = False,
+    project: str | None = None,
+) -> str | None:
+    """Return a completed URL, empty string to leave for later, or None when cancelled."""
+    from satsgate.publicurl import (
+        INVALID_PUBLIC_URL_PROMPT,
+        PROMPT,
+        PROMPT_LINE_1,
+        PROMPT_LINE_2,
+        complete_public_url,
+        http_or_loopback_note,
+    )
+
+    lines = [PROMPT_LINE_1, PROMPT_LINE_2]
+    if ui is not None and getattr(ui, "rich", False):
+        say("\n".join(ui.card("Public URL for USDC", lines, tone="cyan")))
+    else:
+        say("Public URL for USDC")
+        for line in lines:
+            say(line)
+    while True:
+        try:
+            typed = ask(PROMPT)
+        except EOFError:
+            return None
+        if typed == "":
+            return None
+        if typed == "\n" or typed.strip() == "":
+            return ""
+        completed = complete_public_url(typed)
+        if not completed:
+            say(INVALID_PUBLIC_URL_PROMPT)
+            continue
+        note = http_or_loopback_note(completed)
+        if note:
+            from satsgate.usdcnotice import http_note_outside
+
+            say(http_note_outside(remote=remote, project=project))
+        return completed
 
 
 def review(
@@ -943,9 +1087,14 @@ def review(
     can_toggle_usdc: bool,
     usdc_on_mode: str = "live",
     ui: Any = None,
+    allow_public_url: bool = False,
+    prompt_public_url: bool = True,
 ) -> None:
     """The one review screen. Enter on an empty line confirms. Each change redraws the table."""
+    catalog.allow_public_url = allow_public_url
     expanded: set[str] = set()
+    before_usdc = catalog.usdc
+    before_pending = catalog.usdc_pending
 
     def draw() -> None:
         say("\n".join(_paint_usdc_line(line, ui) for line in table_lines(catalog, expanded, numbered=True)))
@@ -961,6 +1110,22 @@ def review(
             except CatalogError as exc:
                 say(str(exc))
                 continue
+            if (
+                allow_public_url
+                and prompt_public_url
+                and before_usdc == "off"
+                and not before_pending
+                and catalog.usdc != "off"
+                and not catalog.public_url
+            ):
+                chosen = _ask_public_url(ask, say, ui)
+                if chosen is None:
+                    raise KeyboardInterrupt
+                if chosen:
+                    catalog.public_url = chosen
+                    catalog.usdc_pending = False
+                else:
+                    catalog.usdc_pending = True
             return
         lowered = answer.lower()
         if lowered in {"?", "help"}:
@@ -981,7 +1146,10 @@ def review(
                 catalog.usdc = "off"
             else:
                 catalog.usdc = "off" if catalog.usdc != "off" else usdc_on_mode
+            if catalog.usdc == "off":
+                catalog.usdc_pending = False
             draw()
+            say(editor_help(catalog, expanded))
             continue
         if lowered == "all" and needs_groups(catalog):
             expanded.add("all")
@@ -1001,6 +1169,12 @@ def review(
         error = _apply_one(trial, answer, expanded, in_batch=False, added=added)
         if error is None:
             _take_rows(catalog, trial)
+            if answer.strip().lower().startswith("url="):
+                from satsgate.publicurl import EDITOR_HTTP_NOTE, http_or_loopback_note
+
+                note = http_or_loopback_note(catalog.public_url)
+                if note:
+                    say(EDITOR_HTTP_NOTE)
             draw()
             for row in added:
                 live = catalog.find(row.target)
@@ -1026,6 +1200,12 @@ def review(
                 break
         else:
             _take_rows(catalog, trial)
+            if any(part.strip().lower().startswith("url=") for part in parts):
+                from satsgate.publicurl import EDITOR_HTTP_NOTE, http_or_loopback_note
+
+                note = http_or_loopback_note(catalog.public_url)
+                if note:
+                    say(EDITOR_HTTP_NOTE)
             draw()
             for row in added:
                 live = catalog.find(row.target)
@@ -1096,7 +1276,7 @@ def render(
     mcp_path: str = "/mcp",
 ) -> str:
     server = "server:\n  host: 127.0.0.1\n  port: 8080\n"
-    if catalog.usdc != "off":
+    if public_base.strip():
         server += f"  public_base: {json.dumps(public_base)}\n"
     head = (
         "# satsgate-proxy config written by `satsgate init`.\n"

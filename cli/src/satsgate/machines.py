@@ -6,8 +6,9 @@ import hashlib
 import json
 import secrets
 import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 import yaml
@@ -15,6 +16,7 @@ import yaml
 from satsgate import account_store, files, invocation, machine_store, modes
 from satsgate.catalog import to_glob as price_table_glob
 from satsgate.coreapi import ApiError, request
+from satsgate.publicurl import http_base, old_core_public_url, omit_empty_public_url, strip_public_url
 
 APPROVE_AT = (
     "On a machine that already has your account, open the Satsgate Dashboard and "
@@ -66,6 +68,17 @@ def error_detail(data: dict[str, Any], fallback: str) -> str:
     return fallback
 
 
+def _installations_without_public_url(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    cleaned: list[dict[str, Any]] = []
+    for item in items:
+        copy = dict(item)
+        config = copy.get("config")
+        if isinstance(config, dict):
+            copy["config"] = strip_public_url(config)
+        cleaned.append(copy)
+    return cleaned
+
+
 def local_installations() -> list[dict[str, Any]]:
     """Current local project configs, without changing any prices."""
     found: list[dict[str, Any]] = []
@@ -81,7 +94,7 @@ def local_installations() -> list[dict[str, Any]]:
     return found
 
 
-def local_config(root: Path) -> dict[str, Any] | None:
+def local_config(root: Path, *, explicit_usdc_off: bool = False) -> dict[str, Any] | None:
     recorded = None
     try:
         recorded = modes.read_mode(root)
@@ -107,6 +120,7 @@ def local_config(root: Path) -> dict[str, Any] | None:
     yaml_path = root / "satsgate-proxy.yaml"
     prices_name = (recorded or {}).get("prices_file") or modes.PRICES_FILE
     prices_path = root / str(prices_name)
+    public_url = ""
     if mode == "proxy" and yaml_path.is_file() and not yaml_path.is_symlink():
         try:
             data = yaml.safe_load(files.read_text(yaml_path))
@@ -115,6 +129,15 @@ def local_config(root: Path) -> dict[str, Any] | None:
         if isinstance(data, dict):
             service_url = _service_url_from_yaml(data)
             routes, default_price, usdc, kind = _routes_from_yaml(data, kind)
+            public_url = http_base(str((data.get("server") or {}).get("public_base") or ""))
+            if usdc == "off" and not explicit_usdc_off:
+                from satsgate.syncstate import pending_usdc_mode
+
+                pending = pending_usdc_mode(root, yaml_data=data)
+                if pending == "live":
+                    usdc = "on"
+                elif pending == "test":
+                    usdc = "test"
     elif prices_path.is_file() and not prices_path.is_symlink():
         try:
             data = json.loads(files.read_text(prices_path))
@@ -141,6 +164,8 @@ def local_config(root: Path) -> dict[str, Any] | None:
         "default_price_sats": default_price,
         "detection": detection,
     }
+    if public_url:
+        document["public_url"] = public_url
     return document
 
 
@@ -291,6 +316,19 @@ def maybe_register_existing(
         )
     except ApiError:
         return None
+    if old_core_public_url(status, data):
+        body["installations"] = _installations_without_public_url(body["installations"])
+        try:
+            status, data = keyed(
+                api_url,
+                "POST",
+                "/v1/machines/register",
+                key=account_key,
+                transport=transport,
+                json_body=body,
+            )
+        except ApiError:
+            return None
     if status == 404:
         return None
     if status >= 400:
@@ -329,6 +367,20 @@ def register_new_machine(api_url: str, key: str, *, transport: Any = None) -> di
             "installations": local_installations(),
         },
     )
+    if old_core_public_url(status, data):
+        status, data = keyed(
+            api_url,
+            "POST",
+            "/v1/machines/register",
+            key=key,
+            transport=transport,
+            json_body={
+                "machine_ref": ref,
+                "name": machine_store.suggested_name(),
+                "issue_key": True,
+                "installations": _installations_without_public_url(local_installations()),
+            },
+        )
     if status >= 400:
         return None
     machine = data.get("machine") if isinstance(data.get("machine"), dict) else {}
@@ -354,6 +406,20 @@ def _installation_id_for(
     machine_id: int | None,
     transport: Any = None,
 ) -> int | None:
+    found, _failed = _lookup_installation_id(
+        api_url, key, project=project, machine_id=machine_id, transport=transport
+    )
+    return found
+
+
+def _lookup_installation_id(
+    api_url: str,
+    key: str,
+    *,
+    project: str,
+    machine_id: int | None,
+    transport: Any = None,
+) -> tuple[int | None, bool]:
     path = "/v1/installations"
     query = []
     if project:
@@ -362,15 +428,130 @@ def _installation_id_for(
         query.append(f"machine_id={int(machine_id)}")
     if query:
         path = path + "?" + "&".join(query)
-    status, listed = keyed(api_url, "GET", path, key=key, transport=transport)
+    try:
+        status, listed = keyed(api_url, "GET", path, key=key, transport=transport)
+    except ApiError:
+        return None, True
     if status >= 400:
-        return None
+        return None, True
     for item in listed.get("installations") or []:
         if isinstance(item, dict) and str(item.get("project") or "") == project:
             found = item.get("id")
             if found is not None:
-                return int(found)
-    return None
+                return int(found), False
+    return None, False
+
+
+@dataclass
+class ConfigUploadResult:
+    status: Literal["ok", "no_key", "no_installation", "old_core_public_url", "failed"]
+    detail: str | None = None
+
+
+def store_project_config_result(
+    api_url: str,
+    key: str,
+    root: Path,
+    *,
+    installation_id: int | None = None,
+    transport: Any = None,
+    explicit_usdc_off: bool = False,
+) -> ConfigUploadResult:
+    """Write this folder's real config to Satsgate and report a precise outcome."""
+    if not key:
+        return ConfigUploadResult("no_key")
+    document = local_config(root, explicit_usdc_off=explicit_usdc_off)
+    if document is None:
+        return ConfigUploadResult("failed", "no local config")
+    recorded = account_store.read_project(root) or {}
+    project = str(recorded.get("name") or "")
+    machine = machine_store.read_machine()
+    machine_id = int(machine["id"]) if machine and machine.get("id") is not None else None
+    found = installation_id
+    lookup_failed = False
+    if found is None:
+        if not project:
+            return ConfigUploadResult("no_installation")
+        found, lookup_failed = _lookup_installation_id(
+            api_url, key, project=project, machine_id=machine_id, transport=transport
+        )
+    if lookup_failed:
+        return ConfigUploadResult("failed", "installation lookup failed")
+    if found is None:
+        return ConfigUploadResult("no_installation")
+    try:
+        status, current = keyed(
+            api_url, "GET", f"/v1/installations/{int(found)}/config", key=key, transport=transport
+        )
+    except ApiError as exc:
+        return ConfigUploadResult("failed", str(exc))
+    if status == 404:
+        return ConfigUploadResult("no_installation")
+    if status >= 400:
+        return ConfigUploadResult("failed", error_detail(current, "Could not read stored config."))
+    revision = current.get("revision")
+    stored = current.get("config") if isinstance(current.get("config"), dict) else None
+    from satsgate.syncstate import pending_usdc_mode, record_digest
+
+    pending = pending_usdc_mode(root)
+    if (
+        not explicit_usdc_off
+        and document.get("usdc") == "off"
+        and pending == "unknown"
+        and isinstance(stored, dict)
+    ):
+        stored_usdc = str(stored.get("usdc") or "off")
+        if stored_usdc in {"on", "test"}:
+            document["usdc"] = stored_usdc
+        elif stored_usdc == "off":
+            yaml_path = root / "satsgate-proxy.yaml"
+            if yaml_path.is_file():
+                record_digest(root, yaml_path, sync_warning="", pending_usdc_mode=None)
+    document = omit_empty_public_url(document)
+    if stored == document:
+        yaml_path = root / "satsgate-proxy.yaml"
+        if yaml_path.is_file():
+            record_digest(root, yaml_path, pending_upload=False)
+        return ConfigUploadResult("ok")
+    try:
+        put_status, body = keyed(
+            api_url,
+            "PUT",
+            f"/v1/installations/{int(found)}/config",
+            key=key,
+            transport=transport,
+            json_body={"config": document, "base_revision": revision, "summary": "Saved by init"},
+        )
+    except ApiError as exc:
+        return ConfigUploadResult("failed", str(exc))
+    if old_core_public_url(put_status, body) and "public_url" in document:
+        try:
+            put_status, body = keyed(
+                api_url,
+                "PUT",
+                f"/v1/installations/{int(found)}/config",
+                key=key,
+                transport=transport,
+                json_body={
+                    "config": strip_public_url(document),
+                    "base_revision": revision,
+                    "summary": "Saved by init",
+                },
+            )
+        except ApiError as exc:
+            return ConfigUploadResult("failed", str(exc))
+        if put_status < 400:
+            yaml_path = root / "satsgate-proxy.yaml"
+            if yaml_path.is_file():
+                record_digest(root, yaml_path, pending_upload=False)
+            return ConfigUploadResult("old_core_public_url")
+        return ConfigUploadResult("failed", error_detail(body, "Could not save that change."))
+    if put_status >= 400:
+        return ConfigUploadResult("failed", error_detail(body, "Could not save that change."))
+    yaml_path = root / "satsgate-proxy.yaml"
+    if yaml_path.is_file():
+        record_digest(root, yaml_path, pending_upload=False)
+    return ConfigUploadResult("ok")
 
 
 def store_project_config(
@@ -382,34 +563,10 @@ def store_project_config(
     transport: Any = None,
 ) -> bool:
     """Write this folder's real config to Satsgate so a remote Project Menu can read it."""
-    document = local_config(root)
-    if document is None:
-        return False
-    recorded = account_store.read_project(root) or {}
-    project = str(recorded.get("name") or "")
-    machine = machine_store.read_machine()
-    machine_id = int(machine["id"]) if machine and machine.get("id") is not None else None
-    found = installation_id
-    if found is None and project:
-        found = _installation_id_for(api_url, key, project=project, machine_id=machine_id, transport=transport)
-    if found is None:
-        return False
-    status, current = keyed(
-        api_url, "GET", f"/v1/installations/{int(found)}/config", key=key, transport=transport
+    result = store_project_config_result(
+        api_url, key, root, installation_id=installation_id, transport=transport
     )
-    revision = current.get("revision") if status < 400 else None
-    stored = current.get("config") if status < 400 and isinstance(current.get("config"), dict) else None
-    if stored == document:
-        return True
-    put_status, _body = keyed(
-        api_url,
-        "PUT",
-        f"/v1/installations/{int(found)}/config",
-        key=key,
-        transport=transport,
-        json_body={"config": document, "base_revision": revision, "summary": "Saved by init"},
-    )
-    return put_status < 400
+    return result.status in {"ok", "old_core_public_url"}
 
 
 def store_local_installation_configs(api_url: str, key: str, *, transport: Any = None) -> None:

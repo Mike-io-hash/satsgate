@@ -16,7 +16,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 import yaml
 
-from satsgate_proxy.config import ConfigError, Settings, settings_from_mapping
+from satsgate_proxy.config import ConfigError, Settings, _http_base, settings_from_mapping
 from satsgate_proxy.dotenv import read_dotenv
 from satsgate_proxy.prices import PriceList, PricesError
 from satsgate_proxy.sync_rules import carry_redetect, decide_without_digest, file_mtime
@@ -234,6 +234,30 @@ def local_public_base(data: dict[str, Any] | None) -> str:
     return str(server.get("public_base") or "").strip()
 
 
+def _valid_public_url(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if not text or len(text) > 2048:
+        return ""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        return ""
+    try:
+        return _http_base(text, "public_url")
+    except ConfigError:
+        return ""
+
+
+def old_core_public_url(status: int, body: dict[str, Any] | None) -> bool:
+    payload = body if isinstance(body, dict) else {}
+    return (
+        status == 400
+        and payload.get("error") == "invalid_config"
+        and payload.get("field") == "public_url"
+        and "unknown field" in str(payload.get("detail") or "").lower()
+    )
+
+
 def patch_yaml(data: dict[str, Any], document: dict[str, Any], *, x402_ready: bool | None = None) -> dict[str, Any]:
     updated = json.loads(json.dumps(data))
     origin = origin_of(str(document.get("service_url") or "") or None)
@@ -242,8 +266,14 @@ def patch_yaml(data: dict[str, Any], document: dict[str, Any], *, x402_ready: bo
         upstream["base_url"] = origin
         updated["upstream"] = upstream
     usdc = usdc_mode(document.get("usdc"))
+    doc_url = _valid_public_url(document.get("public_url"))
+    if doc_url:
+        server = updated.get("server") if isinstance(updated.get("server"), dict) else {}
+        server["public_base"] = doc_url
+        updated["server"] = server
+    effective_public = doc_url or local_public_base(updated)
     if x402_ready is None:
-        x402_ready = bool(local_public_base(updated))
+        x402_ready = bool(effective_public)
     apply_x402 = usdc != "off" and x402_ready
     routes = updated.get("routes") if isinstance(updated.get("routes"), list) else []
     kind_hint = "mcp" if document.get("kind") == "mcp" else "api"
@@ -555,6 +585,10 @@ class ProxySync:
         self._logged_warning: tuple[int, str] | None = None
         self._redetect_failures = 0
         self._redetect_retry_at = 0.0
+        self._backfilled_public_url = ""
+        self._backfill_disabled = False
+        self._backfill_attempts = 0
+        self._backfill_revision: int | None = None
 
     def start(self) -> None:
         if self.client is None or self._thread is not None:
@@ -602,7 +636,23 @@ class ProxySync:
         revision = int(body.get("revision") or 0)
         redetect = body.get("redetect_requested_at")
         server_doc = body.get("config") if isinstance(body.get("config"), dict) else None
-        action = self._local_action(local_doc, server_doc, body.get("updated_at"))
+        state = read_state(self.root)
+        recovered = False
+        if state.get("pending_upload") is True:
+            if server_doc is None:
+                full_status, full = self.client.request("GET", f"/v1/installations/{self.installation_id}/config")
+                if full_status == 200 and isinstance(full.get("config"), dict):
+                    server_doc = full["config"]
+                    revision = int(full.get("revision") or revision)
+            uploaded = self._upload_local()
+            if uploaded is None:
+                return False
+            uploaded_doc, new_revision = uploaded
+            self._apply_document(uploaded_doc, new_revision)
+            revision = new_revision
+            server_doc = uploaded_doc
+            recovered = True
+        action = "hold" if recovered else self._local_action(local_doc, server_doc, body.get("updated_at"))
         if action == "upload" and server_doc is None:
             full_status, full = self.client.request("GET", f"/v1/installations/{self.installation_id}/config")
             if full_status == 200 and isinstance(full.get("config"), dict):
@@ -627,10 +677,7 @@ class ProxySync:
                 self._upload_local()
         elif action == "record":
             if self.config_path is not None:
-                write_state(
-                    self.root,
-                    {"digest": file_digest(self.config_path), "revision": revision, "sync_warning": self.sync_warning},
-                )
+                self._write_sync_state(revision)
             self.revision = revision
         elif action == "apply" and server_doc is not None and (body.get("changed") or self.revision == 0):
             self._apply_document(server_doc, revision)
@@ -771,41 +818,88 @@ class ProxySync:
         previous = state.get("digest")
         return bool(digest and previous and digest != previous)
 
-    def _upload_local(self, preserve_usdc: object = None) -> None:
-        if self.client is None or self.installation_id is None or self.config_path is None:
-            return
-        try:
-            data = yaml.safe_load(self.config_path.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError):
-            return
-        if not isinstance(data, dict):
-            return
-        document = _document_from_yaml(data)
-        if preserve_usdc is not None and usdc_mode(preserve_usdc) != "off":
-            document["usdc"] = "on" if usdc_mode(preserve_usdc) == "live" else usdc_mode(preserve_usdc)
+    def _held_usdc_for_upload(self, data: dict[str, Any], document: dict[str, Any]) -> str | None:
+        state = read_state(self.root)
+        if str(state.get("sync_warning") or "") != USDC_NEEDS_PUBLIC_URL:
+            return None
+        if usdc_mode(document.get("usdc")) != "off":
+            return None
+        if local_public_base(data):
+            return None
+        pending = str(state.get("pending_usdc_mode") or "")
+        if pending in {"live", "on"}:
+            return "on"
+        if pending == "test":
+            return "test"
+        return None
+
+    def _put_config(self, document: dict[str, Any], summary: str, extra: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+        payload: dict[str, Any] = {"config": document, "summary": summary}
+        if extra:
+            payload.update(extra)
         status, body = self.client.request(
             "PUT",
             f"/v1/installations/{self.installation_id}/config",
-            json_body={"config": document, "summary": "Saved from a local file edit"},
+            json_body=payload,
         )
-        if status < 400:
-            self.revision = int(body.get("revision") or self.revision)
-            write_state(
-                self.root,
-                {"digest": file_digest(self.config_path), "revision": self.revision, "sync_warning": self.sync_warning},
+        if old_core_public_url(status, body) and "public_url" in document:
+            stripped = dict(document)
+            stripped.pop("public_url", None)
+            payload["config"] = stripped
+            status, body = self.client.request(
+                "PUT",
+                f"/v1/installations/{self.installation_id}/config",
+                json_body=payload,
             )
+        return status, body
+
+    def _upload_local(self, preserve_usdc: object = None) -> tuple[dict[str, Any], int] | None:
+        if self.client is None or self.installation_id is None or self.config_path is None:
+            return None
+        try:
+            data = yaml.safe_load(self.config_path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        document = _document_from_yaml(data)
+        held = self._held_usdc_for_upload(data, document)
+        if held is not None:
+            document["usdc"] = held
+        elif preserve_usdc is not None and usdc_mode(preserve_usdc) != "off":
+            document["usdc"] = "on" if usdc_mode(preserve_usdc) == "live" else usdc_mode(preserve_usdc)
+        elif (
+            str(read_state(self.root).get("sync_warning") or "") == USDC_NEEDS_PUBLIC_URL
+            and usdc_mode(document.get("usdc")) == "off"
+            and not local_public_base(data)
+            and not str(read_state(self.root).get("pending_usdc_mode") or "")
+        ):
+            # Legacy 0.22.3 state: keep the server's on/test until a URL is set.
+            if self.installation_id is not None:
+                full_status, full = self.client.request("GET", f"/v1/installations/{self.installation_id}/config")
+                stored = full.get("config") if full_status == 200 and isinstance(full.get("config"), dict) else None
+                stored_usdc = usdc_mode((stored or {}).get("usdc"))
+                if stored_usdc in {"live", "test"}:
+                    document["usdc"] = "on" if stored_usdc == "live" else "test"
+        status, body = self._put_config(document, "Saved from a local file edit")
+        if status >= 400:
+            return None
+        self.revision = int(body.get("revision") or self.revision)
+        self._write_sync_state(self.revision, pending_upload=False)
+        return document, self.revision
 
     def _apply_document(self, document: dict[str, Any], revision: int) -> bool:
         with self._lock:
             new_settings = self.settings
             warning = ""
+            pending_mode = None
             if self.config_path is not None and self.config_path.is_file():
                 try:
                     current = yaml.safe_load(self.config_path.read_text(encoding="utf-8"))
                 except (OSError, yaml.YAMLError):
                     current = None
                 if isinstance(current, dict):
-                    public_base = local_public_base(current)
+                    public_base = _valid_public_url(document.get("public_url")) or local_public_base(current)
                     usdc = usdc_mode(document.get("usdc"))
                     hold_x402 = usdc != "off" and not public_base
                     patched = patch_yaml(current, document, x402_ready=not hold_x402)
@@ -847,6 +941,7 @@ class ProxySync:
                     )
                     if hold_x402:
                         warning = USDC_NEEDS_PUBLIC_URL
+                        pending_mode = "test" if usdc == "test" else "live"
             else:
                 origin = origin_of(str(document.get("service_url") or "") or None)
                 if origin:
@@ -860,11 +955,79 @@ class ProxySync:
                 self._logged_warning = None
             self.apply(new_settings)
             if self.config_path is not None:
-                write_state(
-                    self.root,
-                    {"digest": file_digest(self.config_path), "revision": revision, "sync_warning": self.sync_warning},
-                )
+                self._write_sync_state(revision, pending_usdc_mode=pending_mode)
+            self._maybe_backfill_public_url(document, revision)
             return True
+
+    def _write_sync_state(
+        self,
+        revision: int,
+        *,
+        pending_upload: bool | None = None,
+        pending_usdc_mode: str | None = None,
+    ) -> None:
+        if self.config_path is None:
+            return
+        state: dict[str, Any] = {
+            "digest": file_digest(self.config_path),
+            "revision": revision,
+            "sync_warning": self.sync_warning,
+        }
+        current = read_state(self.root)
+        if self.sync_warning == USDC_NEEDS_PUBLIC_URL:
+            pending = pending_usdc_mode or current.get("pending_usdc_mode")
+            if pending in {"live", "test", "on"}:
+                state["pending_usdc_mode"] = "live" if pending == "on" else pending
+            elif pending:
+                state["pending_usdc_mode"] = pending
+        else:
+            state["pending_usdc_mode"] = None
+        if pending_upload is False:
+            state["pending_upload"] = False
+        elif pending_upload is True:
+            state["pending_upload"] = True
+        elif current.get("pending_upload") is True:
+            state["pending_upload"] = True
+        write_state(self.root, state)
+
+    def _maybe_backfill_public_url(self, server_doc: dict[str, Any], revision: int) -> None:
+        if self.config_path is None or self.client is None or self.installation_id is None:
+            return
+        if self._backfill_disabled:
+            return
+        if self._backfill_revision is not None and self._backfill_revision != revision:
+            self._backfill_attempts = 0
+        self._backfill_revision = revision
+        if server_doc.get("public_url"):
+            return
+        if self._backfill_attempts >= 3:
+            return
+        try:
+            current = yaml.safe_load(self.config_path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            return
+        local_public = _valid_public_url(local_public_base(current if isinstance(current, dict) else None))
+        if not local_public or self._backfilled_public_url == local_public:
+            return
+        payload = {
+            "config": {**server_doc, "public_url": local_public},
+            "base_revision": revision,
+            "if_revision_matches": True,
+            "summary": "Synced local public URL",
+        }
+        status, body = self.client.request(
+            "PUT",
+            f"/v1/installations/{self.installation_id}/config",
+            json_body=payload,
+        )
+        if status == 422 or old_core_public_url(status, body):
+            self._backfill_disabled = True
+            return
+        if status < 400:
+            self._backfilled_public_url = local_public
+            self._backfill_attempts = 0
+            return
+        self._backfill_attempts += 1
 
     def _run_redetect(self, current: dict[str, Any] | None) -> bool:
         if self.client is None or self.installation_id is None:
@@ -948,7 +1111,7 @@ def _document_from_yaml(data: dict[str, Any]) -> dict[str, Any]:
             if glob not in listed:
                 routes.append({"path": glob, "price_sats": 0})
                 listed.add(glob)
-    return {
+    document = {
         "schema": 1,
         "mode": "proxy",
         "kind": kind,
@@ -958,6 +1121,10 @@ def _document_from_yaml(data: dict[str, Any]) -> dict[str, Any]:
         "default_price_sats": default,
         "detection": "ok",
     }
+    public_url = _valid_public_url(local_public_base(data))
+    if public_url:
+        document["public_url"] = public_url
+    return document
 
 
 class ProtectSync:

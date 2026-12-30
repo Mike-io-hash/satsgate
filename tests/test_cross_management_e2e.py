@@ -95,7 +95,7 @@ def _info(direction: dict[str, Any], **overrides: Any) -> dict[str, Any]:
         "uses_docker": False,
         "invocation_style": "module",
         "python_command": direction["owner_python"],
-        "versions": {"satsgate": "0.19.4", "satsgate-proxy": "0.22.3"},
+        "versions": {"satsgate": "0.19.5", "satsgate-proxy": "0.22.4"},
         "folder": None,
         "overwrote_newer": False,
     }
@@ -173,7 +173,7 @@ def test_remote_status_price_init_fly_and_settings(monkeypatch: pytest.MonkeyPat
     try:
         ui = Ui(color=False)
         status = "\n".join(render_remote_status(ui, info, _account_body()))
-        assert "Sync: prices applied · USDC waiting for a public URL (server.public_base)" in status
+        assert "USDC pending" in status
         assert "Saved in Satsgate" not in status
         assert f"cd {direction['folder']}" in status
         assert status.count("open a new terminal tab") == 1
@@ -191,7 +191,7 @@ def test_remote_status_price_init_fly_and_settings(monkeypatch: pytest.MonkeyPat
         assert "(Enter to keep the saved one)" in text
         assert f"Kept http://127.0.0.1:3000 for {direction['machine']}. It can only be checked on {direction['machine']}." in text
         assert "If a USDC wallet is not connected yet" not in text
-        assert "server.public_base" in text
+        assert "server.public_base" not in text
         assert "No changes." in text
 
         writes_before = [item for item in calls if item[0] in {"PUT", "PATCH"}]
@@ -233,7 +233,7 @@ def test_remote_status_price_init_fly_and_settings(monkeypatch: pytest.MonkeyPat
         console = _Console(_Lines(["fly\n"]), fly_out, io.StringIO(), human=True, ui=Ui(color=False))
         _dispatch_chosen("init --target fly", dict(info), console, stdout=fly_out, json_mode=False, transport=None)
         fly_text = fly_out.getvalue()
-        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.22.3" in fly_text
+        assert "ghcr.io/mike-io-hash/satsgate-proxy:0.22.4" in fly_text
         assert "exec satsgate-proxy --config /tmp/proxy.yaml" in fly_text
         assert "python -m satsgate_proxy" not in fly_text
         assert "python3 -m satsgate_proxy" not in fly_text

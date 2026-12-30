@@ -12,6 +12,20 @@ from satsgate import invocation
 DASHBOARD_NAV_TEXT = "d) Go to Satsgate Dashboard (account, all projects, topup, email, referral)"
 
 _MENU_SUPPRESSED: ContextVar[bool] = ContextVar("satsgate_menu_suppressed", default=False)
+_IN_PROJECT_MENU: ContextVar[bool] = ContextVar("satsgate_in_project_menu", default=False)
+
+
+def in_project_menu() -> bool:
+    return _IN_PROJECT_MENU.get()
+
+
+@contextmanager
+def project_menu_scope() -> Iterator[None]:
+    token = _IN_PROJECT_MENU.set(True)
+    try:
+        yield
+    finally:
+        _IN_PROJECT_MENU.reset(token)
 
 
 def inside_project_folder(root: Path | None = None) -> bool:
