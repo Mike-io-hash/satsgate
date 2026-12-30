@@ -272,8 +272,7 @@ def run_status(
         if console.ui.rich:
             console._write(console.stdout, _render_status(console.ui, body, has_referral=has_referral))
         else:
-            for line in _human_lines(body, has_referral=has_referral):
-                console.say(line)
+            _emit_plain_lines(console, _human_lines(body, has_referral=has_referral))
         if not body.get("error") and body.get("scope") == "account":
             return int(body["exit_code"])
         if not body.get("error"):
@@ -1102,6 +1101,21 @@ def _dashboard_framing_lines() -> list[str]:
     ]
 
 
+def _emit_plain_lines(console: _Console, lines: list[str]) -> None:
+    """Write Dashboard lines, keeping the other-machine install block verbatim."""
+    hold = False
+    raw = console._raw(console.stdout)
+    for line in lines:
+        if line == _D208_START:
+            hold = True
+        if hold and line:
+            raw.write(line + "\n")
+        else:
+            console.say(line)
+        if hold and line == "":
+            hold = False
+
+
 def _dashboard_plain(body: dict[str, Any]) -> list[str]:
     from satsgate.session_ui import come_back_later_dashboard
 
@@ -1208,17 +1222,7 @@ def dashboard_screen(
     if console.ui.rich:
         console._write(console.stdout, _render_status(console.ui, body))
     else:
-        hold = False
-        raw = console._raw(console.stdout)
-        for line in _human_lines(body):
-            if line == _D208_START:
-                hold = True
-            if hold and line:
-                raw.write(line + "\n")
-            else:
-                console.say(line)
-            if hold and line == "":
-                hold = False
+        _emit_plain_lines(console, _human_lines(body))
     projects = body.get("projects") if isinstance(body.get("projects"), list) else []
     while True:
         prompt = (

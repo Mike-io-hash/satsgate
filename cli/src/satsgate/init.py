@@ -1146,6 +1146,13 @@ def _compose_source(root: Path, yaml_path: Path) -> str:
         return yaml_path.resolve().as_posix()
 
 
+_PROXY_IMAGE_TAG = re.compile(r"ghcr\.io/mike-io-hash/satsgate-proxy:\d+\.\d+\.\d+")
+
+
+def _normalize_proxy_image_tag(text: str) -> str:
+    return _PROXY_IMAGE_TAG.sub("ghcr.io/mike-io-hash/satsgate-proxy:TAG", text)
+
+
 def render_compose(yaml_path: Path, root: Path, *, include_restart: bool = True) -> str:
     """Compose a merchant can build outside this repo. Secrets stay in env_file."""
     image = f"ghcr.io/mike-io-hash/satsgate-proxy:{proxy_version}"
@@ -1636,6 +1643,7 @@ def _ensure_project(run: _Run, options: InitOptions, console: _Console, root: Pa
                 copy_config=False,
                 reissue_key=True,
                 transport=transport,
+                project_folder=root,
             )
             if inst_status < 400:
                 created_install = inst_data.get("installation") if isinstance(inst_data.get("installation"), dict) else {}
@@ -1662,6 +1670,7 @@ def _ensure_project(run: _Run, options: InitOptions, console: _Console, root: Pa
                     copy_config=True,
                     reissue_key=True,
                     transport=transport,
+                    project_folder=root,
                 )
                 if status >= 400:
                     status, data = request(
@@ -1832,7 +1841,14 @@ def _place_file(
             _mark(run, root, path, "unchanged", restricted=True)
             _record_config_digest(root, path)
             return path
-        if allow_update_from is not None and current == allow_update_from:
+        if allow_update_from is not None and (
+            current == allow_update_from
+            or (
+                path.name == "docker-compose.satsgate.yml"
+                and _normalize_proxy_image_tag(current)
+                in {_normalize_proxy_image_tag(allow_update_from), _normalize_proxy_image_tag(text)}
+            )
+        ):
             files.atomic_write(path, text, mode=mode)
             _mark(run, root, path, "updated", restricted=True)
             _record_config_digest(root, path)

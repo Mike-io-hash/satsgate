@@ -487,6 +487,7 @@ def ensure_installation_key(
     copy_config: bool,
     reissue_key: bool,
     transport: Any = None,
+    project_folder: Path | str | None = None,
 ) -> tuple[int, dict[str, Any]]:
     body: dict[str, Any] = {
         "project": project,
@@ -496,7 +497,7 @@ def ensure_installation_key(
     if machine_id is not None:
         body["machine_id"] = int(machine_id)
     try:
-        body["project_folder"] = str(Path.cwd())
+        body["project_folder"] = str(Path.cwd() if project_folder is None else project_folder)
     except Exception:
         pass
     status, payload = keyed(api_url, "POST", "/v1/installations", key=key, transport=transport, json_body=body)

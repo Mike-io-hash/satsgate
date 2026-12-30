@@ -348,25 +348,14 @@ def rename_project(info: dict[str, Any], name: str, *, transport: Any = None) ->
 def _usdc_public_url_note(info: dict[str, Any]) -> str | None:
     config = info.get("config") if isinstance(info.get("config"), dict) else {}
     usdc = str((config or {}).get("usdc") or "off")
-    if str(info.get("mode") or "proxy") != "proxy":
+    if str(info.get("mode") or "proxy") != "proxy" or usdc not in {"on", "live", "test"}:
         return None
     note = (
         "Note: Lightning prices apply right away. USDC on the proxy also needs "
         "server.public_base (your public HTTPS URL) in satsgate-proxy.yaml."
     )
-    if info.get("last_sync_warning") == "usdc_needs_public_url":
+    if info.get("last_sync_warning") == "usdc_needs_public_url" or not info.get("public_url"):
         return note
-    if usdc not in {"on", "live", "test"}:
-        return None
-    if info.get("public_url"):
-        return None
-    applied = info.get("last_applied_revision")
-    revision = info.get("revision")
-    try:
-        if applied is not None and revision is not None and int(applied) == 0 and int(revision) > 0:
-            return note
-    except (TypeError, ValueError):
-        return None
     return None
 
 

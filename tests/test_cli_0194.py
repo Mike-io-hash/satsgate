@@ -74,8 +74,7 @@ def test_r2_come_back_sentence_is_orange(style: str, python_bin: str, prefix: st
         assert sentence in plain
         assert "\x1b[" not in plain
         rich = "\n".join(_render_dashboard(ui, _body()))
-        assert ORANGE + sentence in rich or sentence in strip_ansi(rich)
-        assert ORANGE in rich
+        assert f"{ORANGE}{sentence}\x1b[0m" in rich
     finally:
         invocation.set_style(None)
         invocation.set_python_bin(None)
@@ -104,8 +103,10 @@ def test_r5_next_card_inside_project(monkeypatch: pytest.MonkeyPatch, tmp_path: 
         assert "python3 -m satsgate" in body
         assert "cd ~" in body
         painted = "\n".join(rows)
-        assert ORANGE in painted
-        assert "cd ~" in painted
+        assert f"{ORANGE}python3 -m satsgate\x1b[0m" in painted
+        assert f"{ORANGE}d\x1b[0m" in painted
+        assert f"{ORANGE}cd ~\x1b[0m" in painted
+        assert f"{ORANGE}python3 -m satsgate\x1b[0m" in painted.split("cd ~", 1)[1]
     finally:
         invocation.set_style(None)
         invocation.set_python_bin(None)
@@ -120,7 +121,7 @@ def test_r8_dashboard_refresh_card() -> None:
     visible = strip_ansi(rich)
     assert "Dashboard actions" in visible
     for key in ("m)", "t)", "e)", "r)", "u)", "a)", "s)", "c)", "f)"):
-        assert ORANGE in rich
+        assert f"{ORANGE}{key}\x1b[0m" in rich
         assert key in visible
 
 
@@ -169,8 +170,8 @@ def test_r9_stopped_status_uses_real_folder() -> None:
     assert "Applied revision:" not in visible
     card = ui.card("! Proxy not running", lines, tone="yellow")
     painted = "\n".join(card)
-    assert CYAN in painted
-    assert "cd /home/ubuntu/satsgate-freight-api" in strip_ansi(painted)
+    assert f"{CYAN}cd /home/ubuntu/satsgate-freight-api\x1b[0m" in painted
+    assert f"{CYAN}python3 -m satsgate_proxy --config satsgate-proxy.yaml\x1b[0m" in painted
 
 
 def test_r10_rotate_key_is_fully_orange() -> None:
@@ -182,8 +183,7 @@ def test_r10_rotate_key_is_fully_orange() -> None:
     ):
         painted = ui.inline(command, accent="orange")
         assert strip_ansi(painted) == command
-        assert ORANGE in painted
-        assert "rotate-key" in painted
+        assert f"{ORANGE}{command}\x1b[0m" in painted
 
 
 def test_r15_update_wrap_aligns_at_80_cols() -> None:
@@ -212,6 +212,107 @@ def test_h1_docs_and_compose(tmp_path: Path) -> None:
     assert "restart: unless-stopped" in text
     legacy = render_compose(tmp_path / "satsgate-proxy.yaml", tmp_path, include_restart=False)
     assert "restart:" not in legacy
+
+
+def test_b2_usdc_note_respects_off_and_first_enable() -> None:
+    from satsgate.remote_project import _usdc_public_url_note
+
+    note = (
+        "Note: Lightning prices apply right away. USDC on the proxy also needs "
+        "server.public_base (your public HTTPS URL) in satsgate-proxy.yaml."
+    )
+    assert (
+        _usdc_public_url_note(
+            {
+                "mode": "proxy",
+                "config": {"usdc": "off"},
+                "last_sync_warning": "usdc_needs_public_url",
+            }
+        )
+        is None
+    )
+    assert (
+        _usdc_public_url_note(
+            {
+                "mode": "proxy",
+                "config": {"usdc": "on"},
+                "last_applied_revision": 2,
+                "revision": 3,
+                "last_sync_warning": None,
+            }
+        )
+        == note
+    )
+
+
+def test_m1_d208_plain_output_is_not_localized() -> None:
+    import io
+
+    from satsgate.init import _Console
+    from satsgate.status import _emit_plain_lines
+
+    invocation.set_style("module")
+    invocation.set_python_bin("python3")
+    try:
+        raw = io.StringIO()
+        stdout = invocation.wrap(raw)
+        console = _Console(io.StringIO(), stdout, io.StringIO(), human=True, ui=Ui(color=False))
+        _emit_plain_lines(console, _dashboard_plain(_body()))
+        text = raw.getvalue()
+        assert "  python -m satsgate init\n" in text
+        assert "  If python is not found, use: python3 -m satsgate init\n" in text
+        assert "  python3 -m satsgate init\n" in text
+    finally:
+        invocation.set_style(None)
+        invocation.set_python_bin(None)
+
+
+def test_b3_place_file_updates_legacy_compose_and_protects_edits(tmp_path: Path) -> None:
+    import io
+
+    from satsgate.init import _Console, _Run, _place_file, render_compose
+
+    yaml_path = tmp_path / "satsgate-proxy.yaml"
+    yaml_path.write_text("routes: []\n", encoding="utf-8")
+    compose = tmp_path / "docker-compose.satsgate.yml"
+    legacy = render_compose(yaml_path, tmp_path, include_restart=False).replace(
+        "ghcr.io/mike-io-hash/satsgate-proxy:0.22.3",
+        "ghcr.io/mike-io-hash/satsgate-proxy:0.22.2",
+    )
+    compose.write_text(legacy, encoding="utf-8")
+    run = _Run()
+    console = _Console(io.StringIO(), io.StringIO(), io.StringIO(), human=False)
+    placed = _place_file(
+        run,
+        tmp_path,
+        compose,
+        console,
+        render_compose(yaml_path, tmp_path),
+        step="write_compose",
+        allow_update_from=render_compose(yaml_path, tmp_path, include_restart=False),
+    )
+    assert placed == compose
+    assert run.files["docker-compose.satsgate.yml"] == "updated"
+    updated = compose.read_text(encoding="utf-8")
+    assert "0.22.3" in updated
+    assert "restart: unless-stopped" in updated
+
+    edited = updated.replace("127.0.0.1:8080:8080", "127.0.0.1:9090:8080")
+    compose.write_text(edited, encoding="utf-8")
+    run = _Run()
+    placed = _place_file(
+        run,
+        tmp_path,
+        compose,
+        console,
+        render_compose(yaml_path, tmp_path),
+        step="write_compose",
+        allow_update_from=render_compose(yaml_path, tmp_path, include_restart=False),
+    )
+    assert placed is None
+    assert run.error is not None
+    assert run.error.get("code") == "file_exists"
+    assert compose.read_text(encoding="utf-8") == edited
 
 
 def test_start_card_falls_back_without_folder() -> None:

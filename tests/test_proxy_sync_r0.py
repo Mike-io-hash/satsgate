@@ -96,19 +96,68 @@ def test_usdc_without_public_base_applies_prices_and_warns(
         row = next(item for item in listed if item["id"] == installation)
         assert row["last_applied_revision"] == revision
         assert row["last_sync_warning"] == "usdc_needs_public_url"
+        data.setdefault("server", {})
         data["server"]["public_base"] = "https://pay.example"
         path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-        from satsgate_proxy.config_sync import file_digest, write_state
-
-        write_state(work, {"digest": file_digest(path), "revision": revision})
-        sync2 = _proxy_sync(work, transport, monkeypatch)
-        try:
-            sync2.revision = revision
-            assert sync2.poll_once() is True
-        finally:
-            sync2.close()
+        assert sync.poll_once() is True
         enabled = path.read_text(encoding="utf-8")
         assert "x402: true" in enabled
+        stored = _stored(http, key, installation)["config"]
+        assert stored["usdc"] in {"on", "live"}
+        listed = http.get("/v1/installations", headers={"X-Api-Key": account_key()}).json()["installations"]
+        row = next(item for item in listed if item["id"] == installation)
+        assert row["last_sync_warning"] in {None, ""}
+        assert sync.sync_warning == ""
+    finally:
+        if sync is not None:
+            sync.close()
+        _close(http)
+
+
+def test_adding_public_base_after_restart_enables_x402(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = tmp_path / "usdc-restart"
+    work.mkdir()
+    _module, http, transport = _core(tmp_path)
+    origin, _seen = _openapi(SPEC)
+    sync = None
+    try:
+        code, body, _out, _err = invoke(work, transport, accept_terms=True, usdc="off", upstream=origin)
+        assert code == 0, body
+        path = work / "satsgate-proxy.yaml"
+        sync = _proxy_sync(work, transport, monkeypatch)
+        assert sync.poll_once() is True
+        key = _project_key(work)
+        installation = _installation(http, key)
+        current = _stored(http, key, installation)["config"]
+        current["usdc"] = "on"
+        saved = http.put(
+            f"/v1/installations/{installation}/config",
+            headers={"X-Api-Key": key},
+            json={"config": current, "summary": "USDC on"},
+        )
+        assert saved.status_code == 200, saved.text
+        assert sync.poll_once() is True
+        assert "x402" not in path.read_text(encoding="utf-8")
+        state = json.loads((work / ".satsgate" / "sync-state.json").read_text(encoding="utf-8"))
+        assert state.get("sync_warning") == "usdc_needs_public_url"
+        sync.close()
+        sync = None
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data.setdefault("server", {})
+        data["server"]["public_base"] = "https://pay.example"
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        restarted = _proxy_sync(work, transport, monkeypatch)
+        try:
+            assert restarted.poll_once() is True
+        finally:
+            restarted.close()
+        assert "x402: true" in path.read_text(encoding="utf-8")
+        stored = _stored(http, key, installation)["config"]
+        assert stored["usdc"] in {"on", "live"}
+        from account_home import account_key
+
         listed = http.get("/v1/installations", headers={"X-Api-Key": account_key()}).json()["installations"]
         row = next(item for item in listed if item["id"] == installation)
         assert row["last_sync_warning"] in {None, ""}

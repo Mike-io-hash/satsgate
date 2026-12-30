@@ -319,7 +319,7 @@ class Ui:
         for raw in lines:
             dashboard_command = previous.rstrip().endswith("SATSGATE DASHBOARD:") and _BARE_CLI.match(raw)
             come_back_command = previous.rstrip() == "To come back later, you only need to run:" and _BARE_CLI.match(raw)
-            next_command = previous.rstrip() == "cd ~" and _BARE_CLI.match(raw)
+            next_command = previous.strip() == "cd ~" and _BARE_CLI.match(raw)
             previous = raw
             for piece in (self.wrap(raw, inner, self._hang(raw, "")) if raw else [""]):
                 pad = max(inner - len(strip_ansi(piece)), 0)

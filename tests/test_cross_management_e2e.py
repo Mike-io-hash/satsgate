@@ -195,6 +195,24 @@ def test_remote_status_price_init_fly_and_settings(monkeypatch: pytest.MonkeyPat
         assert "No changes." in text
 
         writes_before = [item for item in calls if item[0] in {"PUT", "PATCH"}]
+        price_out = io.StringIO()
+        console = _Console(_Lines(["\n"]), price_out, io.StringIO(), human=True, ui=Ui(color=False))
+        _dispatch_chosen("price", dict(info), console, stdout=price_out, json_mode=False, transport=None)
+        assert "No changes." in price_out.getvalue()
+        assert [item for item in calls if item[0] in {"PUT", "PATCH"}] == writes_before
+        target = "/weather" if direction["kind"] == "api" else "forecast"
+        price_out = io.StringIO()
+        console = _Console(_Lines([f"{target}={direction['price']}\n", "\n"]), price_out, io.StringIO(), human=True, ui=Ui(color=False))
+        changed = dict(info)
+        changed["config"] = dict(info["config"])
+        changed["config"]["routes"] = [dict(item) for item in info["config"]["routes"]]
+        _dispatch_chosen("price", changed, console, stdout=price_out, json_mode=False, transport=None)
+        assert ("PUT", "/v1/installations/7/config") in calls
+        redetect_out = io.StringIO()
+        console = _Console(_Lines([]), redetect_out, io.StringIO(), human=True, ui=Ui(color=False))
+        _dispatch_chosen("redetect", dict(info), console, stdout=redetect_out, json_mode=False, transport=None)
+        assert ("POST", "/v1/installations/7/redetect") in calls
+        writes_before = [item for item in calls if item[0] in {"PUT", "PATCH"}]
         console = _Console(_Lines(["\n"]), io.StringIO(), io.StringIO(), human=True, ui=Ui(color=False))
         _dispatch_chosen("service-url", dict(info), console, stdout=console.stdout, json_mode=False, transport=None)
         assert "No changes." in console.stdout.getvalue()
