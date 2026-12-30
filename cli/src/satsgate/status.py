@@ -965,6 +965,8 @@ _DASHBOARD_ACTIONS = (
     "  s) site      List or delete hosted gate sites",
     "  c) usdc      Connect a wallet to accept USDC on Base",
 )
+_DASHBOARD_REFRESH = ("  f) refresh   Reload machines and projects from Satsgate",)
+_D208_START = "If the project is on another machine where Satsgate is not installed yet:"
 
 
 def _missing_account_message(root: Path) -> str:
@@ -1101,7 +1103,7 @@ def _dashboard_framing_lines() -> list[str]:
 
 
 def _dashboard_plain(body: dict[str, Any]) -> list[str]:
-    from satsgate.session_ui import COME_BACK_LATER_DASHBOARD
+    from satsgate.session_ui import come_back_later_dashboard
 
     return [
         "SATSGATE DASHBOARD",
@@ -1122,7 +1124,10 @@ def _dashboard_plain(body: dict[str, Any]) -> list[str]:
         "Account actions",
         *_DASHBOARD_ACTIONS,
         "",
-        COME_BACK_LATER_DASHBOARD,
+        "Dashboard actions",
+        *_DASHBOARD_REFRESH,
+        "",
+        come_back_later_dashboard(),
     ]
 
 
@@ -1151,12 +1156,21 @@ def _render_dashboard(ui: Ui, body: dict[str, Any]) -> list[str]:
         machine_lines.append(shown)
     add(ui.card("Machines", machine_lines, tone="orange"))
     add(ui.card("Projects", [_shown(line) for line in _project_row_lines(body)], tone="orange"))
-    add(ui.card("Add a new project", [_shown(line) for line in _add_project_lines()], tone="orange"))
+    add_lines = _add_project_lines()
+    shown_add: list[str] = []
+    hold = False
+    for line in add_lines:
+        if line == _D208_START:
+            hold = True
+        shown_add.append(line if hold else _shown(line))
+    add(ui.card("Add a new project", shown_add, tone="orange"))
     add(ui.card("Account actions", list(_DASHBOARD_ACTIONS), tone="orange"))
-    from satsgate.session_ui import COME_BACK_LATER_DASHBOARD
+    add(ui.card("Dashboard actions", list(_DASHBOARD_REFRESH), tone="orange"))
+    from satsgate.session_ui import come_back_later_dashboard
 
+    sentence = come_back_later_dashboard()
     rows.append("")
-    rows.append(COME_BACK_LATER_DASHBOARD)
+    rows.append(ui.paint("orange", sentence) if ui.color else sentence)
     return rows
 
 
@@ -1194,14 +1208,23 @@ def dashboard_screen(
     if console.ui.rich:
         console._write(console.stdout, _render_status(console.ui, body))
     else:
+        hold = False
+        raw = console._raw(console.stdout)
         for line in _human_lines(body):
-            console.say(line)
+            if line == _D208_START:
+                hold = True
+            if hold and line:
+                raw.write(line + "\n")
+            else:
+                console.say(line)
+            if hold and line == "":
+                hold = False
     projects = body.get("projects") if isinstance(body.get("projects"), list) else []
     while True:
         prompt = (
-            f"Pick a project (1-{len(projects)}), or m/t/e/r/u/a/s/c (Enter to exit): "
+            f"Pick a project (1-{len(projects)}), or m/t/e/r/u/a/s/c/f (Enter to exit): "
             if projects
-            else "Choose m/t/e/r/u/a/s/c, or press Enter to exit: "
+            else "Choose m/t/e/r/u/a/s/c/f, or press Enter to exit: "
         )
         try:
             answer = console.ask(prompt).strip()
@@ -1212,6 +1235,8 @@ def dashboard_screen(
             return Exit(0)
         if picked in {"m", "machines"}:
             return Goto("machines")
+        if picked in {"f", "refresh"}:
+            return Goto("dashboard")
         if projects and picked.isdigit():
             index = int(picked)
             if 1 <= index <= len(projects):
@@ -1251,7 +1276,7 @@ def dashboard_screen(
             return Exit(0)
         if dispatched is not None:
             return Ran(dispatched, "dashboard")
-        note = "! That is not an option. Pick a project number or one of m, t, e, r, u, a, s, c."
+        note = "! That is not an option. Pick a project number or one of m, t, e, r, u, a, s, c, f."
         if console.ui.rich:
             console._write(console.stdout, console.ui.line(note))
         else:

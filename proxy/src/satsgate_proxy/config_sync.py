@@ -7,10 +7,11 @@ import json
 import logging
 import os
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 import yaml
@@ -35,6 +36,12 @@ STATE_FILE = Path(".satsgate") / "sync-state.json"
 API_KEY_ENV = "SATSGATE_API_KEY"
 API_URL_ENV = "SATSGATE_API_URL"
 DEFAULT_API_URL = "https://api.satsgate.org"
+USDC_NEEDS_PUBLIC_URL = "usdc_needs_public_url"
+USDC_PUBLIC_URL_WARNING = (
+    "config sync: applied prices and settings, but USDC (x402) is off until "
+    "server.public_base is set in satsgate-proxy.yaml (your public HTTPS URL)."
+)
+REDETECT_BACKOFF = (60.0, 300.0, 900.0)
 
 
 def installation_key() -> str | None:
@@ -219,7 +226,15 @@ def _route_name(path: str, used: set[str]) -> str:
     return name
 
 
-def patch_yaml(data: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]:
+def local_public_base(data: dict[str, Any] | None) -> str:
+    """Non-empty server.public_base from the local YAML, if present."""
+    if not isinstance(data, dict):
+        return ""
+    server = data.get("server") if isinstance(data.get("server"), dict) else {}
+    return str(server.get("public_base") or "").strip()
+
+
+def patch_yaml(data: dict[str, Any], document: dict[str, Any], *, x402_ready: bool | None = None) -> dict[str, Any]:
     updated = json.loads(json.dumps(data))
     origin = origin_of(str(document.get("service_url") or "") or None)
     if origin:
@@ -227,6 +242,9 @@ def patch_yaml(data: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]
         upstream["base_url"] = origin
         updated["upstream"] = upstream
     usdc = usdc_mode(document.get("usdc"))
+    if x402_ready is None:
+        x402_ready = bool(local_public_base(updated))
+    apply_x402 = usdc != "off" and x402_ready
     routes = updated.get("routes") if isinstance(updated.get("routes"), list) else []
     kind_hint = "mcp" if document.get("kind") == "mcp" else "api"
     by_path: dict[str, dict[str, Any]] = {}
@@ -246,7 +264,7 @@ def patch_yaml(data: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]
     for route in routes:
         if not isinstance(route, dict):
             continue
-        if usdc == "off":
+        if not apply_x402:
             route.pop("x402", None)
             route.pop("x402_mode", None)
         else:
@@ -321,7 +339,7 @@ def patch_yaml(data: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]
                     "price_sats": sats,
                     "access": "per_request",
                     "scope": "route",
-                    **({"x402": True, "x402_mode": "test" if usdc == "test" else "live"} if usdc != "off" else {}),
+                    **({"x402": True, "x402_mode": "test" if usdc == "test" else "live"} if apply_x402 else {}),
                 },
             )
             insert_at += 1
@@ -533,6 +551,10 @@ class ProxySync:
         self.key = key or (settings.api_key if settings.api_key.startswith("sgp_") else None)
         self.client = CoreClient(settings.core_base_url, self.key, transport) if self.key else None
         self.installation_id: int | None = None
+        self.sync_warning = ""
+        self._logged_warning: tuple[int, str] | None = None
+        self._redetect_failures = 0
+        self._redetect_retry_at = 0.0
 
     def start(self) -> None:
         if self.client is None or self._thread is not None:
@@ -593,17 +615,43 @@ class ProxySync:
             self.revision = revision
         redetect_ok = False
         if redetect:
-            current = body.get("config") if isinstance(body.get("config"), dict) else None
-            if current is None:
-                full_status, full = self.client.request("GET", f"/v1/installations/{self.installation_id}/config")
-                if full_status == 200 and isinstance(full.get("config"), dict):
-                    current = full["config"]
-            redetect_ok = self._run_redetect(current)
-        ack = f"/v1/installations/{self.installation_id}/config?applied_revision={self.revision}"
+            if self._redetect_ready():
+                current = body.get("config") if isinstance(body.get("config"), dict) else None
+                if current is None:
+                    full_status, full = self.client.request("GET", f"/v1/installations/{self.installation_id}/config")
+                    if full_status == 200 and isinstance(full.get("config"), dict):
+                        current = full["config"]
+                redetect_ok = self._run_redetect(current)
+                self._note_redetect(redetect_ok)
+        else:
+            self._note_redetect(True)
+        ack = (
+            f"/v1/installations/{self.installation_id}/config"
+            f"?applied_revision={self.revision}&sync_warning={quote(self.sync_warning)}"
+        )
         if redetect and redetect_ok:
             ack += "&redetect_done=1"
         self.client.request("GET", ack)
         return True
+
+    def _redetect_ready(self) -> bool:
+        return time.monotonic() >= self._redetect_retry_at
+
+    def _note_redetect(self, ok: bool) -> None:
+        if ok:
+            self._redetect_failures = 0
+            self._redetect_retry_at = 0.0
+            return
+        self._redetect_failures += 1
+        delay = REDETECT_BACKOFF[min(self._redetect_failures, len(REDETECT_BACKOFF)) - 1]
+        self._redetect_retry_at = time.monotonic() + delay
+
+    def _log_sync_warning(self, revision: int, message: str) -> None:
+        stamp = (int(revision), message)
+        if self._logged_warning == stamp:
+            return
+        self._logged_warning = stamp
+        log.warning("%s", message)
 
     def _read_local_document(self) -> tuple[dict[str, Any] | None, bool]:
         if self.config_path is None or not self.config_path.is_file():
@@ -675,16 +723,20 @@ class ProxySync:
             self.revision = int(body.get("revision") or self.revision)
             write_state(self.root, {"digest": file_digest(self.config_path), "revision": self.revision})
 
-    def _apply_document(self, document: dict[str, Any], revision: int) -> None:
+    def _apply_document(self, document: dict[str, Any], revision: int) -> bool:
         with self._lock:
             new_settings = self.settings
+            warning = ""
             if self.config_path is not None and self.config_path.is_file():
                 try:
                     current = yaml.safe_load(self.config_path.read_text(encoding="utf-8"))
                 except (OSError, yaml.YAMLError):
                     current = None
                 if isinstance(current, dict):
-                    patched = patch_yaml(current, document)
+                    public_base = local_public_base(current)
+                    usdc = usdc_mode(document.get("usdc"))
+                    hold_x402 = usdc != "off" and not public_base
+                    patched = patch_yaml(current, document, x402_ready=not hold_x402)
                     try:
                         original = self.config_path.read_text(encoding="utf-8")
                     except OSError:
@@ -695,9 +747,10 @@ class ProxySync:
                     }
                     try:
                         loaded = settings_from_mapping(patched, environ=environ)
-                    except ConfigError:
-                        log.debug("config sync: remote config was rejected")
-                        return
+                    except ConfigError as exc:
+                        self.sync_warning = "config_rejected"
+                        self._log_sync_warning(revision, f"config sync: remote config was rejected: {exc}")
+                        return False
                     try:
                         if owned(original):
                             rendered = render_owned_yaml(
@@ -710,7 +763,7 @@ class ProxySync:
                             # A hand-edited file stays recognizable as edited: do not add a checksum.
                             persist_text(self.config_path, _dump_unowned(original, patched))
                     except OSError:
-                        log.debug("config sync: could not persist %s", self.config_path)
+                        log.warning("config sync: could not persist %s", self.config_path)
                     new_settings = replace(
                         loaded,
                         host=self.settings.host,
@@ -720,15 +773,23 @@ class ProxySync:
                         dotenv_names=self.settings.dotenv_names,
                         key_from_dotenv=self.settings.key_from_dotenv,
                     )
+                    if hold_x402:
+                        warning = USDC_NEEDS_PUBLIC_URL
             else:
                 origin = origin_of(str(document.get("service_url") or "") or None)
                 if origin:
                     new_settings = replace(self.settings, upstream_base_url=origin)
             self.settings = new_settings
             self.revision = revision
+            self.sync_warning = warning
+            if warning:
+                self._log_sync_warning(revision, USDC_PUBLIC_URL_WARNING)
+            elif self._logged_warning is not None:
+                self._logged_warning = None
             self.apply(new_settings)
             if self.config_path is not None:
                 write_state(self.root, {"digest": file_digest(self.config_path), "revision": revision})
+            return True
 
     def _run_redetect(self, current: dict[str, Any] | None) -> bool:
         if self.client is None or self.installation_id is None:
@@ -750,7 +811,8 @@ class ProxySync:
         if status >= 400:
             return False
         revision = int(body.get("revision") or self.revision)
-        self._apply_document(document, revision)
+        if not self._apply_document(document, revision):
+            return False
         return True
 
 
@@ -850,6 +912,8 @@ class ProtectSync:
         self.installation_id: int | None = None
         self.service_url: str | None = None
         self.detection: str | None = None
+        self._redetect_failures = 0
+        self._redetect_retry_at = 0.0
 
     def start(self) -> None:
         if self.client is None or self._thread is not None:
@@ -908,12 +972,23 @@ class ProtectSync:
             self.revision = revision
         redetect_ok = False
         if body.get("redetect_requested_at"):
-            current = body.get("config") if isinstance(body.get("config"), dict) else None
-            if current is None:
-                full_status, full = self.client.request("GET", f"/v1/installations/{self.installation_id}/config")
-                if full_status == 200 and isinstance(full.get("config"), dict):
-                    current = full["config"]
-            redetect_ok = self._run_redetect(current)
+            if time.monotonic() >= self._redetect_retry_at:
+                current = body.get("config") if isinstance(body.get("config"), dict) else None
+                if current is None:
+                    full_status, full = self.client.request("GET", f"/v1/installations/{self.installation_id}/config")
+                    if full_status == 200 and isinstance(full.get("config"), dict):
+                        current = full["config"]
+                redetect_ok = self._run_redetect(current)
+                if redetect_ok:
+                    self._redetect_failures = 0
+                    self._redetect_retry_at = 0.0
+                else:
+                    self._redetect_failures += 1
+                    delay = REDETECT_BACKOFF[min(self._redetect_failures, len(REDETECT_BACKOFF)) - 1]
+                    self._redetect_retry_at = time.monotonic() + delay
+        else:
+            self._redetect_failures = 0
+            self._redetect_retry_at = 0.0
         ack = f"/v1/installations/{self.installation_id}/config?applied_revision={self.revision}"
         if body.get("redetect_requested_at") and redetect_ok:
             ack += "&redetect_done=1"

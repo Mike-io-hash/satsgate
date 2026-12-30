@@ -879,7 +879,16 @@ def _flush_closing(console: _Console, run: _Run) -> None:
     if run.mode == "proxy":
         start_lines = list(buckets.get("start") or [])
         command = str(run.start_command or start_command())
-        cleaned = [line for line in start_lines if not str(line).startswith("Start the proxy:")]
+        localized_command = invocation.localize(command).strip()
+        cleaned = []
+        for line in start_lines:
+            text = str(line).strip()
+            localized = invocation.localize(text).strip()
+            if text.startswith("Start the proxy:") or localized.startswith("Start the proxy:"):
+                continue
+            if text in {command.strip(), f"- {command.strip()}"} or localized in {localized_command, f"- {localized_command}"}:
+                continue
+            cleaned.append(line)
         start_lines = [
             "On the machine where your project lives, open a separate terminal window (not this menu), go to your project folder, and run:",
             f"  {command}",
@@ -904,7 +913,12 @@ def _flush_closing(console: _Console, run: _Run) -> None:
     if menu:
         if rows and rows[-1] != "":
             rows.append("")
-        rows.extend(ui.mini_card(menu[-1], tone="orange"))
+        from satsgate.closing import inside_project_folder, next_card_lines
+
+        if inside_project_folder(getattr(run, "root", None)):
+            rows.extend(ui.card("Next", next_card_lines(), tone="orange"))
+        else:
+            rows.extend(ui.mini_card(menu[-1], tone="orange"))
     emit_lines(buckets.get("ready") or [])
     emit_lines(buckets.get("live") or [])
     emit_lines(buckets.get("tail") or [])
@@ -1132,40 +1146,39 @@ def _compose_source(root: Path, yaml_path: Path) -> str:
         return yaml_path.resolve().as_posix()
 
 
-def render_compose(yaml_path: Path, root: Path) -> str:
+def render_compose(yaml_path: Path, root: Path, *, include_restart: bool = True) -> str:
     """Compose a merchant can build outside this repo. Secrets stay in env_file."""
     image = f"ghcr.io/mike-io-hash/satsgate-proxy:{proxy_version}"
     source = _compose_source(root, yaml_path)
-    document = {
-        "services": {
-            "satsgate-proxy": {
-                "image": image,
-                "env_file": ".env",
+    service: dict[str, Any] = {
+        "image": image,
+        "env_file": ".env",
+        "read_only": True,
+        "user": "65532:65532",
+        "ports": ["127.0.0.1:8080:8080"],
+        # Linux needs this name; Docker Desktop has it already.
+        "extra_hosts": ["host.docker.internal:host-gateway"],
+        "tmpfs": ["/tmp"],  # nosec B108 - tmpfs mount target inside the read-only container, not a host temp file
+        "volumes": [
+            {
+                "type": "bind",
+                "source": source,
+                "target": "/etc/satsgate/proxy.yaml",
                 "read_only": True,
-                "user": "65532:65532",
-                "ports": ["127.0.0.1:8080:8080"],
-                # Linux needs this name; Docker Desktop has it already.
-                "extra_hosts": ["host.docker.internal:host-gateway"],
-                "tmpfs": ["/tmp"],  # nosec B108 - tmpfs mount target inside the read-only container, not a host temp file
-                "volumes": [
-                    {
-                        "type": "bind",
-                        "source": source,
-                        "target": "/etc/satsgate/proxy.yaml",
-                        "read_only": True,
-                    }
-                ],
-                "entrypoint": [
-                    "/bin/sh",
-                    "-c",
-                    "cp /etc/satsgate/proxy.yaml /tmp/proxy.yaml\n"
-                    "sed -i 's/host: 127.0.0.1/host: 0.0.0.0/' /tmp/proxy.yaml\n"
-                    "sed -i -E 's#(base_url: \"?http://)(127\\.0\\.0\\.1|localhost)([:/\"])#\\1host.docker.internal\\3#' /tmp/proxy.yaml\n"
-                    "exec satsgate-proxy --config /tmp/proxy.yaml\n",
-                ],
             }
-        }
+        ],
+        "entrypoint": [
+            "/bin/sh",
+            "-c",
+            "cp /etc/satsgate/proxy.yaml /tmp/proxy.yaml\n"
+            "sed -i 's/host: 127.0.0.1/host: 0.0.0.0/' /tmp/proxy.yaml\n"
+            "sed -i -E 's#(base_url: \"?http://)(127\\.0\\.0\\.1|localhost)([:/\"])#\\1host.docker.internal\\3#' /tmp/proxy.yaml\n"
+            "exec satsgate-proxy --config /tmp/proxy.yaml\n",
+        ],
     }
+    if include_restart:
+        service["restart"] = "unless-stopped"
+    document = {"services": {"satsgate-proxy": service}}
     header = (
         "# satsgate-proxy for this project. Secrets are read from .env.\n"
         f"# The image is public on GHCR: {image}\n"
@@ -2793,7 +2806,15 @@ def _finish_kept_edited(
     if not _copy_snippets(run, root, console, options.framework or "none"):
         return
     if options.docker:
-        compose = _place_file(run, root, root / "docker-compose.satsgate.yml", console, render_compose(yaml_path, root), step="write_compose")
+        compose = _place_file(
+            run,
+            root,
+            root / "docker-compose.satsgate.yml",
+            console,
+            render_compose(yaml_path, root),
+            step="write_compose",
+            allow_update_from=render_compose(yaml_path, root, include_restart=False),
+        )
         if compose is None:
             return
     if not (options.target == "fly" and run.terms is not None and not run.terms.get("can_charge")):
@@ -3090,11 +3111,11 @@ def _decide_usdc(
 
 
 _LISTEN_LOCAL = (
-    "The proxy listens on 127.0.0.1:8080. Buyers reach it through your public URL: "
+    "The proxy listens on 127.0.0.1:8080. Put your public domain in front of it so buyers can reach it. Guide: "
     "https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md"
 )
 _LISTEN_DOCKER = (
-    "The proxy listens on port 8080 on this machine. Buyers reach it through your public URL: "
+    "The proxy listens on port 8080 on this machine. Put your public domain in front of it so buyers can reach it. Guide: "
     "https://github.com/Mike-io-hash/satsgate/blob/main/docs/deploy-anywhere.md"
 )
 
@@ -3119,13 +3140,13 @@ def _fill_next_steps(run: _Run, options: InitOptions, table: price_table.Catalog
                 if run.kind == "mcp":
                     add(
                         "The proxy is the charging process in front of your MCP server. Run it wherever your MCP server runs: "
-                        "on your server in production, or in its own terminal window while you test on your computer. Changes saved later apply on their own while the proxy is running.",
+                        "as a background service on your server, or in its own terminal window while you test. Saved changes apply while it runs.",
                         "start",
                     )
                 else:
                     add(
                         "The proxy is the charging process in front of your API. Run it wherever your API runs: "
-                        "on your server in production, or in its own terminal window while you test on your computer. Changes saved later apply on their own while the proxy is running.",
+                        "as a background service on your server, or in its own terminal window while you test. Saved changes apply while it runs.",
                         "start",
                     )
     if "env_not_gitignored" in run.warnings:
@@ -6643,6 +6664,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 console,
                 render_compose(yaml_path, root),
                 step="write_compose",
+                allow_update_from=render_compose(yaml_path, root, include_restart=False),
             )
             if compose is None:
                 return

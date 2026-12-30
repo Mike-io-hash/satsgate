@@ -581,7 +581,7 @@ def test_panel_prompt_offers_menu(monkeypatch: pytest.MonkeyPatch) -> None:
     code = run_status(StatusOptions(json_mode=False), stdout=stdout, stderr=stderr, stdin=stdin)
     text = stdout.getvalue() + stderr.getvalue()
     assert code == 0, text
-    assert "Choose m/t/e/r/u/a/s/c, or press Enter to exit:" in text
+    assert "Choose m/t/e/r/u/a/s/c/f, or press Enter to exit:" in text
 
     body["projects"] = [
         {"name": "freight-api", "path": "/tmp/freight-api", "modes": ["proxy"], "kind": "api", "live": False, "usage": {}}
@@ -592,7 +592,7 @@ def test_panel_prompt_offers_menu(monkeypatch: pytest.MonkeyPatch) -> None:
     stdin = Buf("\n", tty=True)
     code = run_status(StatusOptions(json_mode=False), stdout=stdout, stderr=stderr, stdin=stdin)
     text = stdout.getvalue() + stderr.getvalue()
-    assert "Pick a project (1-1), or m/t/e/r/u/a/s/c (Enter to exit):" in text
+    assert "Pick a project (1-1), or m/t/e/r/u/a/s/c/f (Enter to exit):" in text
 
 
 def test_menu_inside_project_points_to_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -712,7 +712,7 @@ def test_dependency_floors_match_the_tree() -> None:
 
     assert floor("satsgate-proxy") >= version(proxy)
     assert floor("satsgate-sdk") >= version(sdk)
-    assert cli["project"]["version"] == "0.19.3"
+    assert cli["project"]["version"] == "0.19.4"
 
 
 def test_visual_identity_prices_card_is_cyan() -> None:

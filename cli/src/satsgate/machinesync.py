@@ -48,6 +48,7 @@ def local_docker_flags(*, transport: Any = None) -> list[dict[str, Any]]:
             {
                 "id": installation_id,
                 "uses_docker": (path / "docker-compose.satsgate.yml").is_file(),
+                "project_folder": str(path),
             }
         )
     return items

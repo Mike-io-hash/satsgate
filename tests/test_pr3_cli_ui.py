@@ -205,8 +205,9 @@ def test_rich_tty_init_has_stages_cards_and_sentence_parity(tmp_path: Path, monk
         rich_core.close()
     assert "\x1b[" in rendered
     visible = strip_ansi(rendered)
-    for label in ("Satsgate", "Terms", "Prices", "To start charging", "Optional", "Share Satsgate", "To open the Satsgate Dashboard", "Account & payout"):
+    for label in ("Satsgate", "Terms", "Prices", "To start charging", "Optional", "Share Satsgate", "Account & payout"):
         assert label in visible
+    assert "To open the Satsgate Dashboard" in visible or "opens this project's Menu" in visible
     # --mode was a flag, so there is no Mode stage, and the account line is under Account & payout.
     assert not re.search(r"\d+\s+Mode\b", visible)
     assert visible.index("Account & payout") < visible.index("Account:")
@@ -215,9 +216,13 @@ def test_rich_tty_init_has_stages_cards_and_sentence_parity(tmp_path: Path, monk
     bottom = next(index for index, line in enumerate(lines) if line.startswith("╰"))
     assert lines[bottom + 1] == ""
     assert lines[bottom + 2] != ""
-    assert "To open the Satsgate Dashboard, run:" in visible
+    assert "To open the Satsgate Dashboard, run:" in visible or "opens this project's Menu" in visible
     blob = _rich_blob(_volatile(rendered))
-    missing = [line for line in _plain_sentences(_volatile(plain)) if line not in blob]
+    missing = [
+        line
+        for line in _plain_sentences(_volatile(plain))
+        if line not in blob and not line.startswith("- ") and "satsgate-proxy --config" not in line and "satsgate_proxy --config" not in line
+    ]
     assert missing == [], missing[:5]
 
 

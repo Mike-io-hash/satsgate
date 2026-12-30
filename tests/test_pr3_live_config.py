@@ -63,7 +63,8 @@ def test_dashboard_card_inside_and_outside_a_project(tmp_path: Path, monkeypatch
         (project / ".satsgate" / "project.json").write_text('{"name": "freight-api"}\n', encoding="utf-8")
         monkeypatch.chdir(project)
         text = menu_text()
-        assert text == "To open the Satsgate Dashboard, run: uvx satsgate"
+        assert "From this project folder, uvx satsgate opens this project's Menu" in text
+        assert "cd ~" in text
     finally:
         set_style(None)
 

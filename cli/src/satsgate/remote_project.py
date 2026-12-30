@@ -35,6 +35,8 @@ def refresh_polling(info: dict[str, Any], *, transport: Any = None) -> dict[str,
         return info
     info["last_seen_at"] = fresh.get("last_seen_at")
     info["last_applied_revision"] = fresh.get("last_applied_revision")
+    info["last_sync_warning"] = fresh.get("last_sync_warning", info.get("last_sync_warning"))
+    info["project_folder"] = fresh.get("project_folder", info.get("project_folder"))
     info["invocation_style"] = fresh.get("invocation_style", info.get("invocation_style"))
     info["python_command"] = fresh.get("python_command", info.get("python_command"))
     info["uses_docker"] = fresh.get("uses_docker", info.get("uses_docker"))
@@ -110,6 +112,8 @@ def load_remote(installation_id: int, *, api_url: str, transport: Any = None) ->
         "machine_name": machine_name,
         "last_seen_at": last_seen,
         "last_applied_revision": last_applied,
+        "last_sync_warning": (installation or {}).get("last_sync_warning"),
+        "project_folder": (installation or {}).get("project_folder"),
         "machine_listed": machine_listed,
         "config": config,
         "revision": config_body.get("revision"),
@@ -337,12 +341,52 @@ def rename_project(info: dict[str, Any], name: str, *, transport: Any = None) ->
         recorded["name"] = name
         account_store.write_project(Path(folder), recorded)
     info["project"] = name
+    chosen.update_project(name)
     return change_result(info)
 
 
-def saved_notice_lines(info: dict[str, Any]) -> list[str]:
-    from satsgate.session_ui import folder_instruction
+def _usdc_public_url_note(info: dict[str, Any]) -> str | None:
+    config = info.get("config") if isinstance(info.get("config"), dict) else {}
+    usdc = str((config or {}).get("usdc") or "off")
+    if str(info.get("mode") or "proxy") != "proxy":
+        return None
+    note = (
+        "Note: Lightning prices apply right away. USDC on the proxy also needs "
+        "server.public_base (your public HTTPS URL) in satsgate-proxy.yaml."
+    )
+    if info.get("last_sync_warning") == "usdc_needs_public_url":
+        return note
+    if usdc not in {"on", "live", "test"}:
+        return None
+    if info.get("public_url"):
+        return None
+    applied = info.get("last_applied_revision")
+    revision = info.get("revision")
+    try:
+        if applied is not None and revision is not None and int(applied) == 0 and int(revision) > 0:
+            return note
+    except (TypeError, ValueError):
+        return None
+    return None
 
+
+def stopped_status_lines(info: dict[str, Any]) -> list[str]:
+    machine = str(info.get("machine_name") or "the machine")
+    lines: list[str] = []
+    revision = info.get("revision")
+    applied = info.get("last_applied_revision")
+    try:
+        waiting = revision is not None and applied is not None and int(revision) > int(applied)
+    except (TypeError, ValueError):
+        waiting = False
+    if waiting:
+        lines.append(f"Saved changes are waiting to apply when the Satsgate proxy starts on {machine}.")
+        lines.append("")
+    lines.extend(start_card_text(info) or [])
+    return lines
+
+
+def saved_notice_lines(info: dict[str, Any]) -> list[str]:
     project = str(info.get("project") or "this project")
     machine = str(info.get("machine_name") or "the machine")
     mode = str(info.get("mode") or "proxy")
@@ -357,7 +401,6 @@ def saved_notice_lines(info: dict[str, Any]) -> list[str]:
         lines = [
             f"Saved in Satsgate. This change will apply automatically when the Satsgate proxy starts on {machine}.",
             "",
-            folder_instruction(machine),
         ]
     else:
         lines = [
@@ -382,6 +425,12 @@ def print_saved_notice(console: _Console, info: dict[str, Any], *, transport: An
         for line in lines:
             if line:
                 console.say(line)
+    note = _usdc_public_url_note(info)
+    if note:
+        if ui.rich:
+            raw.write(ui.paint("yellow", note) + "\n")
+        else:
+            console.say(note)
     if info.get("overwrote_newer"):
         change = machines.last_change_line(info.get("changes") or []) or "Last change: unknown"
         warn = ["This save replaced a newer change made from another machine.", change]
@@ -534,6 +583,33 @@ def _relative_seen(last_seen_at: Any) -> str:
     return f"{minutes} min ago"
 
 
+def warning_value(line: str) -> str:
+    inner = line[len("Sync: warning (") :]
+    return inner[:-1] if inner.endswith(")") else inner
+
+
+def _sync_status_line(info: dict[str, Any]) -> str | None:
+    warning = str(info.get("last_sync_warning") or "")
+    if warning == "usdc_needs_public_url":
+        return "Sync: prices applied · USDC waiting for a public URL (server.public_base)"
+    if warning:
+        return f"Sync: warning ({warning})"
+    applied = info.get("last_applied_revision")
+    revision = info.get("revision")
+    if applied is None or revision is None:
+        return None
+    try:
+        applied_n = int(applied)
+        revision_n = int(revision)
+    except (TypeError, ValueError):
+        return None
+    if applied_n >= revision_n:
+        return "Sync: up to date"
+    if installation_is_polling(info.get("last_seen_at")):
+        return "Sync: applying latest changes…"
+    return "Sync: changes waiting for proxy to start"
+
+
 def render_remote_status(ui: Any, info: dict[str, Any], account_body: dict[str, Any]) -> list[str]:
     from satsgate.status import _account_body_lines, _paint_usdc, _shown
 
@@ -578,13 +654,21 @@ def render_remote_status(ui: Any, info: dict[str, Any], account_body: dict[str, 
         f"{'Proxy' if mode == 'proxy' else 'Service'}: {proxy_state}",
         f"Default price: {default_text}",
     ]
-    if info.get("last_applied_revision") is not None:
-        project_lines.append(f"Applied revision: {info.get('last_applied_revision')}")
-    add(
-        ui.card(f"Project · {project} on {machine}", project_lines, tone="cyan")
-        if ui.rich
-        else [f"Project · {project} on {machine}", *project_lines]
-    )
+    sync_line = _sync_status_line(info)
+    if sync_line:
+        project_lines.append(sync_line)
+    if ui.rich:
+        painted = []
+        for line in project_lines:
+            if line.startswith("Sync: prices applied · "):
+                painted.append("Sync: " + ui.paint("yellow", line[len("Sync: ") :]))
+            elif line.startswith("Sync: warning ("):
+                painted.append("Sync: warning (" + ui.paint("yellow", warning_value(line)) + ")")
+            else:
+                painted.append(line)
+        add(ui.card(f"Project · {project} on {machine}", painted, tone="cyan"))
+    else:
+        add([f"Project · {project} on {machine}", *project_lines])
     route_title = "Tools" if kind == "mcp" else "Routes"
     route_lines = _route_status_lines(info)
     add(ui.card(route_title, route_lines, tone="cyan") if ui.rich else [route_title, *route_lines])
@@ -592,7 +676,7 @@ def render_remote_status(ui: Any, info: dict[str, Any], account_body: dict[str, 
         rows.append("")
         rows.append("Status: OK.")
     else:
-        warn = saved_notice_lines(info)
+        warn = stopped_status_lines(info)
         add(ui.card("! Proxy not running" if mode == "proxy" else "! Service not running", warn, tone="yellow") if ui.rich else warn)
     return rows
 
@@ -706,7 +790,7 @@ def remote_project_screen(
                     )
                     + "\n"
                 )
-            stderr.write(ui.prompt("Choose an option (1-11, command name, d for Dashboard, Enter to exit): "))
+            stderr.write(ui.prompt("Choose an option (1-11, command name, f to refresh, d for Dashboard, Enter to exit): "))
             stderr.flush()
         try:
             answer = read_line(stdin)
@@ -724,6 +808,8 @@ def remote_project_screen(
         if picked in {"d", "dashboard"}:
             chosen.clear()
             return Goto("dashboard")
+        if picked in {"f", "refresh"}:
+            return Goto("remote_project")
         index: int | None = None
         if picked.isdigit():
             number = int(picked)
@@ -734,7 +820,7 @@ def remote_project_screen(
         elif picked in {"init --target fly", "init --target cloudflare"}:
             index = 3
         if index is None:
-            note = "! That is not an option. Type 1-11, a command name, or d for the Satsgate Dashboard."
+            note = "! That is not an option. Type 1-11, a command name, f to refresh, or d for the Satsgate Dashboard."
             if ui.rich:
                 raw.write("\n".join(ui.line(note)) + "\n")
             else:
@@ -798,17 +884,26 @@ def _dispatch_chosen(
         config = info.get("config") if isinstance(info.get("config"), dict) else {}
         current = str((config or {}).get("service_url") or "")
         machine = str(info.get("machine_name") or "this machine")
-        prompt = f"Service address on {machine} [{current}]: " if current else f"Service address on {machine}: "
+        prompt = (
+            f"Service address on {machine} [{current}] (Enter to keep the saved one): "
+            if current
+            else f"Service address on {machine}: "
+        )
         typed = console.ask(prompt).strip() or current
-        if typed:
-            change_service_url(info, typed, transport=transport)
-            print_saved_notice(console, info, transport=transport)
+        if not typed or typed == current:
+            console.say("No changes.")
+            return
+        change_service_url(info, typed, transport=transport)
+        print_saved_notice(console, info, transport=transport)
         return
     if command == "rename":
+        current_name = str(info.get("project") or "")
         typed = console.ask(f"Project name [{info.get('project')}]: ").strip()
-        if typed:
-            rename_project(info, typed, transport=transport)
-            print_saved_notice(console, info, transport=transport)
+        if not typed or typed == current_name:
+            console.say("No changes.")
+            return
+        rename_project(info, typed, transport=transport)
+        print_saved_notice(console, info, transport=transport)
         return
     if command == "redetect":
         from satsgate.redetect import request_remote_redetect
@@ -881,11 +976,9 @@ def _dispatch_chosen(
         machine = str(info["machine_name"])
         label = "Fly.io" if target == "fly" else "Cloudflare"
         lines = [
-            f"{label} deploy files for {info['project']} are queued and will be written the",
-            f"next time Satsgate is run on {machine}.",
+            f"{label} deploy files for {info['project']} are queued and will be written the next time Satsgate is run on {machine}.",
             "",
-            "You can also copy the generated files below and deploy from the",
-            f"{info['project']} folder on {machine}:",
+            f"You can also copy the generated files below and deploy from the {info['project']} folder on {machine}:",
         ]
         if console.ui.rich:
             console._raw(console.stdout).write("\n".join(console.ui.card(f"Deploy files queued for {machine}", lines, tone="cyan")) + "\n")
@@ -938,7 +1031,7 @@ def _dispatch_chosen(
 def _generated_deploy_files(info: dict[str, Any], target: str) -> list[tuple[str, str]]:
     from satsgate import cloudflare_target as cf
     from satsgate import fly as fly_deploy
-    from satsgate import __version__ as cli_version
+    from satsgate_proxy import __version__ as proxy_version
 
     project = str(info.get("project") or "project")
     config = info.get("config") if isinstance(info.get("config"), dict) else {}
@@ -952,7 +1045,7 @@ def _generated_deploy_files(info: dict[str, Any], target: str) -> list[tuple[str
             ("pyproject.toml", cf.render_pyproject(worker, kind)),
         ]
     app = project
-    files = [("fly.toml", fly_deploy.render_fly_toml(app, cli_version))]
+    files = [("fly.toml", fly_deploy.render_fly_toml(app, proxy_version))]
     if mode in {"protect", "sdk"}:
         files.append(("Dockerfile", "# Add a Dockerfile that starts your app, then deploy from the project folder.\n"))
     return files
@@ -968,14 +1061,19 @@ def _print_deploy_preview(console: _Console, info: dict[str, Any], target: str) 
         for name in names:
             path = Path(folder) / name
             if path.is_file():
-                console.say(f"--- {name} ---")
-                console.say(path.read_text(encoding="utf-8"))
+                _write_raw_preview(console, f"--- {name} ---")
+                _write_raw_preview(console, path.read_text(encoding="utf-8"))
                 printed = True
     if not printed:
         for name, text in _generated_deploy_files(info, target):
-            console.say(f"--- {name} ---")
-            console.say(text)
+            _write_raw_preview(console, f"--- {name} ---")
+            _write_raw_preview(console, text)
     console.say(f"Deployment is run in the {info['project']} folder on {info['machine_name']}.")
+
+
+def _write_raw_preview(console: _Console, text: str) -> None:
+    raw = console._raw(console.stdout)
+    raw.write(text if text.endswith("\n") else text + "\n")
 
 
 def _normalized_config(config: dict[str, Any]) -> dict[str, Any]:
@@ -1003,8 +1101,8 @@ def _normalized_config(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _saved_lightning_address(info: dict[str, Any], *, transport: Any = None) -> str:
-    """The Lightning Address currently saved for the account, as status shows it."""
+def _account_client(info: dict[str, Any], *, transport: Any = None) -> dict[str, Any]:
+    """The account snapshot used for Lightning Address and USDC wallet status."""
     try:
         status, body = machines.keyed(
             info["api_url"],
@@ -1014,10 +1112,15 @@ def _saved_lightning_address(info: dict[str, Any], *, transport: Any = None) -> 
             transport=transport,
         )
     except Exception:
-        return ""
+        return {}
     if status >= 400 or not isinstance(body, dict):
-        return ""
-    return str(body.get("payee_lightning_address") or "").strip()
+        return {}
+    return body
+
+
+def _saved_lightning_address(info: dict[str, Any], *, transport: Any = None) -> str:
+    """The Lightning Address currently saved for the account, as status shows it."""
+    return str(_account_client(info, transport=transport).get("payee_lightning_address") or "").strip()
 
 
 def _remote_init_edit(console: _Console, info: dict[str, Any], *, transport: Any = None) -> None:
@@ -1026,16 +1129,20 @@ def _remote_init_edit(console: _Console, info: dict[str, Any], *, transport: Any
     machine = str(info.get("machine_name") or "that machine")
     current = str(config.get("service_url") or "")
     typed = console.ask(
-        f"Where does your service run on {machine}? [{current}]: " if current else f"Where does your service run on {machine}? "
+        f"Where does your service run on {machine}? [{current}] (Enter to keep the saved one): "
+        if current
+        else f"Where does your service run on {machine}? "
     ).strip() or current
     if typed:
         config["service_url"] = typed
     if typed and ("127.0.0.1" in typed or "localhost" in typed) and not info.get("this_machine"):
-        console.say(
-            f"This other machine cannot probe {typed} directly. The address is saved for {machine}."
-        )
+        if typed == current:
+            console.say(f"Kept {typed} for {machine}. It can only be checked on {machine}.")
+        else:
+            console.say(f"Saved {typed} for {machine}. It can only be checked on {machine}.")
     lightning = console.ask("Lightning Address (Enter to keep the saved one): ").strip()
-    saved_lightning = _saved_lightning_address(info, transport=transport)
+    client_body = _account_client(info, transport=transport)
+    saved_lightning = str(client_body.get("payee_lightning_address") or "").strip()
     lightning_changed = bool(lightning) and lightning != saved_lightning
     default = config.get("default_price_sats")
     default_text = "free" if default in {0, "free"} else ("" if default is None else str(default))
@@ -1086,7 +1193,16 @@ def _remote_init_edit(console: _Console, info: dict[str, Any], *, transport: Any
     elif usdc_answer in {"off", "no"}:
         config["usdc"] = "off"
     if config.get("usdc") in {"on", "live", "test"}:
-        console.say("If a USDC wallet is not connected yet, connect it from the Satsgate Dashboard with c) usdc.")
+        wallet_on = bool(client_body.get("payee_evm_verified"))
+        if not wallet_on:
+            console.say("If a USDC wallet is not connected yet, connect it from the Satsgate Dashboard with c) usdc.")
+        else:
+            note = _usdc_public_url_note({**info, "config": config})
+            if note:
+                if console.ui.rich:
+                    console._raw(console.stdout).write(console.ui.paint("yellow", note) + "\n")
+                else:
+                    console.say(note)
     after = _normalized_config(config)
     if after == before and not lightning_changed:
         console.say("No changes.")

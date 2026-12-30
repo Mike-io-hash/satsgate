@@ -33,6 +33,15 @@ def clear() -> None:
     _CURRENT.set(None)
 
 
+def update_project(name: str) -> None:
+    chosen = current()
+    if chosen is None:
+        return
+    chosen.project = name
+    if isinstance(chosen.info, dict):
+        chosen.info["project"] = name
+
+
 def folder_or_cwd(cwd: Path | None = None) -> Path:
     chosen = current()
     if chosen and chosen.folder is not None:

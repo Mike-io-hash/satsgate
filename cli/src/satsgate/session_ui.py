@@ -8,10 +8,12 @@ from typing import TextIO
 from satsgate import invocation
 from satsgate.ui import Ui
 
-COME_BACK_LATER_DASHBOARD = (
-    "To come back later, open a terminal and run python -m satsgate. "
-    "If python is not found, use python3 on macOS and Linux, or py on Windows."
-)
+
+def come_back_later_dashboard() -> str:
+    return f"To come back later, open a terminal and run {invocation.cli()}."
+
+
+COME_BACK_LATER_DASHBOARD = come_back_later_dashboard()
 FOLDER_ON_MACHINE = (
     "On the machine where your project lives, open a new terminal tab, go to your project folder, and run:"
 )
