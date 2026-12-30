@@ -6824,7 +6824,7 @@ def _execute(options: InitOptions, console: _Console, transport: Any, run: _Run)
                 try:
                     from satsgate.price import _resolve_unknown_pending
 
-                    resolved = _resolve_unknown_pending(root)
+                    resolved = _resolve_unknown_pending(root, transport=transport)
                 except Exception:
                     resolved = None
                 if resolved in {"live", "test"}:

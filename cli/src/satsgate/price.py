@@ -203,7 +203,7 @@ class _Target:
     label: str | None = None  # the file as printed, when it is not in this folder (src/ on Cloudflare)
 
 
-def _locate(root: Path, options: PriceOptions) -> _Target:
+def _locate(root: Path, options: PriceOptions, *, transport: Any = None) -> _Target:
     recorded = modes.read_mode(root, options.config)
     prices_name = options.prices or (recorded or {}).get("prices_file")
     mode = (recorded or {}).get("mode")
@@ -324,7 +324,7 @@ def _locate(root: Path, options: PriceOptions) -> _Target:
     if pending or (x402_on and not table.public_url):
         mode = pending if pending in {"live", "test"} else ("test" if table.usdc == "test" else "live")
         if pending == "unknown":
-            resolved = _resolve_unknown_pending(root)
+            resolved = _resolve_unknown_pending(root, transport=transport)
             if resolved == "off":
                 table.usdc = "off"
                 table.usdc_pending = False
@@ -530,7 +530,7 @@ def _overlay_docker_core_state(root: Path, target: _Target, *, transport: Any = 
         return
 
 
-def _resolve_unknown_pending(root: Path) -> str | None:
+def _resolve_unknown_pending(root: Path, *, transport: Any = None) -> str | None:
     try:
         from satsgate.coreurl import resolve_core_url
         from satsgate.machine_store import read_session_key
@@ -542,10 +542,16 @@ def _resolve_unknown_pending(root: Path) -> str | None:
             return None
         recorded = account_store.read_project(root) or {}
         project = str(recorded.get("name") or root.name)
-        found = _installation_id_for(resolve_core_url(), key, project=project, machine_id=None)
+        found = _installation_id_for(resolve_core_url(), key, project=project, machine_id=None, transport=transport)
         if found is None:
             return None
-        status, body = keyed(resolve_core_url(), "GET", f"/v1/installations/{int(found)}/config", key=key)
+        status, body = keyed(
+            resolve_core_url(),
+            "GET",
+            f"/v1/installations/{int(found)}/config",
+            key=key,
+            transport=transport,
+        )
         stored = body.get("config") if status < 400 and isinstance(body.get("config"), dict) else None
         usdc = str((stored or {}).get("usdc") or "")
         yaml_path = root / "satsgate-proxy.yaml"
@@ -889,7 +895,7 @@ def run_price(
     try:
         if options.usage_error is not None:
             raise _Stop("bad_price", options.usage_error, 2, "usage")
-        target = _locate(root, options)
+        target = _locate(root, options, transport=transport)
         _overlay_docker_core_state(root, target, transport=transport)
         body.update(mode=target.mode, kind=target.kind, file=target.label or target.path.name)
         if options.public_url is not None:
@@ -903,7 +909,7 @@ def run_price(
             if target.table.usdc_pending and not target.table.public_url:
                 from satsgate.syncstate import pending_usdc_mode
 
-                if pending_usdc_mode(root) == "unknown" and _resolve_unknown_pending(root) is None:
+                if pending_usdc_mode(root) == "unknown" and _resolve_unknown_pending(root, transport=transport) is None:
                     from satsgate.publicurl import UNKNOWN_MODE
 
                     raise _Stop("usdc_mode_unknown", UNKNOWN_MODE, 3, "failed")
