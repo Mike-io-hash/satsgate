@@ -519,6 +519,12 @@ def test_human_usdc_command_before_offer(tmp_path: Path, answer, minimum, expect
             assert "Base Sepolia" in text and "live Base (8453)" in text
             assert "https://www.bitpont.com/swap/base/eth/usdc/" in text
             assert "https://www.bitpont.com/bridge/arbitrum/usdc/base/usdc/" in text
+            assert "https://www.bitpont.com/bridge/ethereum/usdc/base/usdc/" in text
+            assert "https://www.bitpont.com/bridge/optimism/usdc/base/usdc/" in text
+            assert "https://www.bitpont.com/bridge/polygon/usdc/base/usdc/" in text
+            assert "https://www.bitpont.com/bridge/avalanche/usdc/base/usdc/" in text
+            assert "https://www.bitpont.com/bridge/solana/usdc/base/usdc/" in text
+            assert "https://www.bitpont.com/bridge/evm-56/usdc/base/usdc/" in text
         _assert_clean(text, err, secrets=[key])
     finally:
         core.close()

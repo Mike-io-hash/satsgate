@@ -1454,6 +1454,12 @@ def _ask_method(console: _Console, result: _Outcome, plans: Callable[[], dict[st
                         "Optional Bitpont quotes for live Base only (fees apply)\n"
                         "  Swap ETH on Base     https://www.bitpont.com/swap/base/eth/usdc/\n"
                         "  Bridge Arbitrum USDC https://www.bitpont.com/bridge/arbitrum/usdc/base/usdc/\n"
+                        "  Bridge Ethereum USDC https://www.bitpont.com/bridge/ethereum/usdc/base/usdc/\n"
+                        "  Bridge Optimism USDC https://www.bitpont.com/bridge/optimism/usdc/base/usdc/\n"
+                        "  Bridge Polygon USDC https://www.bitpont.com/bridge/polygon/usdc/base/usdc/\n"
+                        "  Bridge Avalanche USDC https://www.bitpont.com/bridge/avalanche/usdc/base/usdc/\n"
+                        "  Bridge Solana USDC https://www.bitpont.com/bridge/solana/usdc/base/usdc/\n"
+                        "  Bridge Binance-Peg USDC on BNB Smart Chain https://www.bitpont.com/bridge/evm-56/usdc/base/usdc/\n"
                         "Check the minimum received, gas and extra fees. After funding, request a fresh offer."
                     )
                 console.say(f"For USDC, from a wallet or agent that signs x402: satsgate topup --usd {amount} --json")
