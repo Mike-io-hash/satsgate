@@ -2,8 +2,9 @@
 """Build the public landing page. Numbers come from the pricing document.
 
 Writes web/landing/dist/index.html (no referral code) and ref.html (the code
-is filled by Caddy from the ref query). It also copies llms.txt and AGENTS.md
-from the repository root, so Caddy serves them at /llms.txt and /AGENTS.md.
+is filled by Caddy from the ref query). It also copies llms.txt, AGENTS.md and
+robots.txt from the repository root, so Caddy serves them at /llms.txt,
+/AGENTS.md and /robots.txt.
 --check exits non-zero when dist is missing or stale. It does not write.
 """
 
@@ -18,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "web" / "landing" / "template.html"
 DEST = ROOT / "web" / "landing" / "dist"
 # Served as plain text at https://satsgate.org/<name>. Copied byte for byte.
-DOC_FILES = ("llms.txt", "AGENTS.md")
+DOC_FILES = ("llms.txt", "AGENTS.md", "robots.txt")
 _MARKER = "{{"
 
 

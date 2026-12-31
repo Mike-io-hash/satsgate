@@ -217,6 +217,18 @@ gate.satsgate.org {
 		file_server
 	}
 
+	# robots.txt for crawlers. scripts/build_landing.py copies it from the
+	# repository root into web/landing/dist, like the agent files above. It allows
+	# every path. Only this exact path: every other path keeps the redirect below.
+	handle /robots.txt {
+		import satsgate_text_headers
+		header Content-Type "text/plain; charset=utf-8"
+		header Cache-Control "no-cache"
+		root * /srv/landing
+		rewrite * /robots.txt
+		file_server
+	}
+
 	# Only the exact path /. Every other path keeps the redirect below.
 	# A ref query that is not one code serves the generic file, not the template.
 	handle / {
