@@ -89,13 +89,15 @@ def test_prices_come_from_the_plans_document() -> None:
 
 def test_build_copies_the_agent_files_byte_for_byte(tmp_path: Path) -> None:
     files = build_landing.build_files(_plans())
-    assert set(files) == {"index.html", "ref.html", "llms.txt", "AGENTS.md"}
+    assert set(files) == {"index.html", "ref.html", "llms.txt", "AGENTS.md", "robots.txt"}
     assert files["llms.txt"] == (ROOT / "llms.txt").read_text(encoding="utf-8")
     assert files["AGENTS.md"] == (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    assert files["robots.txt"] == (ROOT / "robots.txt").read_text(encoding="utf-8")
     dest = tmp_path / "dist"
     assert build_landing.main(["--dest", str(dest)]) == 0
     assert (dest / "llms.txt").read_bytes() == (ROOT / "llms.txt").read_bytes()
     assert (dest / "AGENTS.md").read_bytes() == (ROOT / "AGENTS.md").read_bytes()
+    assert (dest / "robots.txt").read_bytes() == (ROOT / "robots.txt").read_bytes()
     assert build_landing.main(["--check", "--dest", str(dest)]) == 0
     (dest / "AGENTS.md").write_text("old\n", encoding="utf-8")
     assert build_landing.main(["--check", "--dest", str(dest)]) == 1
@@ -103,6 +105,23 @@ def test_build_copies_the_agent_files_byte_for_byte(tmp_path: Path) -> None:
     assert build_landing.main(["--check", "--dest", str(dest)]) == 0
     (dest / "llms.txt").unlink()
     assert build_landing.main(["--check", "--dest", str(dest)]) == 1
+    assert build_landing.main(["--dest", str(dest)]) == 0
+    assert build_landing.main(["--check", "--dest", str(dest)]) == 0
+    (dest / "robots.txt").unlink()
+    assert build_landing.main(["--check", "--dest", str(dest)]) == 1
+    assert build_landing.main(["--dest", str(dest)]) == 0
+    assert build_landing.main(["--check", "--dest", str(dest)]) == 0
+    robots = dest / "robots.txt"
+    robots.write_bytes(robots.read_bytes().replace(b"Allow", b"allow", 1))
+    assert build_landing.main(["--check", "--dest", str(dest)]) == 1
+
+
+def test_robots_txt_allows_every_path() -> None:
+    raw = (ROOT / "robots.txt").read_bytes()
+    assert raw == b"User-agent: *\nAllow: /\n"
+    text = raw.decode("utf-8")
+    assert "disallow" not in text.lower()
+    assert "sitemap" not in text.lower()
 
 
 def test_agent_files_work_when_served_from_satsgate_org() -> None:
@@ -309,7 +328,7 @@ def test_live_caddy_serves_the_landing(tmp_path: Path) -> None:
         response.read()
         other.close()
 
-        for path, source in (("/llms.txt", "llms.txt"), ("/AGENTS.md", "AGENTS.md")):
+        for path, source in (("/llms.txt", "llms.txt"), ("/AGENTS.md", "AGENTS.md"), ("/robots.txt", "robots.txt")):
             status, headers, body = _get(port, path)
             assert status == 200, path
             assert headers.get("content-type") == "text/plain; charset=utf-8", path
@@ -333,9 +352,16 @@ def test_live_caddy_serves_the_landing(tmp_path: Path) -> None:
         assert response.getheader("Content-Type") == "text/plain; charset=utf-8"
         response.read()
         head.close()
+        head = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        head.request("HEAD", "/robots.txt", headers={"Host": "satsgate.org"})
+        response = head.getresponse()
+        assert response.status == 200
+        assert response.getheader("Content-Type") == "text/plain; charset=utf-8"
+        response.read()
+        head.close()
 
         # Every other path keeps the redirect, including look-alikes and sub-paths.
-        for path in ("/docs", "/llms.txt/", "/llms.txt/x", "/AGENTS.md/x", "/llms", "/agents.txt", "/ref.html", "/index.html"):
+        for path in ("/docs", "/llms.txt/", "/llms.txt/x", "/AGENTS.md/x", "/llms", "/agents.txt", "/ref.html", "/index.html", "/robots.txt/", "/robots.txt/x", "/robots"):
             other = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             other.request("GET", path, headers={"Host": "satsgate.org"})
             response = other.getresponse()
@@ -763,11 +789,38 @@ def test_page_has_no_script_and_no_external_resource() -> None:
         assert "@import" not in lowered
         assert "src=" not in lowered
         assert _hrefs(page) == hrefs
-        leftover = page
+        og_url_tag = '<meta property="og:url" content="https://satsgate.org/">'
+        assert page.count(og_url_tag) == 1
+        leftover = page.replace(og_url_tag, "", 1)
         for href in sorted(set(hrefs), key=len, reverse=True):
             leftover = leftover.replace(href, "")
         assert "https://" not in leftover
         assert "http://" not in leftover
+
+
+def test_open_graph_tags_are_on_both_pages() -> None:
+    tags = (
+        '<meta property="og:title" content="Satsgate: get paid per request by AI agents">',
+        '<meta property="og:description" content="Satsgate lets you charge AI agents and people per request to an API or MCP server, in Lightning and USDC. No node to run. No KYC and non-custodial.">',
+        '<meta property="og:type" content="website">',
+        '<meta property="og:url" content="https://satsgate.org/">',
+        '<meta property="og:site_name" content="Satsgate">',
+    )
+    index, ref = _both()
+    for page in (index, ref):
+        for tag in tags:
+            assert page.count(tag) == 1
+        title = re.search(r"<title>(.*?)</title>", page)
+        og_title = re.search(r'<meta property="og:title" content="([^"]*)">', page)
+        assert title is not None and og_title is not None
+        assert og_title.group(1) == title.group(1)
+        description = re.search(r'<meta name="description" content="([^"]*)">', page)
+        og_description = re.search(r'<meta property="og:description" content="([^"]*)">', page)
+        assert description is not None and og_description is not None
+        assert og_description.group(1) == description.group(1)
+        assert "og:image" not in page
+        assert "twitter:" not in page
+        assert 'rel="canonical"' not in page
 
 
 def test_caddyfile_landing_csp_is_unchanged() -> None:

@@ -18,6 +18,14 @@ CLI `satsgate` 0.19.5, `satsgate-proxy` 0.22.4, and core 0.23.5. Adjustments fro
 - Enabling USDC without a public URL no longer writes `public_base: ""` with `x402: true`, and a later price edit no longer turns USDC off.
 - An owned proxy config that already has that broken pair is healed on proxy start so Lightning keeps working.
 
+## [Landing page] - 2026-12-31
+
+Public landing page (`satsgate.org`) update. No package, API, or database changes.
+
+### Added
+- `https://satsgate.org/robots.txt` serves a robots.txt that allows every path.
+- The landing page, including referral (`?ref=`) pages, has Open Graph tags (`og:title`, `og:description`, `og:type`, `og:url`, `og:site_name`) that reuse the current page title and description.
+
 ## [0.23.4] - 2026-12-30
 
 CLI `satsgate` 0.19.4, `satsgate-proxy` 0.22.3, and core 0.23.4. Adjustments from the Windows and Linux retest of CLI 0.19.3. `satsgate-sdk` stays at 0.12.2. `satsgate-mcp` stays at 0.15.2. Hosted gate stays at 0.15.9.
