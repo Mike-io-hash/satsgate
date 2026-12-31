@@ -195,7 +195,9 @@ def _usd_atomic(text: str) -> int:
 
 def _usd_text(atomic: int) -> str:
     whole, frac = divmod(abs(int(atomic)), 1_000_000)
-    return f"{whole}.{frac // 10_000:02d}"
+    # This value can be pasted back into --usd. Never round below the minimum.
+    digits = f"{frac:06d}".rstrip("0").ljust(2, "0")
+    return f"{whole}.{digits}"
 
 
 def _whole_sats(msat: int) -> str:
@@ -1419,7 +1421,7 @@ def _ask_sats(console: _Console, result: _Outcome, plans: dict[str, Any] | None,
     return int(suggested[int(choice) - 1]["sats"])
 
 
-def _ask_method(console: _Console, result: _Outcome) -> str:
+def _ask_method(console: _Console, result: _Outcome, plans: Callable[[], dict[str, Any] | None]) -> str:
     console.say("How do you want to top up?")
     console.say("  1) Lightning  [Enter]")
     console.say("  2) USDC on Base")
@@ -1432,17 +1434,35 @@ def _ask_method(console: _Console, result: _Outcome) -> str:
             "Lightning needs only any Lightning wallet and adds to the same balance."
         )
         for _attempt in range(3):
-            answer = console.ask("Pay by Lightning instead? [Y/n] ").strip().lower()
+            answer = console.ask("Pay by Lightning instead? [Y/n/? for USDC help] ").strip().lower()
             if answer in {"", "y", "yes"}:
                 return "lightning"
-            if answer in {"n", "no"}:
-                console.say("For USDC, from a wallet or agent that signs x402: satsgate topup --usd 1.00 --json")
+            if answer in {"n", "no", "?"}:
+                minimum = (plans() or {}).get("topup_min_usd_atomic")
+                if isinstance(minimum, int) and not isinstance(minimum, bool) and 0 < minimum <= 10**15:
+                    amount = _usd_text(minimum)
+                    console.say(f"The server minimum is US${amount}.")
+                else:
+                    console.say("The minimum is unavailable. The amount below is an example.")
+                    amount = "1.00"
+                if answer == "?":
+                    console.say(
+                        "The command below requests an offer. Check offer.network first.\n"
+                        "Base Sepolia (84532) uses test tokens only. Never fund it with real USDC.\n"
+                        "For live Base (8453), fund your own x402 wallet with native USDC. "
+                        "Never send a swap or bridge directly to the payment address.\n"
+                        "Optional Bitpont quotes for live Base only (fees apply)\n"
+                        "  Swap ETH on Base     https://www.bitpont.com/swap/base/eth/usdc/\n"
+                        "  Bridge Arbitrum USDC https://www.bitpont.com/bridge/arbitrum/usdc/base/usdc/\n"
+                        "Check the minimum received, gas and extra fees. After funding, request a fresh offer."
+                    )
+                console.say(f"For USDC, from a wallet or agent that signs x402: satsgate topup --usd {amount} --json")
                 result.exit_code = 0
                 result.status = "pending"
                 result.error_code = None
                 result.spoken = True
                 raise _Stop()
-            console.say("Enter Y or n.")
+            console.say("Enter Y, n or ?.")
         _fail(result, console, code="usage", message="Choose Lightning or the USDC command.", fix="satsgate topup --sats 1000", exit_code=2)
     return "lightning"
 
@@ -1687,7 +1707,7 @@ def _execute(
             exit_code=2,
         )
     _announce(console, result)
-    _ask_method(console, result)
+    _ask_method(console, result, plans)
     sats = _ask_sats(console, result, plans(), options)
     _create_lightning(result, console, options, transport, api_url, root, plans(), sats, sleep)
 

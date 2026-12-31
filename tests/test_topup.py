@@ -484,6 +484,64 @@ def test_human_menu_and_no_bonus_plans(tmp_path: Path, monkeypatch: pytest.Monke
         core.close()
 
 
+@pytest.mark.parametrize(
+    "answer,minimum,expected",
+    [
+        ("n", 1_000_000, "1.00"), ("no", 2_500_001, "2.500001"), ("?", 1, "0.000001"),
+        ("?", None, "1.00"), ("n", False, "1.00"), ("n", 10**15 + 1, "1.00"),
+    ],
+)
+def test_human_usdc_command_before_offer(tmp_path: Path, answer, minimum, expected) -> None:
+    core = Core(tmp_path / "core")
+    try:
+        root = tmp_path / "shop"
+        key = _account(core, root)
+        requests = []
+
+        def custom_plan(request):
+            requests.append((request.method, request.url.path))
+            if request.url.path == "/v1/plans":
+                if minimum is None:
+                    return httpx.Response(503)
+                return httpx.Response(200, json={"topup_min_sats": 1000, "topup_min_usd_atomic": minimum})
+
+        code, _, text, err = _run(
+            core, root, json_mode=False, stdout_tty=True, stdin=Answers(["2\n", answer + "\n"]),
+            transport=Swap(core.transport, custom_plan),
+        )
+        assert code == 0, text + err
+        assert f"topup --usd {expected} --json" in text
+        assert ("The minimum is unavailable" in text) == (not minimum or minimum > 10**15)
+        assert requests.count(("GET", "/v1/plans")) == 1
+        assert not any(path.startswith("/v1/topup/") for _, path in requests)
+        assert ("www.bitpont.com" in text) == (answer == "?")
+        if answer == "?":
+            assert "Base Sepolia" in text and "live Base (8453)" in text
+            assert "https://www.bitpont.com/swap/base/eth/usdc/" in text
+            assert "https://www.bitpont.com/bridge/arbitrum/usdc/base/usdc/" in text
+        _assert_clean(text, err, secrets=[key])
+    finally:
+        core.close()
+
+
+def test_usdc_minimum_precision_in_json_retry(tmp_path: Path) -> None:
+    core = Core(tmp_path / "core")
+    try:
+        root = tmp_path / "shop"
+        _account(core, root)
+
+        def custom_plan(request):
+            if request.url.path == "/v1/plans":
+                return httpx.Response(200, json={"topup_min_sats": 1000, "topup_min_usd_atomic": 1_250_001})
+
+        code, body, text, err = _run(core, root, usd="1.25", transport=Swap(core.transport, custom_plan))
+        assert code == 2 and body["error"]["code"] == "amount_too_small"
+        assert body["error"]["fix"] == "satsgate topup --usd 1.250001 --json"
+        assert "bitpont" not in (text + err).lower()
+    finally:
+        core.close()
+
+
 def test_usdc_two_steps_and_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     treasury = Account.create()
     payer = Account.create()
